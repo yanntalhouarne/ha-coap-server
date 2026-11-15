@@ -130,6 +130,7 @@ class SimulatedDevice:
     button_s: int = 0                # the pump's run time started with its button since boot ('diag')
     pump_ms: int = 0                 # how long its pump ran since boot, whatever started it ('diag')
     rloc16: int = 0x5001             # its short address on the Thread network, reported in 'diag'
+    parent_rssi: int = -62           # how well it hears its parent (dBm, 'diag')
     parent_rloc16: int = 0x5000
     boots: int = 1
     reset_cause: str = "power"
@@ -328,7 +329,7 @@ class SimulatedDevice:
         if self.fault:
             text += f",fault={self.fault}"
         text += (f",role=child,srp={self.srp_state},rloc={self.rloc16:04x},parent={self.parent_rloc16:04x},"
-                 f"rssi=-62,last_rssi=-60,lq=3")
+                 f"rssi={self.parent_rssi},last_rssi={self.parent_rssi + 2},lq={3 if self.parent_rssi > -80 else 2 if self.parent_rssi > -90 else 1}")
         text += f",soil_mv={-1 if self.failed & coap.SENSOR_SOIL else self.soil_mv()},power={self.power}"
         if self.history:
             text += f",button_s={self.button_s},pump_ms={self.pump_ms},pump_s={self.pump_duration}"  # with 'hist': the same firmware

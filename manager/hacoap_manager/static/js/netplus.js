@@ -400,6 +400,7 @@ function tickClock() {
 export function toggleWall() {
   if (wall.on) return leaveWall();
   wall.on = true;
+  net.radarWall = true;  // the radar sweeps in wall mode (netextra.js)
   wall.lensBefore = net.lens;
   document.body.classList.add('net-wall');
   document.getElementById('tab-network').append(h('div', { class: 'net-wall-top', id: 'net-wall-top' },
@@ -424,6 +425,7 @@ export function toggleWall() {
 export function leaveWall() {
   if (!wall.on) return;
   wall.on = false;
+  net.radarWall = false;
   clearInterval(wall.clock);
   clearInterval(wall.lens);
   document.body.classList.remove('net-wall');

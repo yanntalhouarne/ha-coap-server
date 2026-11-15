@@ -13,6 +13,7 @@ import { initTree, renderTree } from './tree.js';
 import { initNetLive, markWeakPoints, radioDetails, renderRadio, renderWeakPoints } from './netlive.js';
 import { drawTrails, drawWhatIf, flyTo, initNetPlus, linkHistory, loadRoundTrips, loadSignalHistory, noteMoves, roundTripDetails,
   whatIfSamples } from './netplus.js';
+import { afterPlace, decorateMesh, initNetExtra, markRoute, routePick, twoWayDetails } from './netextra.js';
 
 // ------------------------------------------------------------------ network
 
@@ -21,6 +22,7 @@ export const net = { state: null, positions: new Map(), dragged: new Set(), sele
   viewing: null, history: [], heatmap: false, allNames: false, allLinks: false, view: 'mesh', lens: 'battery', weakPoints: false,
   batteryLife: new Map(),  // device_id → days its battery lasts (its trend over two weeks), for the battery lens
   showLog: true, whatIf: null, signalHistory: {}, lastParents: null, lastMoved: [],
+  rooms: true, twoWay: false, busyLinks: true, radar: false, radarWall: false, tilt: false, route: null,  // netextra.js
   treeFolded: new Set(), treeSideways: false, treePositions: null };
 // The reading on screen: the latest, or an earlier one picked on the history slider.
 export const shownTopology = () => (net.viewing ? net.viewing.topology : net.state && net.state.topology);
@@ -48,8 +50,10 @@ export const AVATAR_R = 20;
 export let clipIds = 0;
 
 // What a board's ring shows (Lens on the map's toolbar): how long its battery lasts (the default),
-// its soil, its firmware against the release, its signal to its parent, or how long ago it was heard from.
-export const LENSES = [['battery', 'battery life'], ['soil', 'soil'], ['firmware', 'firmware'], ['signal', 'signal'], ['heard', 'last heard']];
+// its soil, its firmware against the release, its signal to its parent, how long ago it was heard from,
+// or its soil as water in a jar (its photo filled up to its soil moisture, with a gentle wave).
+export const LENSES = [['battery', 'battery life'], ['soil', 'soil'], ['firmware', 'firmware'], ['signal', 'signal'], ['heard', 'last heard'],
+  ['jar', 'water jars']];
 const FULL_LIFE_DAYS = 180;  // the battery lens's ring is full from six months left
 const POLL_S = { battery: 3, usb: 0.5 };  // how often a board checks in with its parent: the default poll period, or on USB
 
@@ -102,7 +106,7 @@ export function boardAvatar(node, r) {
   const state_ = !device ? '' : !device.online ? ' offline' : '';
   // Its heartbeat: a ripple at the rhythm it checks in with its parent (none while it's offline)
   const beat = device && device.online && !calmMotion() ? (onUsb(device) ? POLL_S.usb : POLL_S.battery) : null;
-  return svg('g', { class: `avatar${state_}` },
+  return svg('g', { class: `avatar${state_}${net.lens === 'jar' ? ' jar-lens' : ''}` },
     beat ? svg('circle', { r: ring, class: 'heartbeat', style: `--beat:${beat}s; animation-delay:-${(Math.random() * beat).toFixed(2)}s` }) : null,
     svg('circle', { r: ring, class: 'gauge-track' }),
     lens.fraction !== null ? svg('circle', { r: ring, class: `gauge ${lens.tone ? `lens-${lens.tone}` : ''}`, transform: 'rotate(-90)',
@@ -112,7 +116,27 @@ export function boardAvatar(node, r) {
     device && device.photo
       ? svg('image', { href: photoUrl(device), x: -r, y: -r, width: 2 * r, height: 2 * r, 'clip-path': `url(#${clip})`,
         preserveAspectRatio: 'xMidYMid slice' })
-      : svg('use', { href: '#hacoap-glyph', x: -r * 0.72, y: -r * 0.72, width: r * 1.44, height: r * 1.44, class: 'avatar-glyph' }));
+      : svg('use', { href: '#hacoap-glyph', x: -r * 0.72, y: -r * 0.72, width: r * 1.44, height: r * 1.44, class: 'avatar-glyph' }),
+    net.lens === 'jar' && device ? jarWater(device, r, clip) : null);
+}
+
+// The water jars lens: the avatar filled with water up to its soil moisture, two waves drifting on
+// top (still with "reduce motion"), amber when it needs water
+function jarWater(device, r, clip) {
+  const soil = device.soil_moisture;
+  if (soil === null || soil === undefined) return null;
+  const level = r - (2 * r * Math.max(0, Math.min(100, soil))) / 100;
+  const wave = (amplitude, wavelength) => {
+    let d = `M${-3 * r},${level}`;
+    for (let x = -3 * r; x < 3 * r; x += wavelength) {
+      d += ` q${wavelength / 4},${-amplitude} ${wavelength / 2},0 t${wavelength / 2},0`;
+    }
+    return `${d} L${3 * r},${r + 2} L${-3 * r},${r + 2} Z`;
+  };
+  return svg('g', { class: `jar${device.needs_water ? ' dry' : ''}${device.online ? '' : ' off'}`, 'clip-path': `url(#${clip})` },
+    svg('path', { class: 'jar-wave back', d: wave(r * 0.09, r * 1.1), style: `--wl:${(r * 1.1).toFixed(2)}px` }),
+    svg('path', { class: 'jar-wave', d: wave(r * 0.07, r * 0.8), style: `--wl:${(-r * 0.8).toFixed(2)}px` }),
+    svg('path', { class: 'jar-shine', d: `M${-r * 0.62},${-r * 0.35} A${r * 0.75},${r * 0.75} 0 0 1 ${-r * 0.2},${-r * 0.7}` }));
 }
 
 // The one thing to know about a board at a glance, as a small badge on its circle.
@@ -393,6 +417,7 @@ export function placeLinks(springs) {
     s.hit.setAttribute('d', d);
     if (s.flow) s.flow.setAttribute('d', d);
   }
+  afterPlace();  // the rooms, the two-way lines, the radar follow (netextra.js)
 }
 
 // A faint grid of dots behind a drawing, moving with it as it's panned and zoomed.
@@ -468,6 +493,7 @@ export function renderNetwork() {
   const placed = new Map(layout.nodes.map((n) => [n.id, { x: n.x, y: n.y, placed: true }]));
   drawWhatIf(drawing, 'mesh', placed);
   drawTrails(drawing, moved.map((m) => ({ ...m, to: placed.get(m.id) })));
+  decorateMesh(drawing, layout);
 
   // Glide from where the nodes were (after a new reading), else just place them
   const moving = layout.nodes.filter((n) => before.has(n.id) &&
@@ -531,6 +557,7 @@ export function applyFocus() {
     row.classList.toggle('selected', row.dataset.node === net.selected);
     row.classList.toggle('pointed', row.dataset.node === net.hover);
   }
+  markRoute();
 }
 
 // Pointing at a node (in any view or the list): the highlight, and a small card on the map
@@ -568,6 +595,7 @@ export function showTip(id) {
 
 // Selecting a node (a click in any view or the list): its details, and the highlight kept.
 export function selectNode(id, reveal = false, fly = false) {
+  if (net.route) return routePick(String(id));  // finding a route: the click is one of its ends (no details over the map)
   const topology = shownTopology();
   const node = topology && meshTree(topology).byId.get(String(id));
   if (node) showNodeDetails(node, reveal);
@@ -826,7 +854,7 @@ export function showLinkDetails(spring) {
       ['Link quality in / out', spring.link.link_quality_in !== null && spring.link.link_quality_in !== undefined
         ? `${spring.link.link_quality_in} / ${spring.link.link_quality_out ?? '?'} (of 3)` : ''],
       ['Measured by', spring.link.from_board ? 'the board itself (the border router gave no signal for it)' : ''],
-    ]), ...[linkHistory(spring)].filter(Boolean));
+    ]), ...[twoWayDetails(spring), linkHistory(spring)].filter(Boolean));
 }
 
 export function renderNetworkLegend() {
@@ -1072,6 +1100,7 @@ export function pulseBoard(deviceId) {
 
 initNetLive();
 initNetPlus();
+initNetExtra();
 initTree();
 
 // The lens: what the boards' rings show

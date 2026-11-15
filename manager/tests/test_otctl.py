@@ -273,3 +273,16 @@ def test_signal_history_is_hourly_per_board():
     assert set(history) == {"aa", "cc"}
     assert [value for _, value in history["aa"]] == [25.0, 15]
     assert [value for _, value in history["cc"]] == [28]
+
+
+def test_a_link_reported_by_both_routers_keeps_both_sides():
+    """Each router says how well it hears the other: the second one's view is kept apart (the
+    map's two-way view), not mixed into the first one's."""
+    from hacoap_manager.otbr import Topology
+    topology = Topology("test")
+    topology.add_link("r1", "r2", "mesh", link_margin=30, average_rssi=-70)
+    topology.add_link("r2", "r1", "mesh", link_margin=12, average_rssi=-88, link_quality_in=1, link_quality_out=3)
+    [link] = topology.links
+    assert (link["link_margin"], link["link_margin_back"]) == (30, 12)
+    assert (link["average_rssi"], link["average_rssi_back"]) == (-70, -88)
+    assert (link["link_quality_in"], link["link_quality_out"]) == (3, 1)  # r2's in (r2 hears r1) is r1's out

@@ -26,7 +26,8 @@ def scenario(board_addresses=("fd11:22::1", "fd11:22::2")):
         {"name": "plug", "rloc16": 0x6800, "ext": "bb00000000000002", "ipv6": ["fd11:22::bb"]},
         {"name": "hub", "rloc16": 0x7c00, "ext": "cc00000000000003", "ipv6": ["fd11:22::cc"]},
     ]
-    router_links = [(0x5000, 0x6800, 45), (0x6800, 0x7c00, 18), (0x5000, 0x7c00, 28)]
+    # (a, b, how well a hears b[, how well b hears a: a lopsided link])
+    router_links = [(0x5000, 0x6800, 45), (0x6800, 0x7c00, 18, 31), (0x5000, 0x7c00, 28)]
     children = [
         {"rloc16": 0x5001, "ext": "d100000000000001", "parent": 0x5000, "rx_on": False, "ftd": False, "margin": 62,
          "ipv6": [board_addresses[0]]},
@@ -53,9 +54,11 @@ def scenario(board_addresses=("fd11:22::1", "fd11:22::2")):
 
 
 def _margin(net, a, b):
-    for x, y, margin in net["router_links"]:
-        if {x, y} == {a, b}:
+    for x, y, margin, *back in net["router_links"]:
+        if (x, y) == (a, b):
             return margin
+        if (y, x) == (a, b):
+            return back[0] if back else margin
     return None
 
 

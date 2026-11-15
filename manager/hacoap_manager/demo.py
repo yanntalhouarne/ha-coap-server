@@ -137,6 +137,13 @@ class Demo:
             except OSError:
                 break   # macOS without extra loopback addresses: fewer boards
         self.border = SimulatedBorderRouter("api", "127.0.0.1", 0, scenario([sv.host for sv in self.servers])).start()
+        # Each board hears its parent about as well as its parent hears it (its 'diag' rssi), but one
+        # hears it 16 dB worse: a lopsided link, for the map's "both ways"
+        by_address = {sv.host: sv.device for sv in self.servers}
+        for i, child in enumerate(self.border.net["children"]):
+            device = by_address.get(child["ipv6"][0])
+            if device is not None:
+                device.parent_rssi = child["margin"] - 100 + (-16 if i == 4 else (i % 3) - 1)
 
         first = self.servers[0]  # the ports the boards got (the same for all, unless 0 for tests)
         s.settings.update({"coap_port": first.coap_port, "smp_port": first.smp_port, "border_router_url": self.border.url,
