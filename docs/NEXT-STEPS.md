@@ -1,4 +1,4 @@
-# Next steps (updated 2026-11-13)
+# Next steps (updated 2026-11-15)
 
 Start here when you come back. To pick up with Claude, say: *"Resume from docs/NEXT-STEPS.md"*.
 
@@ -6,18 +6,19 @@ Start here when you come back. To pick up with Claude, say: *"Resume from docs/N
 
 | What | State |
 |---|---|
-| Boards | Five in use (ha-coap-3, -7, -9, -10, -11) on the `fleet-manager` firmware (66a5646, image 3774d590, Production profile). Boards 4 and 5 are off. Their bootloaders still have **MCUboot's development key**: updates must be signed with it (the Builds tab chooses it) |
+| Boards | Five in use (ha-coap-3, -7, -9, -10, -11), all on the newest firmware (d17066d, image 03de8c17, Production profile). Boards 4 and 5 are off. Their bootloaders still have **MCUboot's development key**: updates must be signed with it (the Builds tab chooses it). **ha-coap-10 has been offline since 2026-11-13 21:57**: its battery read 0 % all week (not measured), so it probably ran flat unseen. **Every board's soil reads 100 %** (40 to 95 mV from the sensor) and always has: sensors not in soil, unplugged, or uncalibrated |
 | Server | The VM `hacoap` (LAN 192.168.50.178, ZeroTier 10.243.120.130) runs the fleet manager (always on, deployed from `fleet-manager`) and the Thread border router (Docker container `otbr`, its radio dongle passed through from the Proxmox host). See `manager/README.md` → Running it on a server, and Reaching the server |
-| Home Assistant | The [HA CoAP integration](https://github.com/yanntalhouarne/ha-coap-integration) v2.3.0: the boards, their pushes, the fleet manager's firmware updates, tanks, battery forecasts, care tasks, and the plant card |
-| `main` | Everything, merged from `fleet-manager` on 2026-11-13 ([PR #7](https://github.com/yanntalhouarne/ha-coap-server/pull/7)); PR #6 closed |
+| Home Assistant | The [HA CoAP integration](https://github.com/yanntalhouarne/ha-coap-integration) v2.5.0 (released 2026-11-13): the boards, their pushes, the fleet manager's firmware updates, tanks, battery forecasts, care tasks, each board's round trip, and the plant card |
+| `main` | Merged from `fleet-manager` on 2026-11-13 (4b6a857); `fleet-manager` has moved on since (the Devices tab, the stuck sensor alert) |
 | `fleet-manager` | Where the work goes on (the server deploys from it), merged into `main` by pull request now and then |
 
 ## Next, in order
 
-1. **Update the boards to the newest firmware** (46cb4b3 or later: the push at the end of each pump run). Builds tab → Production, **sign with: the development key** (preselected) → Build, then Updates.
-2. In the integration's repository, close [PR #10](https://github.com/yanntalhouarne/ha-coap-integration/pull/10): version 2 reads negative temperatures already.
-3. **Set the plants up**: each plant's tank size (its page → Watering) and care tasks, so they show in the fleet manager and in Home Assistant.
-4. **At a board visit, with a J-Link**: flash each board's bootloader made with your own key (Builds tab → Flash a board over SWD, a build signed with your key). From then on, its updates are signed with your key, and anyone with MCUboot's public development key can no longer update it.
+1. **ha-coap-10:** charge it or plug it in on USB, and check its battery wire (its level read 0 % all week while it ran).
+2. **The soil sensors:** put them in the soil (or plug them in), then calibrate each (its page → Settings on the board → Measure now, Use as dry / Use as wet). Until then the **stuck sensor** alerts say which ones still read 100 %.
+3. **Set the plants up**: a name, a location, each plant's tank size (its page → Watering) and care tasks, so they show in the fleet manager and in Home Assistant.
+4. **Ping all** once (Network tab), and set **Ping every** (Settings → Network and timing) to fill the round trip charts and Home Assistant's Round trip sensors.
+5. **At a board visit, with a J-Link**: flash each board's bootloader made with your own key (Builds tab → Flash a board over SWD, a build signed with your key). From then on, its updates are signed with your key, and anyone with MCUboot's public development key can no longer update it.
 
 ## Not tried on the real hardware yet
 

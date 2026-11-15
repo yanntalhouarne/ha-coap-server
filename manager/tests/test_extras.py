@@ -323,6 +323,29 @@ def test_a_board_that_stopped_sampling(services):
     assert services.db.open_alerts() == []
 
 
+def test_a_sensor_that_doesnt_measure(services):
+    """A battery at 0 % while the board runs, a soil stuck at 100 %: alerts (the gauge's instead of a low
+    battery). A soil that moves, or too few readings, doesn't raise one."""
+    now = time.time()
+    for device_id, plant in (("1a2b3c4d", "basil"), ("5e6f7a8b", "mint"), ("9c0d1e2f", "fern")):
+        services.db.upsert_device(device_id, name=f"ha-coap-{device_id}", plant=plant, address=f"fd11::{plant}",
+                                  last_seen=now, battery=0 if plant == "basil" else 80, soil_moisture=100, soil_mv=70)
+    for i in range(16):
+        when = now - 11 * 3600 + i * 2400
+        services.db.add_reading("1a2b3c4d", 0, 100, 40, 21, when=when, power="battery")
+        services.db.add_reading("5e6f7a8b", 80, 40 + i % 3, 40, 21, when=when, power="battery")
+    for i in range(5):
+        services.db.add_reading("9c0d1e2f", 80, 100, 40, 21, when=now - i * 900, power="battery")
+    raised = {a["key"]: a["message"] for a in services.alerts.scan()}
+    assert set(raised) == {"gauge:1a2b3c4d", "soil-stuck:1a2b3c4d"}
+    assert raised["gauge:1a2b3c4d"].startswith("basil's battery has read 0 % for 12 hours while it kept running")
+    assert raised["soil-stuck:1a2b3c4d"].startswith("basil's soil has read exactly 100 % for 12 hours (its sensor gives 70 mV)")
+    # The soil moves again: that one clears
+    services.db.add_reading("1a2b3c4d", 0, 62, 40, 21, when=now + 1, power="battery")
+    services.alerts.scan()
+    assert {a["key"] for a in services.db.open_alerts()} == {"gauge:1a2b3c4d"}
+
+
 def test_alerts_dismissed_before_the_upgrade_dont_stay_quiet(tmp_path):
     import sqlite3
     from hacoap_manager.db import Database

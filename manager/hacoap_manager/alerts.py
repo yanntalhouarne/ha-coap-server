@@ -1,7 +1,8 @@
 """Alerts: a device that stopped answering, a low battery, a plant that needs water, a failed
 update, a board that crashed (or was restarted by its watchdog), the border router down (or its
 radio unplugged, or off the Thread network), every board silent at once, a board whose link
-stays weak for hours, one that keeps changing routers, one that answers but stopped sampling, and a router
+stays weak for hours, one that keeps changing routers, one that answers but stopped sampling, a sensor
+that doesn't measure (its battery at 0 % while it runs, its soil stuck at 0 or 100 %), and a router
 boards went through that went away (unplugged, or its PC asleep). They're raised when
 the condition starts and cleared when it ends (or dismissed), and each new one is sent to the
 page, which can show it as a browser notification.
@@ -25,6 +26,24 @@ WEAK_READINGS = 3     # ...from this many readings
 SWITCHES = 3          # a board that changed routers this many times in the last day: an alert
 SWITCH_HOURS = 24
 NOT_SAMPLING_S = 2 * 3600  # a board that answers but took no sample for this long: an alert
+STUCK_HOURS = 12      # a sensor whose readings sat at the end of its scale this long...
+STUCK_READINGS = 12   # ...in this many readings or more: it isn't measuring
+
+
+def stuck_sensors(readings):
+    """Which of a board's sensors don't measure, from its readings of the last STUCK_HOURS (STUCK_READINGS
+    or more): {"battery": True} when its battery read 0 % in every one while it ran on its battery (a
+    flat battery stops the board long before that), {"soil": value} when its soil read the same 0 or
+    100 % in every one (a sensor unplugged, or out of the soil: real soil moves a little)."""
+    if len(readings) < STUCK_READINGS:
+        return {}
+    found = {}
+    if all(r["battery"] == 0 and r.get("power", "battery") in ("battery", "") for r in readings):
+        found["battery"] = True
+    soils = {r["soil_moisture"] for r in readings}
+    if len(soils) == 1 and soils <= {0, 100}:
+        found["soil"] = soils.pop()
+    return found
 
 
 def _nth(n):
@@ -122,7 +141,22 @@ class AlertService:
             # Only once the app has asked every device: at start, the last answers are old.
             if self.inventory.refreshed and not device["online"] and device["last_seen"] is not None:
                 found[f"offline:{device_id}"] = ("offline", device_id, f"{NAME} stopped answering")
-            if device["battery"] is not None and device["battery"] <= fleet.LOW_BATTERY and not fleet.on_usb(device):
+            stuck = stuck_sensors(self.db.readings(device_id, now - STUCK_HOURS * 3600))
+            if stuck.get("battery"):
+                # Instead of a low battery: it isn't low, it isn't measured
+                found[f"gauge:{device_id}"] = ("sensor", device_id,
+                                               f"{NAME}'s battery has read 0 % for {STUCK_HOURS} hours while it kept "
+                                               f"running: its battery level isn't measured, so nothing can warn "
+                                               f"you before it runs flat. Is its battery wire loose?")
+            if "soil" in stuck:
+                mv = f" (its sensor gives {device['soil_mv']} mV)" if device.get("soil_mv") is not None else ""
+                found[f"soil-stuck:{device_id}"] = ("sensor", device_id,
+                                                    f"{NAME}'s soil has read exactly {stuck['soil']} % for "
+                                                    f"{STUCK_HOURS} hours{mv}: is its sensor unplugged, or out "
+                                                    f"of the soil? If it is in, calibrate it (its page, Settings "
+                                                    f"on the board)")
+            if (device["battery"] is not None and device["battery"] <= fleet.LOW_BATTERY and not fleet.on_usb(device)
+                    and not stuck.get("battery")):
                 found[f"battery:{device_id}"] = ("battery", device_id,
                                                  f"{NAME}'s battery is low (under {fleet.LOW_BATTERY + 1} %)")
             if device["needs_water"]:

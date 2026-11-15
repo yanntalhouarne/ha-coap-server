@@ -96,7 +96,9 @@ const lastSignal = (id) => { const points = (net.signalHistory || {})[id]; retur
 export function attention(device) {
   const found = [];
   if (!device.online && device.last_seen) found.push({ text: 'offline', level: 'bad' });
-  if (!missing(device.battery) && !onUsb(device) && device.battery <= LOW_BATTERY) found.push({ text: 'low battery', level: 'bad' });
+  // 0 % while it answers: not flat (it would be off), its level isn't measured (see the alerts' stuck sensors)
+  if (device.battery === 0 && device.online && !onUsb(device)) found.push({ text: 'battery not measured', level: 'bad' });
+  else if (!missing(device.battery) && !onUsb(device) && device.battery <= LOW_BATTERY) found.push({ text: 'low battery', level: 'bad' });
   if (device.needs_water) found.push({ text: 'needs water', level: 'warn' });
   if (device.tank && device.tank.low) found.push({ text: 'tank low', level: 'warn' });
   const signal = lastSignal(device.device_id);
