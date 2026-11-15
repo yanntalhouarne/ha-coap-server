@@ -8,17 +8,18 @@ Start here when you come back. To pick up with Claude, say: *"Resume from docs/N
 |---|---|
 | Boards | Five in use (ha-coap-3, -7, -9, -10, -11), all on the newest firmware (d17066d, image 03de8c17, Production profile). Boards 4 and 5 are off. Their bootloaders still have **MCUboot's development key**: updates must be signed with it (the Builds tab chooses it). **ha-coap-10 has been offline since 2026-11-13 21:57**: its battery read 0 % all week (not measured), so it probably ran flat unseen. **Every board's soil reads 100 %** (40 to 95 mV from the sensor) and always has: sensors not in soil, unplugged, or uncalibrated |
 | Server | The VM `hacoap` (LAN 192.168.50.178, ZeroTier 10.243.120.130) runs the fleet manager (always on, deployed from `fleet-manager`) and the Thread border router (Docker container `otbr`, its radio dongle passed through from the Proxmox host). See `manager/README.md` → Running it on a server, and Reaching the server |
-| Home Assistant | The [HA CoAP integration](https://github.com/yanntalhouarne/ha-coap-integration) v2.5.0 (released 2026-11-13): the boards, their pushes, the fleet manager's firmware updates, tanks, battery forecasts, care tasks, each board's round trip, and the plant card |
+| Home Assistant | The [HA CoAP integration](https://github.com/yanntalhouarne/ha-coap-integration) v2.5.0 (released 2026-11-13; **v2.6.0 tagged 2026-11-15, to publish**: Needs attention, the fleet manager's alerts as Repairs, unknown readings, Battery voltage): the boards, their pushes, the fleet manager's firmware updates, tanks, battery forecasts, care tasks, each board's round trip, and the plant card |
 | `main` | Merged from `fleet-manager` on 2026-11-13 (4b6a857); `fleet-manager` has moved on since (the Devices tab, the stuck sensor alert) |
 | `fleet-manager` | Where the work goes on (the server deploys from it), merged into `main` by pull request now and then |
 
 ## Next, in order
 
-1. **ha-coap-10:** charge it or plug it in on USB, and check its battery wire (its level read 0 % all week while it ran).
-2. **The soil sensors:** put them in the soil (or plug them in), then calibrate each (its page → Settings on the board → Measure now, Use as dry / Use as wet). Until then the **stuck sensor** alerts say which ones still read 100 %.
-3. **Set the plants up**: a name, a location, each plant's tank size (its page → Watering) and care tasks, so they show in the fleet manager and in Home Assistant.
-4. **Ping all** once (Network tab), and set **Ping every** (Settings → Network and timing) to fill the round trip charts and Home Assistant's Round trip sensors.
-5. **At a board visit, with a J-Link**: flash each board's bootloader made with your own key (Builds tab → Flash a board over SWD, a build signed with your key). From then on, its updates are signed with your key, and anyone with MCUboot's public development key can no longer update it.
+1. **Roll out the firmware of 2026-11-15** (c085098: a sensor it can't read is sent as unknown, not 0; `diag` gives the battery's voltage and the failed sensors). Order: publish integration **v2.6.0** and restart Home Assistant first (older versions would show 255 %), then Builds → Production, **sign with: the development key** → Build, then Updates.
+2. **ha-coap-10:** charge it or plug it in on USB, and check its battery wire (its level read 0 % all week while it ran).
+3. **The soil sensors:** put them in the soil (or plug them in), then calibrate each (its page → Settings on the board → **Calibrate the soil sensor…**). Until then the **stuck sensor** alerts say which ones still read 100 %.
+4. **Set the plants up** (Devices → More → **Set up the plants…**: names, rooms, targets and tanks on one form; care tasks on each plant's page), so they show in the fleet manager and in Home Assistant.
+5. **Ping all** once (Network tab), and set **Ping every** (Settings → Network and timing) to fill the round trip charts and Home Assistant's Round trip sensors.
+6. **At a board visit, with a J-Link**: flash each board's bootloader made with your own key (Builds tab → Flash a board over SWD, a build signed with your key). From then on, its updates are signed with your key, and anyone with MCUboot's public development key can no longer update it.
 
 ## Not tried on the real hardware yet
 
