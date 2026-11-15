@@ -133,10 +133,10 @@ static void test_negative_temperatures_and_clamping(void)
 	set_readings(WET, 50, -3, -200);
 	fake_dwork_run(&sample_work);
 	CHECK_EQ(sensors_get().air_humidity, 0);
-	CHECK_EQ(sensors_get().temperature, -128);
+	CHECK_EQ(sensors_get().temperature, -127); // -128 is kept for a temperature not read
 }
 
-static void test_failed_readings_read_zero(void)
+static void test_failed_readings_are_unknown_not_zero(void)
 {
 	struct sensors_data data;
 
@@ -149,11 +149,24 @@ static void test_failed_readings_read_zero(void)
 	sensors_start();
 
 	data = sensors_get();
-	CHECK_EQ(data.soil_moisture, 0);
-	CHECK_EQ(data.battery_soc, 0);
-	CHECK_EQ(data.air_humidity, 0);
-	CHECK_EQ(data.temperature, 0);
+	/* Not 0: an empty battery or a dry soil would look real */
+	CHECK_EQ(data.soil_moisture, SENSOR_UNKNOWN);
+	CHECK_EQ(data.battery_soc, SENSOR_UNKNOWN);
+	CHECK_EQ(data.air_humidity, SENSOR_UNKNOWN);
+	CHECK_EQ(data.temperature, SENSOR_UNKNOWN_TEMP);
+	CHECK_EQ(data.battery_mv, -1);
+	CHECK_EQ(data.failed, SENSOR_SOIL | SENSOR_FUEL_GAUGE | SENSOR_AIR);
 	CHECK_EQ(fake_gpio_value[FAKE_PIN_sensor_en], 0); // powered down after the failed read
+
+	/* Working again: known again */
+	fake_sensor_err = 0;
+	fake_fuel_gauge_err = 0;
+	fake_adc_read_err = 0;
+	fake_dwork_run(&sample_work);
+	data = sensors_get();
+	CHECK_EQ(data.battery_soc, 87);
+	CHECK_EQ(data.battery_mv, 3712);
+	CHECK_EQ(data.failed, 0);
 }
 
 static void test_missing_sensors_are_not_read(void)
@@ -167,9 +180,10 @@ static void test_missing_sensors_are_not_read(void)
 
 	CHECK_EQ(fake_adc_reads, 0);
 	CHECK_EQ(fake_slept_ms, 0); // soil sensor never powered
-	CHECK_EQ(sensors_get().soil_moisture, 0);
-	CHECK_EQ(sensors_get().air_humidity, 0);
+	CHECK_EQ(sensors_get().soil_moisture, SENSOR_UNKNOWN);
+	CHECK_EQ(sensors_get().air_humidity, SENSOR_UNKNOWN);
 	CHECK_EQ(sensors_get().battery_soc, 87);
+	CHECK_EQ(sensors_get().failed, SENSOR_SOIL | SENSOR_AIR);
 }
 
 static void test_the_calibration_comes_from_the_settings(void)
@@ -189,6 +203,7 @@ static void test_samples_report_the_soil_voltage_and_count(void)
 	set_readings(1696, 87, 55, 21);
 	sensors_start();
 	CHECK_EQ(sensors_get().soil_mv, 1696);
+	CHECK_EQ(sensors_get().battery_mv, 3712);
 	CHECK_EQ(sensors_get().samples, 1);
 
 	fake_adc_read_err = -EIO;
@@ -237,7 +252,7 @@ int main(void)
 	RUN_TEST(test_start_samples_now_and_then_every_period);
 	RUN_TEST(test_soil_sensor_is_powered_only_while_sampling);
 	RUN_TEST(test_negative_temperatures_and_clamping);
-	RUN_TEST(test_failed_readings_read_zero);
+	RUN_TEST(test_failed_readings_are_unknown_not_zero);
 	RUN_TEST(test_missing_sensors_are_not_read);
 	RUN_TEST(test_the_calibration_comes_from_the_settings);
 	RUN_TEST(test_samples_report_the_soil_voltage_and_count);

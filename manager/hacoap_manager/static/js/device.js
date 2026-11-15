@@ -82,6 +82,10 @@ export async function loadDevicePage(id) {
   loadDeviceTimeline(id).catch(() => {});
 }
 
+// A sensor the board said it couldn't read at its last sample ('diag' failed: 1 air, 2 fuel gauge, 4 soil)
+const notRead = (device, bit) => (device.online && (device.sensors_failed || 0) & bit
+  ? h('span', { class: 'text-danger' }, "not read: its sensor didn't answer") : null);
+
 export function renderDeviceStatus(device) {
   if (device.device_id !== devicePage.id) return;
   const forecast = devicePage.details && devicePage.details.health.battery_forecast;
@@ -92,11 +96,12 @@ export function renderDeviceStatus(device) {
     ...deviceTags(device).map((t) => h('span', { class: 'tag ms-2' }, t)));
   document.getElementById('device-status').replaceChildren(detailsTable([
     ['Last seen', ago(device.last_seen)],
-    ['Battery', device.battery !== null && device.battery !== undefined
-      ? `${device.battery} % · ${onUsb(device) ? powerText(device) : daysText(forecast)}` : powerText(device)],
-    ['Soil moisture', pct(device.soil_moisture)],
-    ['Air humidity', pct(device.air_humidity)],
-    ['Temperature', device.temperature !== null && device.temperature !== undefined ? `${device.temperature} °C` : ''],
+    ['Battery', [device.battery !== null && device.battery !== undefined
+      ? `${device.battery} % · ${onUsb(device) ? powerText(device) : daysText(forecast)}` : notRead(device, 2) || powerText(device),
+      device.battery_mv ? h('span', { class: 'text-body-secondary' }, ` · ${(device.battery_mv / 1000).toFixed(2)} V`) : '']],
+    ['Soil moisture', notRead(device, 4) || pct(device.soil_moisture)],
+    ['Air humidity', notRead(device, 1) || pct(device.air_humidity)],
+    ['Temperature', notRead(device, 1) || (device.temperature !== null && device.temperature !== undefined ? `${device.temperature} °C` : '')],
     ['Device ID', device.device_id],
     ['Address', device.address],
     ['Problem', device.last_error],

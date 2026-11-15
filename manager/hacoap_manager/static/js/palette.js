@@ -32,6 +32,7 @@ export function paletteItems() {
   action('Read all firmware', 'which image each device runs', runOnTab('devices', 'read-all-slots'));
   action('Check my connection', 'each step from this computer to the boards', () => runDoctor());
   action('Print labels', 'for the pots or the boards', runOnTab('devices', 'labels-open'));
+  action('Set up the plants', 'names, rooms, watering targets and tanks, on one form', runOnTab('devices', 'setup-open'));
   action('Wall display', 'full screen, for a spare monitor', () => { location.hash = '#wall'; });
   action('Weekly summary', 'what happened this week, to print', () => { location.hash = '#summary'; });
   if (!(state.status && state.status.demo)) action('Start the demo', 'simulated boards, in a new tab', runOnTab('settings', 'demo-start'));

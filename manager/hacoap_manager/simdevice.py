@@ -134,6 +134,7 @@ class SimulatedDevice:
     boots: int = 1
     reset_cause: str = "power"
     fault: str = ""
+    failed: int = 0                  # sensors it can't read (coap.SENSOR_* bits): they read unknown
     samples: int = 1
     settings: dict = field(default_factory=lambda: {name: values[0] for name, values in SETTINGS.items()})
     srp_server: SimulatedSrpServer = None   # SRP_SERVER unless given
@@ -221,12 +222,21 @@ class SimulatedDevice:
         dry, wet = self.settings["soil_dry_mv"], self.settings["soil_wet_mv"]
         soil = round(min(max((dry - self.soil_mv()) / (dry - wet) * 100, 0), 100))
         if not self.dynamic:
-            return bytes([soil]) + self.data[1:]
+            return self._unread(bytes([soil]) + self.data[1:])
         hours = self._hours()
         battery = self._battery(hours)
         humidity = round(55 + 10 * math.sin(hours / 9 + 1 + self.phase))
         temperature = round(18 + 6 * math.sin(hours / 4 + self.phase))
-        return bytes([soil, battery, humidity, temperature & 0xFF])
+        return self._unread(bytes([soil, battery, humidity, temperature & 0xFF]))
+
+    def _unread(self, data):
+        """The readings with the sensors it can't read as unknown, as newer firmware sends them."""
+        soil, battery, air, temperature = data
+        unknown = coap.UNKNOWN
+        return bytes([unknown if self.failed & coap.SENSOR_SOIL else soil,
+                      unknown if self.failed & coap.SENSOR_FUEL_GAUGE else battery,
+                      unknown if self.failed & coap.SENSOR_AIR else air,
+                      0x80 if self.failed & coap.SENSOR_AIR else temperature])
 
     def _battery(self, hours):
         """Draining on its battery, or rising on a charger until it's full (then 'charged')."""
@@ -319,9 +329,12 @@ class SimulatedDevice:
             text += f",fault={self.fault}"
         text += (f",role=child,srp={self.srp_state},rloc={self.rloc16:04x},parent={self.parent_rloc16:04x},"
                  f"rssi=-62,last_rssi=-60,lq=3")
-        text += f",soil_mv={self.soil_mv()},power={self.power}"
+        text += f",soil_mv={-1 if self.failed & coap.SENSOR_SOIL else self.soil_mv()},power={self.power}"
         if self.history:
             text += f",button_s={self.button_s},pump_ms={self.pump_ms},pump_s={self.pump_duration}"  # with 'hist': the same firmware
+            battery = self.readings()[1]
+            vbat = -1 if self.failed & coap.SENSOR_FUEL_GAUGE else 3300 + battery * 9
+            text += f",vbat={vbat},failed={self.failed}"
         return text.encode()
 
     def _settings_response(self):

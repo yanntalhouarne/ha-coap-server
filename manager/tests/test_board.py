@@ -145,6 +145,36 @@ def test_drain_and_forecast_leave_usb_power_out():
     assert fleet.battery_forecast(readings + [{"time": now, "battery": 87, "power": "charging"}]) is None
 
 
+def test_parse_diag_battery_voltage_and_failed_sensors():
+    diag = coap.parse_diag(b"boots=1,up=5,reset=power,role=child,soil_mv=-1,power=battery,vbat=3712,failed=6")
+    assert (diag.battery_mv, diag.failed) == (3712, coap.SENSOR_FUEL_GAUGE | coap.SENSOR_SOIL)
+    assert coap.parse_diag(b"boots=1,up=5,reset=power,role=child,vbat=-1,failed=0").battery_mv is None  # not read
+    older = coap.parse_diag(b"boots=1,up=5,reset=power,role=child,soil_mv=900")
+    assert (older.battery_mv, older.failed) == (None, None)
+
+
+async def test_a_sensor_the_board_couldnt_read(client, services, start_sim):
+    """Its fuel gauge doesn't answer: its battery is unknown (not 0 %), an alert says so, and no low battery
+    alert. It answers again: the alert clears."""
+    server = await start_sim(dynamic=False)
+    device = await add_board(client, services, server)
+    assert device["battery_mv"] == 3300 + 87 * 9 and device["sensors_failed"] == 0
+    server.device.failed = coap.SENSOR_FUEL_GAUGE
+    server.device.sample()
+    device = await refresh(client)
+    assert (device["battery"], device["battery_mv"], device["sensors_failed"]) == (None, None, coap.SENSOR_FUEL_GAUGE)
+    assert services.db.readings("1a2b3c4d")[-1]["battery"] is None
+    raised = {a["key"]: a["message"] for a in services.alerts.scan()} | {a["key"]: a["message"] for a in services.db.open_alerts()}
+    assert raised["sensor-failed:1a2b3c4d"].endswith("couldn't read its fuel gauge: its battery level is unknown. "
+                                                     "A loose wire, or a sensor not fitted?")
+    assert not [k for k in raised if k.startswith("battery:")]
+    server.device.failed = 0
+    server.device.sample()
+    await refresh(client)
+    services.alerts.scan()
+    assert not [a for a in services.db.open_alerts() if a["key"] == "sensor-failed:1a2b3c4d"]
+
+
 def test_a_low_battery_on_usb_is_no_alert(services):
     services.db.upsert_device("1a2b3c4d", address="127.0.0.1", battery=10, power="charging")
     assert not [key for key in services.alerts.conditions() if key.startswith("battery:")]

@@ -317,6 +317,7 @@ struct fuel_gauge_get_property
 };
 
 extern uint8_t fake_battery_soc;
+extern int fake_battery_uv;
 extern int fake_fuel_gauge_err;
 
 int fuel_gauge_get_prop(const struct device *dev, struct fuel_gauge_get_property *props, size_t props_len);

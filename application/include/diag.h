@@ -50,12 +50,16 @@ void diag_link_read(otInstance *instance, struct diag_link *link);
 
 /* Writes the 'diag' payload, for example
  * "boots=12,up=3600,reset=crash,fault=3@0001a2b4,role=child,srp=registered,rloc=5c01,parent=5c00,rssi=-62,
- *  last_rssi=-60,lq=3,soil_mv=1696,power=charging,button_s=6,pump_ms=14020,pump_s=3,observers=3"
+ *  last_rssi=-60,lq=3,soil_mv=1696,power=charging,button_s=6,pump_ms=14020,pump_s=3,observers=3,
+ *  vbat=3712,failed=0"
  * ('fault' only after a crash, the link only when attached; 'srp' is srp_state(), 'power'
  * power_name(), 'button_s' pump_button_seconds(), 'pump_ms' pump_run_ms(), 'pump_s' the pump's run
- * time setting, 'observers' how many can observe 'hist' at once, with CONFIG_HACOAP_PUSH). Returns
- * its length. */
+ * time setting, 'observers' how many can observe 'hist' at once, with CONFIG_HACOAP_PUSH; 'vbat' the
+ * battery's voltage in mV, -1 when the fuel gauge didn't give it, 'failed' the SENSOR_* bits
+ * (sensors.h) of the sensors the last sample couldn't read: last, so that a full buffer drops them
+ * first). Returns its length. */
 size_t diag_format(char *payload, size_t size, const struct diag_link *link, const char *srp, int32_t soil_mv,
-		   const char *power, uint32_t button_s, uint32_t pump_ms, uint8_t pump_s);
+		   const char *power, uint32_t button_s, uint32_t pump_ms, uint8_t pump_s, int32_t battery_mv,
+		   uint32_t failed);
 
 #endif // DIAG_H_

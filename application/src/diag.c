@@ -165,7 +165,8 @@ void diag_link_read(otInstance *instance, struct diag_link *link)
 }
 
 size_t diag_format(char *payload, size_t size, const struct diag_link *link, const char *srp, int32_t soil_mv,
-		   const char *power, uint32_t button_s, uint32_t pump_ms, uint8_t pump_s)
+		   const char *power, uint32_t button_s, uint32_t pump_ms, uint8_t pump_s, int32_t battery_mv,
+		   uint32_t failed)
 {
 	size_t length = 0U;
 	int written;
@@ -209,6 +210,8 @@ size_t diag_format(char *payload, size_t size, const struct diag_link *link, con
 	 * when there's room for both (firmware without this field keeps one) */
 	APPEND(",observers=%u", (unsigned int)CONFIG_HACOAP_PUSH_OBSERVERS);
 #endif
+	APPEND(",vbat=%d", (int)battery_mv);
+	APPEND(",failed=%u", (unsigned int)failed);
 
 #undef APPEND
 

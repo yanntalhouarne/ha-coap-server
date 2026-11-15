@@ -1116,6 +1116,12 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         now = time.time()
         result = []
         round_trips = s.db.last_round_trips()
+        # The open alerts (not dismissed): each board's with it, the rest (the network's, the border router's) apart
+        shown = lambda a: {"key": a["key"], "kind": a["kind"], "message": a["message"], "raised": a["raised"]}
+        open_alerts = s.alerts.state()["open"]
+        for_device = {}
+        for alert in open_alerts:
+            for_device.setdefault(alert["device_id"], []).append(shown(alert))
         for device in s.inventory.devices():
             on_usb = device["power"] in fleet.ON_USB
             readings = s.db.readings(device["device_id"], since=now - fleet.FORECAST_WINDOW_DAYS * DAY_S)
@@ -1131,14 +1137,20 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
                 "photo": device["photo"],  # when its newest photo was added (/api/devices/<id>/photo), or None
                 # Its last silent ping (Ping all, or the timed ones): {time, ms (None: no answer)}, or None
                 "round_trip": round_trips.get(device["device_id"]),
+                "alerts": for_device.get(device["device_id"], []),
+                # The sensors it couldn't read at its last sample (1 air, 2 fuel gauge, 4 soil; None: firmware
+                # that doesn't say), and its battery's voltage (mV, None when not read)
+                "sensors_failed": device["sensors_failed"] if device["online"] else None,
+                "battery_mv": device["battery_mv"],
             })
-        return {"devices": result}
+        return {"devices": result, "alerts": for_device.get("", [])}
 
     @app.get("/api/ha/plants")
     async def ha_plants():
         """Each plant's water tank (None: not tracked), its battery's days left (None: on USB, or
-        no clear trend yet), its care tasks, when its photo was added (None: none), and its last
-        silent ping's round trip (None: never pinged)."""
+        no clear trend yet), its care tasks, when its photo was added (None: none), its last
+        silent ping's round trip (None: never pinged), its open alerts, the sensors it couldn't read
+        and its battery's voltage; and the open alerts about no board (the network, the border router)."""
         return await asyncio.to_thread(_ha_plants)
 
     @app.post("/api/ha/update")

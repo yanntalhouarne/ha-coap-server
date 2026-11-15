@@ -39,7 +39,7 @@ static void reset_module(void)
 
 static const char *format(const struct diag_link *link, int32_t soil_mv)
 {
-	size_t length = diag_format(payload, sizeof(payload), link, "registered", soil_mv, "battery", 6, 14020, 3);
+	size_t length = diag_format(payload, sizeof(payload), link, "registered", soil_mv, "battery", 6, 14020, 3, 3712, 0);
 
 	payload[length] = '\0';
 	return payload;
@@ -82,7 +82,7 @@ static void test_each_boot_is_counted(void)
 	reset_module();
 	diag_init();
 	CHECK_EQ(fake_boot_counts, 1);
-	CHECK_STR(format(&detached, 1696), "boots=12,up=0,reset=power,role=detached,srp=registered,soil_mv=1696,power=battery,button_s=6,pump_ms=14020,pump_s=3,observers=3");
+	CHECK_STR(format(&detached, 1696), "boots=12,up=0,reset=power,role=detached,srp=registered,soil_mv=1696,power=battery,button_s=6,pump_ms=14020,pump_s=3,observers=3,vbat=3712,failed=0");
 }
 
 static void test_a_crash_is_recorded_for_the_next_boot(void)
@@ -98,7 +98,7 @@ static void test_a_crash_is_recorded_for_the_next_boot(void)
 	fake_reset_cause = RESET_SOFTWARE;
 	diag_init();
 	CHECK_EQ(diag_reset_cause(), DIAG_RESET_CRASH);
-	CHECK_STR(format(&detached, -1), "boots=12,up=0,reset=crash,fault=3@0001a2b4,role=detached,srp=registered,soil_mv=-1,power=battery,button_s=6,pump_ms=14020,pump_s=3,observers=3");
+	CHECK_STR(format(&detached, -1), "boots=12,up=0,reset=crash,fault=3@0001a2b4,role=detached,srp=registered,soil_mv=-1,power=battery,button_s=6,pump_ms=14020,pump_s=3,observers=3,vbat=3712,failed=0");
 
 	/* Read once: the boot after that is an ordinary one */
 	fake_reset_cause = RESET_SOFTWARE;
@@ -142,7 +142,7 @@ static void test_the_link_to_the_parent(void)
 	diag_init();
 	fake_uptime_ms = 3600500;
 	CHECK_STR(format(&link, 1696),
-		  "boots=12,up=3600,reset=power,role=child,srp=registered,rloc=5c01,parent=5c00,rssi=-62,last_rssi=-60,lq=3,soil_mv=1696,power=battery,button_s=6,pump_ms=14020,pump_s=3,observers=3");
+		  "boots=12,up=3600,reset=power,role=child,srp=registered,rloc=5c01,parent=5c00,rssi=-62,last_rssi=-60,lq=3,soil_mv=1696,power=battery,button_s=6,pump_ms=14020,pump_s=3,observers=3,vbat=3712,failed=0");
 
 	fake_device_role = OT_DEVICE_ROLE_DETACHED;
 	diag_link_read(&fake_ot_instance, &link);
@@ -157,21 +157,61 @@ static void test_a_small_buffer_gets_whole_fields(void)
 
 	reset_module();
 	diag_init();
-	length = diag_format(payload, 20, &detached, "off", 1696, "charging", 6, 14020, 3);
+	length = diag_format(payload, 20, &detached, "off", 1696, "charging", 6, 14020, 3, 3712, 0);
 	payload[length] = '\0';
 	CHECK_STR(payload, "");                      // the first field doesn't fit at all
-	length = diag_format(payload, 52, &detached, "off", 1696, "charging", 6, 14020, 3);
+	length = diag_format(payload, 52, &detached, "off", 1696, "charging", 6, 14020, 3, 3712, 0);
 	payload[length] = '\0';
 	CHECK_STR(payload, "boots=12,up=0,reset=power,role=detached,srp=off"); // no half field
-	CHECK_EQ(diag_format(payload, 0, &detached, "off", 0, "charging", 6, 14020, 3), 0);
-	length = diag_format(payload, sizeof(payload), &detached, "off", 1696, "charging", 6, 14020, 3);
+	CHECK_EQ(diag_format(payload, 0, &detached, "off", 0, "charging", 6, 14020, 3, -1, 0), 0);
+	length = diag_format(payload, sizeof(payload), &detached, "off", 1696, "charging", 6, 14020, 3, 3712, 0);
 	payload[length] = '\0';
 	CHECK(strstr(payload, ",soil_mv=1696,power=charging,button_s=6") != NULL);
+}
+
+static void test_the_battery_voltage_and_the_sensors_that_failed(void)
+{
+	size_t length;
+
+	reset_module();
+	diag_init();
+	/* No voltage from the gauge, the gauge and the soil sensor not read: the fleet manager shows them
+	 * as unknown rather than as 0 % */
+	length = diag_format(payload, sizeof(payload), &detached, "off", -1, "battery", 0, 0, 3, -1,
+			     6U /* SENSOR_FUEL_GAUGE | SENSOR_SOIL */);
+	payload[length] = '\0';
+	CHECK(strstr(payload, ",vbat=-1,failed=6") != NULL);
+	CHECK(strstr(payload, ",soil_mv=-1,") != NULL);
+	/* The longest payload still fits whole, the new fields included: after a crash, attached */
+	{
+		z_arch_esf_t esf = {.basic = {.pc = 0xffffffff}};
+
+		k_sys_fatal_error_handler(255, &esf);
+		fake_reset_cause = RESET_SOFTWARE;
+	}
+	{
+		struct diag_link longest = {.role = "detached", .attached = true, .rloc16 = 0xffff, .parent_rloc16 = 0xffff,
+					    .parent_rssi = -128, .last_rssi = -128, .link_quality = 3};
+		static char big[256]; /* DIAG_PAYLOAD_MAX_SIZE (coap_resources.h) */
+
+		fake_boots = 4294967294U;
+		diag_init();
+		CHECK_EQ(diag_reset_cause(), DIAG_RESET_CRASH);
+		fake_uptime_ms = 4294967295000LL;
+		length = diag_format(big, sizeof(big), &longest, "registering", -32768, "charging", 4294967295U,
+				     4294967295U, 255, 32767, 7);
+		CHECK(length < sizeof(big));
+		big[length] = '\0';
+		CHECK(strstr(big, ",vbat=32767,failed=7") != NULL);
+		CHECK(strstr(big, "fault=255@ffffffff") != NULL);
+	}
+	fake_uptime_ms = 0;
 }
 
 int main(void)
 {
 	RUN_TEST(test_reset_causes);
+	RUN_TEST(test_the_battery_voltage_and_the_sensors_that_failed);
 	RUN_TEST(test_each_boot_is_counted);
 	RUN_TEST(test_a_crash_is_recorded_for_the_next_boot);
 	RUN_TEST(test_a_damaged_record_is_not_a_crash);

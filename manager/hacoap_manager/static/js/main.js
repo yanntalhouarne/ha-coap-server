@@ -24,6 +24,7 @@ import { connectEvents, renderClock } from './live.js';
 import { setTheme } from './themes.js';
 import './pages.js';
 import './palette.js';
+import './setup.js';
 
 setTheme(null);  // the theme chosen (System included), as theme.js applied it
 renderClock();

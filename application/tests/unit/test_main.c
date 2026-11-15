@@ -63,6 +63,8 @@ static struct
 	uint32_t pump_ms;
 	uint32_t diag_pump_ms;
 	uint8_t diag_pump_s;
+	int32_t diag_battery_mv;
+	uint32_t diag_failed;
 	bool observed;        // someone observes 'hist' (observer 0)...
 	uint32_t observed_next; // ...and has every sample before this one
 	int notifies;
@@ -326,8 +328,11 @@ void diag_link_read(otInstance *instance, struct diag_link *link)
 }
 
 size_t diag_format(char *payload, size_t size, const struct diag_link *link, const char *srp, int32_t soil_mv,
-		   const char *power, uint32_t button_s, uint32_t pump_ms, uint8_t pump_s)
+		   const char *power, uint32_t button_s, uint32_t pump_ms, uint8_t pump_s, int32_t battery_mv,
+		   uint32_t failed)
 {
+	fake_mod.diag_battery_mv = battery_mv;
+	fake_mod.diag_failed = failed;
 	fake_mod.diag_button_s = button_s;
 	fake_mod.diag_pump_ms = pump_ms;
 	fake_mod.diag_pump_s = pump_s;
@@ -527,6 +532,12 @@ static void test_diag_reports_the_link_and_the_soil_voltage(void)
 	fake_mod.pump_duration = 7;
 	(void)on_diag_get(payload, sizeof(payload));
 	CHECK_EQ(fake_mod.diag_pump_s, 7);
+
+	fake_mod.sensors.battery_mv = 3712;        // the battery's voltage, and the sensors the last sample missed
+	fake_mod.sensors.failed = SENSOR_SOIL;
+	(void)on_diag_get(payload, sizeof(payload));
+	CHECK_EQ(fake_mod.diag_battery_mv, 3712);
+	CHECK_EQ(fake_mod.diag_failed, SENSOR_SOIL);
 }
 
 static void sampled(uint8_t soil);
@@ -697,6 +708,15 @@ static void test_data_sends_the_temperature_as_a_signed_byte(void)
 	CHECK_EQ(payload[1], 87);
 	CHECK_EQ(payload[2], 55);
 	CHECK_EQ(payload[3], 251); // -5 as int8_t, which the integration decodes
+
+	/* Sensors not read: sent as unknown (255, and -128 for the temperature), not 0 */
+	fake_mod.sensors = (struct sensors_data){.soil_moisture = SENSOR_UNKNOWN, .battery_soc = SENSOR_UNKNOWN,
+						 .air_humidity = SENSOR_UNKNOWN, .temperature = SENSOR_UNKNOWN_TEMP};
+	on_data_get(payload);
+	CHECK_EQ(payload[0], 255);
+	CHECK_EQ(payload[1], 255);
+	CHECK_EQ(payload[2], 255);
+	CHECK_EQ(payload[3], 128);
 }
 
 static void test_info_reports_versions_and_device_id(void)

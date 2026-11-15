@@ -59,7 +59,9 @@ CREATE TABLE IF NOT EXISTS devices (
     button_s      INTEGER,                    -- the pump's run time with its button since boot, as last reported ('diag')
     last_sample   REAL,                       -- when its newest sample was taken ('hist'), NULL: not known
     pump_ms_seen  INTEGER,                    -- its pump's run time since boot ('diag' pump_ms) its activity accounts for...
-    pump_ms_time  REAL                        -- ...with its pump runs noted until then
+    pump_ms_time  REAL,                       -- ...with its pump runs noted until then
+    battery_mv    INTEGER,                    -- its battery's voltage ('diag' vbat, newer firmware)
+    sensors_failed INTEGER                    -- the sensors its last sample couldn't read ('diag' failed: 1 air, 2 fuel gauge, 4 soil)
 );
 CREATE TABLE IF NOT EXISTS images (
     hash     TEXT PRIMARY KEY,
@@ -188,7 +190,8 @@ DEVICE_FIELDS = ("name", "address", "serial_port", "fw_version", "hw_version", "
                  "tags", "location", "plant", "water_below", "photo", "boots", "reset_cause", "fault", "uptime_s",
                  "role", "rloc16", "parent_rloc16", "parent_rssi", "link_quality", "soil_mv", "diag_time",
                  "no_diag_fw", "pump_s", "srp_state", "power", "tank_ml", "tank_filled", "pump_ml_s", "watering",
-                 "hist_boot", "hist_next", "no_hist_fw", "button_s", "last_sample", "pump_ms_seen", "pump_ms_time")
+                 "hist_boot", "hist_next", "no_hist_fw", "button_s", "last_sample", "pump_ms_seen", "pump_ms_time",
+                 "battery_mv", "sensors_failed")
 
 # Columns added after the first version: (table, column, definition), added to older databases
 ADDED_COLUMNS = [
@@ -229,6 +232,8 @@ ADDED_COLUMNS = [
     ("devices", "pump_ms_seen", "INTEGER"),
     ("devices", "pump_ms_time", "REAL"),
     ("builds", "recipe", "TEXT NOT NULL DEFAULT ''"),
+    ("devices", "battery_mv", "INTEGER"),
+    ("devices", "sensors_failed", "INTEGER"),
 ]
 
 

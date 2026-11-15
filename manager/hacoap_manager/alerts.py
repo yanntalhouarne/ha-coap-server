@@ -12,7 +12,7 @@ an alert follows a rename."""
 
 import time
 
-from . import fleet
+from . import coap, fleet
 from .naming import display_name
 from .inventory import reset_text
 
@@ -28,6 +28,20 @@ SWITCH_HOURS = 24
 NOT_SAMPLING_S = 2 * 3600  # a board that answers but took no sample for this long: an alert
 STUCK_HOURS = 12      # a sensor whose readings sat at the end of its scale this long...
 STUCK_READINGS = 12   # ...in this many readings or more: it isn't measuring
+
+# The sensors a board says it couldn't read ('diag' failed, newer firmware): what that leaves unknown
+FAILED_SENSORS = ((coap.SENSOR_FUEL_GAUGE, "fuel gauge", "battery level"), (coap.SENSOR_SOIL, "soil sensor", "soil moisture"),
+                  (coap.SENSOR_AIR, "air sensor", "air humidity and temperature"))
+
+
+def failed_sensors(device):
+    """[(sensor, what it leaves unknown)] the board couldn't read at its last sample, while it answers."""
+    failed = device.get("sensors_failed") or 0
+    return [(name, what) for bit, name, what in FAILED_SENSORS if failed & bit] if device.get("online") else []
+
+
+def _and(words):
+    return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
 
 
 def stuck_sensors(readings):
@@ -148,6 +162,13 @@ class AlertService:
                                                f"{NAME}'s battery has read 0 % for {STUCK_HOURS} hours while it kept "
                                                f"running: its battery level isn't measured, so nothing can warn "
                                                f"you before it runs flat. Is its battery wire loose?")
+            failed = failed_sensors(device)
+            if failed:
+                # Said by the board itself (newer firmware): no need to wait for readings that don't move
+                found[f"sensor-failed:{device_id}"] = ("sensor", device_id,
+                                                       f"{NAME} couldn't read its {_and([n for n, _ in failed])}: its "
+                                                       f"{_and([w for _, w in failed])} {'is' if len(failed) == 1 else 'are'} unknown. A loose "
+                                                       f"wire, or a sensor not fitted?")
             if "soil" in stuck:
                 mv = f" (its sensor gives {device['soil_mv']} mV)" if device.get("soil_mv") is not None else ""
                 found[f"soil-stuck:{device_id}"] = ("sensor", device_id,

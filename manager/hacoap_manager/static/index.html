@@ -306,6 +306,7 @@
               <button class="btn btn-sm btn-outline-secondary" type="submit">Add</button></div>
           </form>
           <hr class="dropdown-divider">
+          <button class="dropdown-item" type="button" id="setup-open" title="Every plant's name, room, watering target and tank, on one form">Set up the plants…</button>
           <button class="dropdown-item" type="button" id="read-all-slots" title="Asks every device which image it runs">Read all firmware</button>
           <button class="dropdown-item" type="button" id="doctor-run" title="Checks each step from this computer to the boards">Check my connection</button>
           <button class="dropdown-item" type="button" id="labels-open" title="Labels to stick on the pots or the boards">Print labels…</button>
@@ -1307,6 +1308,31 @@
       <div class="modal-header"><h5 class="modal-title" id="slots-title">Firmware slots</h5>
         <button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
       <div class="modal-body" id="slots-body"></div>
+    </div>
+  </div>
+</div>
+
+<!-- The plants, all at once -->
+<div class="modal fade" id="setup-modal" tabindex="-1" aria-labelledby="setup-title">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header"><h5 class="modal-title" id="setup-title">Set up the plants</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+      <div class="modal-body" id="setup-body"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-primary" id="setup-save">Save</button></div>
+    </div>
+  </div>
+</div>
+
+<!-- Calibrating a soil sensor, step by step -->
+<div class="modal fade" id="calibrate-modal" tabindex="-1" aria-labelledby="calibrate-title">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header"><h5 class="modal-title" id="calibrate-title">Calibrate the soil sensor</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+      <div class="modal-body" id="calibrate-body"></div>
     </div>
   </div>
 </div>

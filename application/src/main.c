@@ -182,10 +182,12 @@ static void on_ping_put(uint8_t command)
 static size_t on_diag_get(char *payload, size_t size)
 {
 	struct diag_link link;
+	struct sensors_data data = sensors_get();
 
 	diag_link_read(openthread_get_default_instance(), &link);
-	return diag_format(payload, size, &link, srp_state(openthread_get_default_instance()), sensors_get().soil_mv,
-			   power_name(power_source()), pump_button_seconds(), pump_run_ms(), pump_get_duration());
+	return diag_format(payload, size, &link, srp_state(openthread_get_default_instance()), data.soil_mv,
+			   power_name(power_source()), pump_button_seconds(), pump_run_ms(), pump_get_duration(),
+			   data.battery_mv, data.failed);
 }
 
 static size_t on_hist_get(uint32_t from, uint8_t *payload, size_t size, uint32_t *next)

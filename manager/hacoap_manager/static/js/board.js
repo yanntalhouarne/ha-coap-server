@@ -6,6 +6,7 @@ import { deviceName } from './devices.js';
 import { detailsTable } from './network.js';
 import { countTo, waitForBoard } from './motion.js';
 import { devicePage } from './device.js';
+import { openCalibration } from './setup.js';
 
 // As inventory.py's RESET_CAUSES says them
 export const RESETS = {
@@ -108,10 +109,13 @@ export function renderBoardSettings(device) {
         notify('It forgot its network: open a commissioner for it to join again', 'success', 6000);
       });
     } }, 'Forget its network…');
+  const calibrate = h('button', { class: 'btn btn-sm btn-outline-secondary', type: 'button',
+    title: "Its soil sensor's output in dry soil, then in water: what 0 % and 100 % are", onclick: () => openCalibration(device) },
+  'Calibrate the soil sensor…');
   box.replaceChildren(
     h('p', { class: 'small text-body-secondary' }, 'The board keeps these through restarts and updates. Reading or ',
       'changing them makes it poll fast for 30 s, like an update.'),
-    h('div', { class: 'd-flex flex-wrap gap-2 align-items-center' }, read, transport, forget));
+    h('div', { class: 'd-flex flex-wrap gap-2 align-items-center' }, read, transport, calibrate, forget));
 }
 
 function renderSettingsForm(device, result, how) {

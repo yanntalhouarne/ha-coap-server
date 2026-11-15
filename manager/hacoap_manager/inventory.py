@@ -370,7 +370,8 @@ class Inventory:
             self.db.add_activity(device["device_id"], "power", POWER_CHANGES[diag.power], actor="")
         fields = dict(boots=diag.boots, reset_cause=diag.reset, fault=diag.fault, uptime_s=diag.uptime_s,
                       role=diag.role, srp_state=diag.srp, rloc16=diag.rloc16, parent_rloc16=diag.parent, parent_rssi=diag.rssi,
-                      link_quality=diag.link_quality, soil_mv=diag.soil_mv, diag_time=now, no_diag_fw="", power=diag.power)
+                      link_quality=diag.link_quality, soil_mv=diag.soil_mv, diag_time=now, no_diag_fw="", power=diag.power,
+                      battery_mv=diag.battery_mv, sensors_failed=diag.failed)
         if diag.button_s is not None:
             # Its pump's runs with its button since the last answer (all of them since boot after a
             # restart), for its water tank. Not known before the first answer.

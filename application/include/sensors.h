@@ -19,14 +19,22 @@
 #define SENSOR_FUEL_GAUGE BIT(1) // MAX17048
 #define SENSOR_SOIL BIT(2)       // ADC or sensor power switch
 
-/* Latest readings. A missing or failing sensor reads 0. */
+/* A reading a missing or failing sensor gives: not 0, which looks like a real value (an empty
+ * battery, a dry soil), but one no sensor gives. The 'data' and 'hist' payloads carry them as they
+ * are, and 'diag' says which sensors failed ('failed', SENSOR_* bits). */
+#define SENSOR_UNKNOWN 0xFFU          // a percentage that wasn't read
+#define SENSOR_UNKNOWN_TEMP INT8_MIN  // a temperature that wasn't read (real ones are clamped above it)
+
+/* Latest readings */
 struct sensors_data
 {
-	uint8_t soil_moisture; // %, 0 = dry, 100 = wet
-	uint8_t battery_soc;   // %
-	uint8_t air_humidity;  // %
-	int8_t temperature;    // degC
+	uint8_t soil_moisture; // %, 0 = dry, 100 = wet; SENSOR_UNKNOWN if not read
+	uint8_t battery_soc;   // %; SENSOR_UNKNOWN if not read
+	uint8_t air_humidity;  // %; SENSOR_UNKNOWN if not read
+	int8_t temperature;    // degC; SENSOR_UNKNOWN_TEMP if not read
 	int16_t soil_mv;       // the soil sensor's output (mV), for calibrating; -1 if not read
+	int16_t battery_mv;    // the battery's voltage from the fuel gauge (mV); -1 if not read
+	uint8_t failed;        // SENSOR_* bits of the sensors not read in this sample (missing, or failed)
 	uint32_t samples;      // samples taken since boot
 };
 
