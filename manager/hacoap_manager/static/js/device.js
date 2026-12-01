@@ -3,7 +3,7 @@
 import { ago, api, busy, h, notify, onUsb, pct, photoUrl, powerText, shortHash, state, svg, when } from './core.js';
 import { daysText, renderDeviceDrain } from './dashboard.js';
 import { detailsTable, waterIn } from './network.js';
-import { deviceName, devicePath, deviceTags, otherName, pingDevice, refreshDevice, removeDevice, runDoctor, showSlots, soilGauge } from './devices.js';
+import { bootKeyBadge, deviceName, devicePath, deviceTags, otherName, pingDevice, refreshDevice, removeDevice, runDoctor, showSlots, soilGauge } from './devices.js';
 import { lineChart } from './charts.js';
 import { prepareUpdate, statusClass } from './updates.js';
 import { renderBoardSettings, renderDeviceHealth } from './board.js';
@@ -174,6 +174,7 @@ export function renderDeviceFirmware(details) {
     ['Firmware', device.fw_version ? `commit ${device.fw_version}` : ''],
     ['Image', device.image_version ? `v${device.image_version} · ${shortHash(device.image_hash)}` : 'not read yet'],
     ['Hardware', device.hw_version],
+    ['Bootloader key', device.boot_key ? bootKeyBadge(device, true) : 'not known (its image isn\'t in the library)'],
     ['Compared with the release', { current: 'running it', outdated: 'behind it', unknown: 'not known yet', 'no-release': 'no release image chosen' }[status]],
   ]);
   const buttons = h('div', { class: 'd-flex flex-wrap gap-2 mt-2' },

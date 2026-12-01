@@ -118,11 +118,30 @@ def create_services(data_dir, discover=discovery.discover):
     inventory.on_pushed = lambda device: alerts.scan()  # a plant that needs water, a board unplugged: at once
     border_router = BorderRouterService(data_dir, settings, events)
     border_router.on_board_joined = inventory.discover  # a board that joined over the air: in the list
+    signing_check = signing.SigningCheck(repository, data_dir)
+    inventory.boot_key = boot_key_of(db, images, signing_check)
     return Services(data_dir, settings, db, events, inventory, images, updates, repository, builds, network,
-                    SerialConsole(events), setup, alerts, signing.SigningCheck(repository, data_dir),
+                    SerialConsole(events), setup, alerts, signing_check,
                     PhotoStore(data_dir), UpdateCheck(), Doctor(db, settings, discover),
                     homeassistant.TokenStore(data_dir), remote=remote.RemoteAccess(data_dir),
                     border_router=border_router, autowater=AutoWatering(db, inventory, events, alerts, updates))
+
+
+def boot_key_of(db, images, signing_check):
+    """(image_hash) -> the key a board's bootloader takes: MCUboot only starts an image signed with
+    its key, so it's the one that signed the image the board runs. 'yours', 'development', or None
+    when not known (an image not in the library, or a key this computer can't check). Remembered
+    per image: it doesn't change."""
+    known = {}
+
+    def boot_key(image_hash):
+        if image_hash not in known:
+            if db.image(image_hash) is None:
+                return None  # not remembered: it may be added to the library later
+            signer = signing_check.check(image_hash, lambda: images.data(image_hash))["signer"]
+            known[image_hash] = signer if signer in ("yours", "development") else None
+        return known[image_hash]
+    return boot_key
 
 
 def _host_name(host_header):

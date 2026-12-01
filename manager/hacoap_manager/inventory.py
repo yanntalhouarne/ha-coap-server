@@ -78,6 +78,7 @@ class Inventory:
         self._last_rediscover = float("-inf")
         self.on_restart = None  # called with (device, cause, fault) after a restart that's a problem
         self.on_pushed = None   # called with the device after it pushed new samples
+        self.boot_key = None    # (image_hash) -> the key its bootloader takes, from the image it runs (app.py)
         self.observer = None    # observes the boards' 'hist' (coap.Observer), from the first refresh
         self._push_tasks = set()  # reads after a push without samples (a setting changed, a pump run ended)
         self._pump_started = {}   # device_id: when this app last started its pump (before its activity notes it)
@@ -111,7 +112,9 @@ class Inventory:
                 "needs_water": fleet.needs_water(device, self.settings),
                 "tank": fleet.tank_state(device, runs, self.settings, [r for r in recent if r[0] >= recent_since], now),
                 "watering_missed": missed,
-                "watering_rule": autowater.rule_of(device)}
+                "watering_rule": autowater.rule_of(device),
+                # 'yours', 'development' or None (not known: its image isn't in the library, or not read)
+                "boot_key": self.boot_key(device["image_hash"]) if self.boot_key and device.get("image_hash") else None}
 
     def devices(self):
         return [self.describe(d) for d in self.db.devices()]

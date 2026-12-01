@@ -722,6 +722,12 @@ button.net-figure:hover { border-color: var(--t-brand); }
 .attn-reasons { font-size: .72rem; color: var(--t-yellow); } .attn-reasons.bad { color: var(--t-red); }
 .device-card.attn-bad { box-shadow: inset 3px 0 0 var(--t-red); } .device-card.attn-warn { box-shadow: inset 3px 0 0 var(--t-yellow); }
 .devices-more-menu { min-width: 19rem; }
+/* The key a board's bootloader takes */
+.boot-key { display: inline-flex; align-items: center; gap: .2rem; margin-left: .45rem; padding: .05rem .4rem; border-radius: 1rem;
+  font-size: .7rem; white-space: nowrap; vertical-align: middle; border: 1px solid currentColor; }
+.boot-key .icon { width: .8rem; height: .8rem; }
+.boot-key.yours { color: var(--t-green); }
+.boot-key.development { color: var(--t-yellow); opacity: .85; }
 /* Setting the plants up, calibrating a soil sensor */
 .setup-table input { min-width: 6.5rem; }
 .calibrate-steps { display: flex; gap: .4rem; padding: 0; margin: 0 0 1rem; list-style: none; counter-reset: step; font-size: .85rem; flex-wrap: wrap; }

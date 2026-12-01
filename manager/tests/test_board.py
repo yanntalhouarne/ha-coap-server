@@ -439,3 +439,41 @@ async def test_the_page_can_be_installed(client):
     assert manifest["display"] == "standalone" and manifest["start_url"] == "/"
     for icon in manifest["icons"]:
         assert (await client.get(icon["src"])).headers["content-type"] == "image/png"
+
+
+def test_the_key_a_boards_bootloader_takes(services):
+    """From the image it runs: MCUboot only starts an image signed with its key. Not known for an
+    image the library doesn't have (flashed from another computer), until it's added."""
+    from hacoap_manager.app import boot_key_of
+
+    class Check:
+        def __init__(self):
+            self.calls = 0
+
+        def check(self, image_hash, read):
+            self.calls += 1
+            return {"signer": {"a" * 64: "yours", "b" * 64: "development", "c" * 64: "other"}[image_hash]}
+
+    class Library:
+        def data(self, image_hash):
+            return b"image"
+
+    class Db:
+        def __init__(self):
+            self.images = {"a" * 64, "b" * 64, "c" * 64}
+
+        def image(self, image_hash):
+            return {"hash": image_hash} if image_hash in self.images else None
+
+    db, check = Db(), Check()
+    boot_key = boot_key_of(db, Library(), check)
+    assert boot_key("a" * 64) == "yours" and boot_key("b" * 64) == "development"
+    assert boot_key("c" * 64) is None  # another key: not one of the two
+    assert boot_key("d" * 64) is None  # not in the library
+    db.images.add("d" * 64)
+    check_calls = check.calls
+    assert boot_key("a" * 64) == "yours" and check.calls == check_calls  # remembered
+    # In the API's devices
+    services.db.upsert_device("1a2b3c4d", address="fd11::1", image_hash="a" * 64)
+    services.inventory.boot_key = boot_key
+    assert services.inventory.devices()[0]["boot_key"] == "yours"

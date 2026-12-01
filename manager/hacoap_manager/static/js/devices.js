@@ -191,6 +191,7 @@ function deviceCard(device) {
             class: onUsb(device) ? 'charging' : !missing(device.battery) && device.battery <= 20 ? 'low' : '' })),
           h('div', { class: `card-water${device.needs_water ? ' now' : ''}` }, water))),
       h('div', { class: 'card-foot' }, h('span', { class: `online-dot ${device.online ? 'on' : 'off'}` }), ago(device.last_seen),
+        bootKeyBadge(device),
         status === 'outdated' ? h('span', { class: 'badge text-bg-warning ms-auto' }, 'behind') : null,
         fwChanged && status === 'current' ? h('span', { class: 'badge text-bg-success ms-auto flip' }, 'updated') : null)));
 }
@@ -266,6 +267,17 @@ export async function showDeviceHistory(device) {
     : h('p', { class: 'text-body-secondary' }, 'No updates yet.'));
 }
 
+// The key a board's bootloader takes (from the image it runs): yours, or still MCUboot's development key
+export function bootKeyBadge(device, long = false) {
+  if (!device.boot_key) return null;
+  const yours = device.boot_key === 'yours';
+  return h('span', { class: `boot-key ${yours ? 'yours' : 'development'}`,
+    title: yours ? 'Its bootloader takes your key: its updates must be signed with your key'
+      : "Its bootloader still has MCUboot's public development key: flash it over SWD with your key (scripts/flash-swd.ps1)" },
+  svg('svg', { class: 'icon', 'aria-hidden': 'true' }, svg('use', { href: '#i-key-round' })),
+  long ? (yours ? 'your key' : 'development key') : (yours ? 'your key' : 'dev key'));
+}
+
 export function deviceRow(device) {
   const id = device.device_id;
   const status = imageStatus(device);
@@ -273,6 +285,7 @@ export function deviceRow(device) {
     h('span', { class: 'mono', title: 'Git commit of the firmware' }, device.fw_version || '–'),
     status ? h('span', { class: `badge text-bg-${imageStatusClass[status]} ms-2`,
       title: 'Compared with the release image (Images tab)' }, status) : null,
+    bootKeyBadge(device),
     device.image_version ? h('div', { class: 'small text-body-secondary', title: `Image ${device.image_hash}` },
       `v${device.image_version} · ${shortHash(device.image_hash)}`) : null);
   const action = (label, handler) => h('li', {}, h('a', { class: 'dropdown-item', href: '#', onclick: (e) => { e.preventDefault(); handler(device); } }, label));
