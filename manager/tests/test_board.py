@@ -145,6 +145,36 @@ def test_drain_and_forecast_leave_usb_power_out():
     assert fleet.battery_forecast(readings + [{"time": now, "battery": 87, "power": "charging"}]) is None
 
 
+async def test_a_firmware_change_reads_its_image(client, services, start_sim):
+    """Its image (and so its key) is read by itself when its firmware changed (flashed over SWD,
+    updated elsewhere), not only on Read all firmware; not during an update to it."""
+    server = await start_sim(dynamic=False)
+    await add_board(client, services, server)
+
+    async def image_read():
+        for _ in range(100):
+            if services.db.device("1a2b3c4d")["image_hash"] != "b" * 64:
+                return True
+            await asyncio.sleep(0.05)
+        return False
+
+    while services.inventory._slot_tasks:  # its first read (no image known yet) done first
+        await asyncio.sleep(0.05)
+    running = services.db.device("1a2b3c4d")["image_hash"]
+    assert running
+    services.db.upsert_device("1a2b3c4d", fw_version="0ld0000", image_hash="b" * 64)  # as before a flash
+    services.inventory.updating = lambda device_id: True   # an update talking to it: not now
+    await refresh(client)
+    assert not await image_read()
+    services.inventory.updating = lambda device_id: False
+    services.db.upsert_device("1a2b3c4d", fw_version="0ld0000")  # (the refresh above noted its commit)
+    await refresh(client)
+    assert await image_read() and services.db.device("1a2b3c4d")["image_hash"] == running
+    services.db.upsert_device("1a2b3c4d", image_hash="b" * 64)  # the same firmware, no restart: left alone
+    await refresh(client)
+    assert not await image_read()
+
+
 async def test_a_board_flashed_over_swd_elsewhere(client, services):
     """flash-swd.ps1 tells the app what it wrote: the image, its commit; the key badge from it, and
     the flash in the timeline, before the app can read the board."""

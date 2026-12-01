@@ -79,6 +79,8 @@ class Inventory:
         self.on_restart = None  # called with (device, cause, fault) after a restart that's a problem
         self.on_pushed = None   # called with the device after it pushed new samples
         self.boot_key = None    # (image_hash) -> the key its bootloader takes, from the image it runs (app.py)
+        self.updating = lambda device_id: False  # an update talks to it over mcumgr now (app.py): no slots read then
+        self._slot_tasks = {}   # device_id: its image being read after a firmware change
         self.observer = None    # observes the boards' 'hist' (coap.Observer), from the first refresh
         self._push_tasks = set()  # reads after a push without samples (a setting changed, a pump run ended)
         self._pump_started = {}   # device_id: when this app last started its pump (before its activity notes it)
@@ -345,7 +347,30 @@ class Inventory:
             self.db.add_reading(device_id, data.battery, data.soil_moisture, data.air_humidity, data.temperature,
                                 power=fields.get("power", ""))
         self._traffic(device_id, "read")
+        # Its image (which key it runs, its hash): only mcumgr says, so it's read when it may have
+        # changed: another commit, a restart (flashed over SWD, updated elsewhere), or never read yet
+        if (info.fw_version != device["fw_version"] or not device["image_hash"]
+                or (fields.get("boots") is not None and device["boots"] is not None and fields["boots"] != device["boots"])):
+            self._read_slots_soon(device_id)
         return self._changed(self.db.upsert_device(device_id, **fields))
+
+    def _read_slots_soon(self, device_id):
+        """Reads its image slots in the background (not during an update to it, once at a time)."""
+        if self.updating(device_id) or device_id in self._slot_tasks:
+            return
+
+        async def read():
+            try:
+                await self.read_slots(device_id)
+            except (InventoryError, OSError, TimeoutError) as exc:
+                log.info("Couldn't read %s's image after a firmware change: %s", device_id, exc)
+            finally:
+                self._slot_tasks.pop(device_id, None)
+
+        try:
+            self._slot_tasks[device_id] = asyncio.get_running_loop().create_task(read())
+        except RuntimeError:
+            pass  # no event loop (a test calling it directly)
 
     def _diagnostics(self, device, diag):
         """The fields 'diag' sets, after recording any restart since the last answer."""

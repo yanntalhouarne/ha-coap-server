@@ -120,11 +120,16 @@ def create_services(data_dir, discover=discovery.discover):
     border_router.on_board_joined = inventory.discover  # a board that joined over the air: in the list
     signing_check = signing.SigningCheck(repository, data_dir)
     inventory.boot_key = boot_key_of(db, images, signing_check)
+    inventory.updating = lambda device_id: any(t.device_id == device_id for t in (updates.running_job() or NO_JOB).targets)
     return Services(data_dir, settings, db, events, inventory, images, updates, repository, builds, network,
                     SerialConsole(events), setup, alerts, signing_check,
                     PhotoStore(data_dir), UpdateCheck(), Doctor(db, settings, discover),
                     homeassistant.TokenStore(data_dir), remote=remote.RemoteAccess(data_dir),
                     border_router=border_router, autowater=AutoWatering(db, inventory, events, alerts, updates))
+
+
+class NO_JOB:  # noqa: N801 (no update running: no targets)
+    targets = ()
 
 
 def boot_key_of(db, images, signing_check):
