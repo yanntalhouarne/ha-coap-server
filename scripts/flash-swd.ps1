@@ -133,6 +133,7 @@ function Flash-Board($device) {
     $started = Get-Date
     $process = Start-Process -FilePath "cmd.exe" -ArgumentList "/c nrfjprog -f NRF52 --snr $Snr --clockspeed $ClockKHz --program `"$Hex`" --sectorerase --verify > `"$log`" 2>&1" `
         -NoNewWindow -PassThru
+    $null = $process.Handle  # Windows PowerShell only keeps the exit code of a process whose handle was taken
     Say "  HOLD THE CONNECTOR: erasing, writing and verifying (about 45 s)..." "Yellow"
     while (-not $process.HasExited) {
         Start-Sleep -Milliseconds 250
@@ -154,9 +155,16 @@ function Flash-Board($device) {
     }
     Write-Progress -Activity "Flashing ha-coap-$device" -Completed
     $process.WaitForExit()
-    $ok = $process.ExitCode -eq 0 -and (Get-Content $log -Raw) -match 'Verify successful'
+    # nrfjprog's own word decides: it verified what it wrote (a passing J-Link timeout before that doesn't matter)
+    $text = Get-Content $log -Raw -ErrorAction SilentlyContinue
+    $ok = $text -match 'Verify successful'
     if (-not $ok) {
-        $why = (Get-Content $log | Where-Object { $_ -notmatch 'SeggerBackend|JLinkARM\.dll|^\s*\[ ' } | Select-Object -Last 3) -join ' / '
+        $lines = @(Get-Content $log | ForEach-Object { ($_ -replace '^\s*\[ [# ]+\]\s*', '').Trim() } |
+            Where-Object { $_ -and $_ -notmatch 'SeggerBackend|JLinkARM\.dll|^NOTE|^ERROR: (If|argument|log\.log)' })
+        $errors = @($lines | Where-Object { $_ -match 'error|ERROR|failed|Failed' })
+        $last = @($lines | Select-Object -Last 1)
+        $why = (@($errors | Select-Object -Last 3) + $(if ($last -and $errors -notcontains $last[0]) { "last step: $($last[0])" })) -join ' / '
+        if (-not $why) { $why = "nrfjprog stopped (exit code $($process.ExitCode)) without saying why" }
         Remove-Item $log -ErrorAction SilentlyContinue
         return $why
     }
