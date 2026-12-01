@@ -193,3 +193,31 @@ def test_simulated_fleet():
     assert len({d.device_id for _, d in devices}) == 24
     assert len({d.slots[0].info.hash for _, d in devices}) == 2   # some run an older image
     assert len({d.readings() for _, d in devices}) > 12          # and their readings differ
+
+
+async def test_a_stalled_upload_waits_and_can_be_cancelled(fleet, start_sim, monkeypatch):
+    # The board stops answering mid-upload: the job waits for it (the page says so), and a
+    # cancel during the wait stops it instead of waiting out the pauses
+    server = await start_sim()
+    fast_settings(fleet.settings, server)
+    plain = fleet.settings.link_settings
+    monkeypatch.setattr(fleet.settings, "link_settings", lambda: _with(plain(), upload_retries=1, upload_pause_s=0.3))
+    fleet.db.upsert_device("1a2b3c4d", address="127.0.0.1")
+    job = fleet.updates.start(NEW_HASH, [{"device_id": "1a2b3c4d"}])
+    target = job.targets[0]
+    while target.progress < 0.3:
+        await asyncio.sleep(0.01)
+    server.device.drop_smp_every = 1
+    while not target.waiting_until:
+        await asyncio.sleep(0.01)
+    assert target.step == "uploading"                  # the same step: the page's timeline stays on it
+    assert job.as_dict()["targets"][0]["waiting_until"] > 0
+    fleet.updates.cancel(job.id)
+    job = await asyncio.wait_for(fleet.updates.wait(job.id), 30)
+    assert target.status == "failed" and "Cancelled" in target.message and target.failed_at == "uploading"
+
+
+def _with(settings, **changes):
+    for name, value in changes.items():
+        setattr(settings, name, value)
+    return settings

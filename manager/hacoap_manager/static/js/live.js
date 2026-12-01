@@ -120,7 +120,8 @@ export function renderActivity() {
     const target = job.targets.find((t) => t.status === 'running');
     const done = job.targets.filter((t) => !['queued', 'running'].includes(t.status)).length;
     text = `updating ${done + 1}/${job.targets.length}` + (target ? ` · ${target.label} · ${target.step}` : '') +
-      (target && target.step === 'uploading' ? ` ${Math.round(target.progress * 100)}%` : '');
+      (target && target.step === 'uploading' ? ` ${Math.round(target.progress * 100)}%` : '') +
+      (target && target.waiting_until ? ' · no answer, waiting' : '');
   } else if (state.build && state.build.result === 'running') {
     text = `building ${state.build.profile}`;
   } else if (state.setup && state.setup.state === 'running') {

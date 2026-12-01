@@ -52,7 +52,9 @@ class LinkSettings:
     serial_buffer: int = 512     # SMP message size over USB serial (the firmware reassembles up to 2048)
     timeout_s: float = 10.0      # per request; longer than the device's poll period
     first_upload_timeout_s: float = 60.0  # the first chunk erases the update slot
-    upload_retries: int = 5      # timeouts in a row before an upload gives up
+    upload_retries: int = 5      # timeouts in a row before an upload pauses for the board
+    upload_stall_s: float = 300.0  # how long an upload that stopped mid-way waits for the board, in pauses
+    upload_pause_s: float = 15.0   # its first pause (then twice as long each time, a minute at most)
 
 
 class _UDPTransport(SMPUDPTransport):
@@ -283,12 +285,20 @@ class DeviceLink:
                 return request
             size -= 16
 
-    async def upload(self, image, progress=None):
-        """Uploads 'image' to slot 1. Calls progress(offset, size) after each chunk."""
+    async def upload(self, image, progress=None, waiting=None):
+        """Uploads 'image' to slot 1. Calls progress(offset, size) after each chunk.
+
+        When the board stops answering mid-way (a weak link, or its parent busy), it's tried again
+        a few times at once, then after pauses (upload_stall_s in all), from where it got to: the
+        board keeps what it has. waiting(offset, pause_s) is called before each pause; it may
+        raise to stop."""
         sha = hashlib.sha256(image).digest()
         offset = 0
         timeouts = 0
+        stalled_since = None
+        pause = self.settings.upload_pause_s
         response = None
+        loop = asyncio.get_running_loop()
         while offset < len(image):
             request = self._upload_request(image, offset, sha)
             timeout = self.settings.first_upload_timeout_s if offset == 0 else self.settings.timeout_s
@@ -297,15 +307,26 @@ class DeviceLink:
             except (TimeoutError, SMPBadSequence):  # a late answer: the board says where it is at the next one
                 timeouts += 1
                 if timeouts > self.settings.upload_retries:
-                    raise McumgrError(f"upload to {self.address} stopped at {offset} of {len(image)} bytes: no answer")
-                log.info("upload to %s: no answer at offset %d, retrying (%d)", self.address, offset, timeouts)
+                    stalled_since = stalled_since if stalled_since is not None else loop.time()
+                    if offset == 0 or loop.time() - stalled_since + pause > self.settings.upload_stall_s:
+                        raise McumgrError(f"upload to {self.address} stopped at {offset} of {len(image)} bytes: no answer")
+                    log.info("upload to %s: no answer at offset %d, trying again in %.0f s", self.address, offset, pause)
+                    if waiting is not None:
+                        waiting(offset, pause)
+                    await asyncio.sleep(pause)
+                    pause = min(pause * 2, max(60.0, self.settings.upload_pause_s))
+                else:
+                    log.info("upload to %s: no answer at offset %d, retrying (%d)", self.address, offset, timeouts)
                 await self.reconnect()
                 continue
             if _failed(response):
                 raise McumgrError(f"upload to {self.address} refused: {_describe(response)}")
             if not success(response) or response.off is None:
                 raise McumgrError(f"upload to {self.address}: unexpected answer {response}")
-            timeouts = 0
+            if stalled_since is not None:
+                log.info("upload to %s: going on from offset %d after %.0f s", self.address, offset,
+                         loop.time() - stalled_since)
+            timeouts, stalled_since, pause = 0, None, self.settings.upload_pause_s
             offset = response.off
             if progress is not None:
                 progress(offset, len(image))

@@ -219,6 +219,13 @@ function timeLeft(key, progress) {
   return seconds < 90 ? `≈ ${Math.round(seconds)} s left` : `≈ ${Math.round(seconds / 60)} min left`;
 }
 
+// An upload that stopped (the board didn't answer): when it's tried again, from where it got to
+function waitNote(t) {
+  if (!t.waiting_until) return '';
+  // A time, not a countdown: the page is redrawn only when the update moves
+  return `no answer: trying again at ${new Date(t.waiting_until * 1000).toLocaleTimeString()}`;
+}
+
 function ring(progress) {
   const r = 9, around = 2 * Math.PI * r;
   return svg('svg', { class: 'step-ring', viewBox: '-12 -12 24 24', 'aria-hidden': 'true' },
@@ -249,7 +256,7 @@ function targetTimeline(job, t) {
       h('span', { class: 'step-mark' }, uploading ? ring(t.progress)
         : svg('svg', { class: 'icon', 'aria-hidden': 'true' }, svg('use', { href: `#i-${stepIcon[states[i]]}` }))),
       h('span', { class: 'step-label' }, uploading ? `${label} ${Math.round(t.progress * 100)} %` : label),
-      uploading ? h('span', { class: 'step-note' }, timeLeft(key, t.progress)) : null);
+      uploading ? h('span', { class: 'step-note' }, waitNote(t) || timeLeft(key, t.progress)) : null);
   }));
 }
 

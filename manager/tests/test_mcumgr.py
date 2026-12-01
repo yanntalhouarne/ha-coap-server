@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 from hacoap_manager import mcuboot
@@ -69,6 +71,61 @@ async def test_upload_gives_up_when_the_device_is_gone(start_sim):
         server.device.drop_smp_every = 1  # everything is lost from now on
         with pytest.raises(McumgrError, match="no answer"):
             await link.upload(NEW_IMAGE)
+
+
+async def test_upload_waits_for_a_board_that_stopped_answering(start_sim):
+    # Mid-way, the board stops answering (its parent's link is weak) for longer than the quick
+    # retries: the upload pauses and goes on from where it got to
+    server = await start_sim()
+    stopped, waits = [], []
+
+    def progress(offset, size):
+        if not stopped and offset > size // 3:
+            stopped.append(offset)
+            server.device.drop_smp_every = 1
+
+    def waiting(offset, pause_s):
+        waits.append((offset, pause_s))
+        if len(waits) == 2:
+            server.device.drop_smp_every = 0  # it hears us again
+
+    settings = settings_for(server, timeout_s=0.2, upload_retries=1, upload_pause_s=0.1, upload_stall_s=10)
+    async with DeviceLink("udp", "127.0.0.1", settings) as link:
+        await link.upload(NEW_IMAGE, progress, waiting)
+    assert server.device.slots[1].info.hash == NEW_HASH
+    assert [offset for offset, _ in waits] == [stopped[0]] * 2   # from where it got to, not from the start
+    assert [pause for _, pause in waits] == [0.1, 0.2]           # longer each time
+
+
+async def test_upload_gives_up_after_waiting(start_sim):
+    server = await start_sim()
+
+    def progress(offset, size):
+        if offset > size // 3:
+            server.device.drop_smp_every = 1  # gone for good
+
+    waits = []
+    settings = settings_for(server, timeout_s=0.1, upload_retries=1, upload_pause_s=0.1, upload_stall_s=0.5)
+    async with DeviceLink("udp", "127.0.0.1", settings) as link:
+        with pytest.raises(McumgrError, match="stopped at .* no answer"):
+            await link.upload(NEW_IMAGE, progress, lambda offset, pause: waits.append(pause))
+    assert 1 <= len(waits) <= 3 and sum(waits) <= 0.5
+
+
+async def test_a_waiting_upload_can_be_stopped(start_sim):
+    server = await start_sim()
+
+    def progress(offset, size):
+        if offset > size // 3:
+            server.device.drop_smp_every = 1
+
+    def waiting(offset, pause_s):
+        raise RuntimeError("cancelled")
+
+    settings = settings_for(server, timeout_s=0.1, upload_retries=1, upload_pause_s=5, upload_stall_s=60)
+    async with DeviceLink("udp", "127.0.0.1", settings) as link:
+        with pytest.raises(RuntimeError, match="cancelled"):
+            await asyncio.wait_for(link.upload(NEW_IMAGE, progress, waiting), 5)
 
 
 async def test_refused_upload_is_an_error(start_sim):

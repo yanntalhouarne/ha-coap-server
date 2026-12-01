@@ -43,6 +43,7 @@ class Target:
     step: str = ""
     failed_at: str = ""      # the step a failed update stopped at
     progress: float = 0.0    # upload, 0 to 1
+    waiting_until: float = 0.0  # the upload stopped (no answer): tried again then (a time; 0: going on)
     message: str = ""
     started: float = None
     finished: float = None
@@ -243,11 +244,20 @@ class UpdateManager:
 
                 def progress(offset, size):
                     target.progress = offset / size
+                    if target.waiting_until:
+                        target.waiting_until = 0.0
+                        self._publish(job)
                     if target.progress - last[0] >= 0.01 or offset == size:
                         last[0] = target.progress
                         self._publish(job)
 
-                await link.upload(data, progress)
+                def waiting(offset, pause_s):
+                    if job.cancel_requested:
+                        raise UpdateError(f"Cancelled: the board had stopped answering at {offset} of {len(data)} bytes")
+                    target.waiting_until = time.time() + pause_s
+                    self._publish(job)
+
+                await link.upload(data, progress, waiting)
                 slots = {s.slot: s for s in await link.image_states()}
                 if slots.get(1) is None or slots[1].hash != job.image_hash:
                     raise UpdateError("The image isn't in slot 1 after the upload")
