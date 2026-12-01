@@ -165,6 +165,7 @@ void diag_link_read(otInstance *instance, struct diag_link *link)
 	{
 		link->parent_rloc16 = parent.mRloc16;
 		link->link_quality = parent.mLinkQualityIn;
+		link->link_quality_out = parent.mLinkQualityOut;
 	}
 	(void)otThreadGetParentAverageRssi(instance, &link->parent_rssi);
 	(void)otThreadGetParentLastRssi(instance, &link->last_rssi);
@@ -226,8 +227,8 @@ size_t diag_format(char *payload, size_t size, const struct diag_link *link, con
 	APPEND(",role=%s,srp=%s", link->role, srp);
 	if (link->attached)
 	{
-		APPEND(",rloc=%04x,parent=%04x,rssi=%d,last_rssi=%d,lq=%u", link->rloc16, link->parent_rloc16,
-		       link->parent_rssi, link->last_rssi, link->link_quality);
+		APPEND(",rloc=%04x,parent=%04x,rssi=%d,last_rssi=%d,lq=%u,lq_out=%u", link->rloc16, link->parent_rloc16,
+		       link->parent_rssi, link->last_rssi, link->link_quality, link->link_quality_out);
 	}
 	APPEND(",soil_mv=%d", (int)soil_mv);
 	APPEND(",power=%s", power);

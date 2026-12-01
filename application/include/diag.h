@@ -36,6 +36,7 @@ struct diag_link
 	int8_t parent_rssi;     // average (dBm)
 	int8_t last_rssi;       // last frame (dBm)
 	uint8_t link_quality;   // 0 to 3, incoming
+	uint8_t link_quality_out; // 0 to 3, how the parent heard it (the margin in its Parent Response, when it attached)
 };
 
 /* Reads and clears the reset cause and the crash record, and counts the boot. Call once at
@@ -50,7 +51,7 @@ void diag_link_read(otInstance *instance, struct diag_link *link);
 
 /* Writes the 'diag' payload, for example
  * "boots=12,up=3600,reset=crash,fault=3@0001a2b4,role=child,srp=registered,rloc=5c01,parent=5c00,rssi=-62,
- *  last_rssi=-60,lq=3,soil_mv=1696,power=charging,button_s=6,pump_ms=14020,pump_s=3,observers=3,
+ *  last_rssi=-60,lq=3,lq_out=3,soil_mv=1696,power=charging,button_s=6,pump_ms=14020,pump_s=3,observers=3,
  *  vbat=3712,failed=0"
  * ('fault' only after a crash, the link only when attached; 'srp' is srp_state(), 'power'
  * power_name(), 'button_s' pump_button_seconds(), 'pump_ms' pump_run_ms(), 'pump_s' the pump's run

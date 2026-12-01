@@ -145,7 +145,7 @@ static void test_the_link_to_the_parent(void)
 	reset_module();
 	fake_device_role = OT_DEVICE_ROLE_CHILD;
 	fake_rloc16 = 0x5c01;
-	fake_parent = (otRouterInfo){.mRloc16 = 0x5c00, .mLinkQualityIn = 3};
+	fake_parent = (otRouterInfo){.mRloc16 = 0x5c00, .mLinkQualityIn = 3, .mLinkQualityOut = 1};
 	fake_parent_rssi = -62;
 	fake_parent_last_rssi = -60;
 	diag_link_read(&fake_ot_instance, &link);
@@ -154,7 +154,7 @@ static void test_the_link_to_the_parent(void)
 	diag_init();
 	fake_uptime_ms = 3600500;
 	CHECK_STR(format(&link, 1696),
-		  "boots=12,up=3600,reset=power,role=child,srp=registered,rloc=5c01,parent=5c00,rssi=-62,last_rssi=-60,lq=3,soil_mv=1696,power=battery,button_s=6,pump_ms=14020,pump_s=3,observers=3,vbat=3712,failed=0,parents=0");
+		  "boots=12,up=3600,reset=power,role=child,srp=registered,rloc=5c01,parent=5c00,rssi=-62,last_rssi=-60,lq=3,lq_out=1,soil_mv=1696,power=battery,button_s=6,pump_ms=14020,pump_s=3,observers=3,vbat=3712,failed=0,parents=0");
 
 	fake_device_role = OT_DEVICE_ROLE_DETACHED;
 	diag_link_read(&fake_ot_instance, &link);
@@ -243,8 +243,8 @@ static void test_the_battery_voltage_and_the_sensors_that_failed(void)
 	}
 	{
 		struct diag_link longest = {.role = "detached", .attached = true, .rloc16 = 0xffff, .parent_rloc16 = 0xffff,
-					    .parent_rssi = -128, .last_rssi = -128, .link_quality = 3};
-		static char big[256]; /* DIAG_PAYLOAD_MAX_SIZE (coap_resources.h) */
+					    .parent_rssi = -128, .last_rssi = -128, .link_quality = 3, .link_quality_out = 3};
+		static char big[320]; /* DIAG_PAYLOAD_MAX_SIZE (coap_resources.h) */
 
 		fake_boots = 4294967294U;
 		diag_init();

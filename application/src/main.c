@@ -323,6 +323,17 @@ static void on_srp_registered(void)
 	}
 }
 
+/* Its network lost (detached, after it had a parent) for HACOAP_LOST_BEEP_AFTER_S: three beeps,
+ * then again every HACOAP_LOST_BEEP_AGAIN_S until it has a parent again. Without LEDs, the only
+ * way someone near it knows it's out of reach. */
+static void lost_network_beep(struct k_work *work)
+{
+	(void)buzzer_play(BUZZER_LOST_NETWORK);
+	(void)k_work_reschedule(k_work_delayable_from_work(work), K_SECONDS(CONFIG_HACOAP_LOST_BEEP_AGAIN_S));
+}
+
+static K_WORK_DELAYABLE_DEFINE(lost_network_work, lost_network_beep);
+
 /* Callback for OT network state change */
 static void on_thread_state_changed(otChangedFlags flags, struct openthread_context *ot_context,
 				    void *user_data)
@@ -343,6 +354,7 @@ static void on_thread_state_changed(otChangedFlags flags, struct openthread_cont
 	case OT_DEVICE_ROLE_ROUTER:
 	case OT_DEVICE_ROLE_LEADER:
 		status_led_show(STATUS_LED_OFF);
+		(void)k_work_cancel_delayable(&lost_network_work);
 		if (!srp_started)
 		{
 			/* Only once: the SRP client then runs in auto-start mode. */
@@ -352,9 +364,18 @@ static void on_thread_state_changed(otChangedFlags flags, struct openthread_cont
 		}
 		break;
 
-	case OT_DEVICE_ROLE_DISABLED:
 	case OT_DEVICE_ROLE_DETACHED:
 		status_led_show(STATUS_LED_NO_NETWORK);
+		if (srp_started && (CONFIG_HACOAP_LOST_BEEP_AFTER_S > 0))
+		{
+			/* It had a parent: lost (not still joining). Left alone if already counting. */
+			(void)k_work_schedule(&lost_network_work, K_SECONDS(CONFIG_HACOAP_LOST_BEEP_AFTER_S));
+		}
+		break;
+
+	case OT_DEVICE_ROLE_DISABLED:
+		status_led_show(STATUS_LED_NO_NETWORK);
+		(void)k_work_cancel_delayable(&lost_network_work); // stopped on purpose (forgetting its network)
 		break;
 
 	default:

@@ -82,6 +82,12 @@ int k_work_reschedule(struct k_work_delayable *dwork, k_timeout_t delay)
 	return 1;
 }
 
+int k_work_cancel_delayable(struct k_work_delayable *dwork)
+{
+	dwork->scheduled = false;
+	return 0;
+}
+
 void fake_work_run(struct k_work *work)
 {
 	work->pending = false;

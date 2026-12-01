@@ -27,6 +27,7 @@ static const struct buzzer_pattern patterns[] = {
 	[BUZZER_FORGET] = {.frequency_khz = 2, .period_ms = 400, .beeps = 2},
 	[BUZZER_POWER_ON] = {.frequency_khz = 4, .period_ms = 120, .beeps = 2},
 	[BUZZER_NOT_JOINED] = {.frequency_khz = 3, .period_ms = 700, .beeps = 1},
+	[BUZZER_LOST_NETWORK] = {.frequency_khz = 3, .period_ms = 250, .beeps = 3},
 };
 BUILD_ASSERT(ARRAY_SIZE(patterns) == BUZZER_COUNT, "a pattern for every sound");
 

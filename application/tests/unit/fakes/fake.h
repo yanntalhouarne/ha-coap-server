@@ -110,6 +110,7 @@ struct k_work_delayable
 int k_work_submit(struct k_work *work);
 int k_work_schedule(struct k_work_delayable *dwork, k_timeout_t delay);
 int k_work_reschedule(struct k_work_delayable *dwork, k_timeout_t delay);
+int k_work_cancel_delayable(struct k_work_delayable *dwork);
 static inline struct k_work_delayable *k_work_delayable_from_work(struct k_work *work)
 {
 	return CONTAINER_OF(work, struct k_work_delayable, work);
@@ -680,6 +681,7 @@ typedef struct otRouterInfo
 {
 	uint16_t mRloc16;
 	uint8_t mLinkQualityIn;
+	uint8_t mLinkQualityOut;
 } otRouterInfo;
 
 extern uint16_t fake_rloc16;

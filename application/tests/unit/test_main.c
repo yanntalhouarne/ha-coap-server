@@ -765,6 +765,37 @@ static void test_ping_beeps_only_on_1(void)
 	CHECK_EQ(fake_mod.sounds[BUZZER_PING], 1);
 }
 
+/* A board that had its network and lost it beeps after a while (one test, in order, as below:
+ * main's state is kept from one boot to the next in these tests). */
+static void test_a_lost_network_beeps(void)
+{
+	reset_module();
+	fake_ficr.DEVICEID[0] = 0x1a2b3c4d;
+	(void)firmware_main();
+	(void)k_work_cancel_delayable(&lost_network_work);
+
+	/* It had a parent, then lost it: three beeps after a while, then now and then */
+	role_changes_to(OT_DEVICE_ROLE_CHILD);
+	role_changes_to(OT_DEVICE_ROLE_DETACHED);
+	CHECK(lost_network_work.scheduled);
+	CHECK_EQ(lost_network_work.delay_ms, (int64_t)CONFIG_HACOAP_LOST_BEEP_AFTER_S * 1000);
+	role_changes_to(OT_DEVICE_ROLE_DETACHED); // still lost: the count goes on
+	CHECK_EQ(lost_network_work.delay_ms, (int64_t)CONFIG_HACOAP_LOST_BEEP_AFTER_S * 1000);
+	fake_dwork_run(&lost_network_work);
+	CHECK_EQ(fake_mod.sounds[BUZZER_LOST_NETWORK], 1);
+	CHECK(lost_network_work.scheduled);
+	CHECK_EQ(lost_network_work.delay_ms, (int64_t)CONFIG_HACOAP_LOST_BEEP_AGAIN_S * 1000);
+
+	/* A parent again: no more beeps */
+	role_changes_to(OT_DEVICE_ROLE_CHILD);
+	CHECK(!lost_network_work.scheduled);
+
+	/* Stopped on purpose (forgetting its network): no beeps either */
+	role_changes_to(OT_DEVICE_ROLE_DETACHED);
+	role_changes_to(OT_DEVICE_ROLE_DISABLED);
+	CHECK(!lost_network_work.scheduled);
+}
+
 /* One test, in order: srp_start() and the first-registration sound happen once per boot. */
 static void test_thread_states_and_srp(void)
 {
@@ -834,5 +865,6 @@ int main(void)
 	RUN_TEST(test_info_reports_versions_and_device_id);
 	RUN_TEST(test_ping_beeps_only_on_1);
 	RUN_TEST(test_thread_states_and_srp);
+	RUN_TEST(test_a_lost_network_beeps); // after: SRP started (it had a parent)
 	return TEST_RESULT();
 }
