@@ -151,8 +151,11 @@ static int read_battery(uint8_t *soc, int16_t *mv)
 	}
 	if (props_fuel_gauge[FUEL_GAUGE_PROP_VOLTAGE].status == 0)
 	{
-		/* In uV */
-		*mv = (int16_t)CLAMP(props_fuel_gauge[FUEL_GAUGE_PROP_VOLTAGE].value.voltage / 1000, 0, INT16_MAX);
+		/* The API says uV, but this SDK's MAX17048 driver gives mV (later Zephyr versions give
+		 * uV). A cell is 2.5 to 4.5 V: above 100000, it can only be uV. */
+		int32_t voltage = props_fuel_gauge[FUEL_GAUGE_PROP_VOLTAGE].value.voltage;
+
+		*mv = (int16_t)CLAMP(voltage > 100000 ? voltage / 1000 : voltage, 0, INT16_MAX);
 	}
 
 	if (props_fuel_gauge[FUEL_GAUGE_PROP_STATE_OF_CHARGE].status != 0)

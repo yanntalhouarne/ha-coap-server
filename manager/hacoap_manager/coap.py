@@ -581,12 +581,12 @@ def parse_diag(payload):
 
     soil_mv = number("soil_mv")
     pump_s = number("pump_s")
-    battery_mv = number("vbat")
+    battery_mv = number("vbat")  # under 1 V: not a cell (firmware 5f7d754 sent the driver's mV divided by 1000)
     return Diagnostics(number("boots") or 0, number("up") or 0, fields["reset"], fields.get("fault", ""),
                        fields.get("role", ""), fields.get("srp", ""), hex16("rloc"), hex16("parent"), number("rssi"), number("last_rssi"),
                        number("lq"), soil_mv if soil_mv is not None and soil_mv >= 0 else None, fields.get("power", ""),
                        number("button_s"), number("pump_ms"), pump_s if pump_s is not None and 1 <= pump_s <= 9 else None,
-                       battery_mv if battery_mv is not None and battery_mv >= 0 else None, number("failed"))
+                       battery_mv if battery_mv is not None and battery_mv >= 1000 else None, number("failed"))
 
 
 async def get_diag(host, **kwargs):

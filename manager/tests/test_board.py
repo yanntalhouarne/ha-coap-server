@@ -149,6 +149,7 @@ def test_parse_diag_battery_voltage_and_failed_sensors():
     diag = coap.parse_diag(b"boots=1,up=5,reset=power,role=child,soil_mv=-1,power=battery,vbat=3712,failed=6")
     assert (diag.battery_mv, diag.failed) == (3712, coap.SENSOR_FUEL_GAUGE | coap.SENSOR_SOIL)
     assert coap.parse_diag(b"boots=1,up=5,reset=power,role=child,vbat=-1,failed=0").battery_mv is None  # not read
+    assert coap.parse_diag(b"boots=1,up=5,reset=power,role=child,vbat=4,failed=0").battery_mv is None  # not a cell (5f7d754)
     older = coap.parse_diag(b"boots=1,up=5,reset=power,role=child,soil_mv=900")
     assert (older.battery_mv, older.failed) == (None, None)
 

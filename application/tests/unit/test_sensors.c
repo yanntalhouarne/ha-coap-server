@@ -203,13 +203,18 @@ static void test_samples_report_the_soil_voltage_and_count(void)
 	set_readings(1696, 87, 55, 21);
 	sensors_start();
 	CHECK_EQ(sensors_get().soil_mv, 1696);
-	CHECK_EQ(sensors_get().battery_mv, 3712);
+	CHECK_EQ(sensors_get().battery_mv, 3712);  // the driver's mV as they are (not 3 mV: boards showed 4)
 	CHECK_EQ(sensors_get().samples, 1);
+
+	fake_battery_uv = 3712000;  // a driver that gives uV, as later Zephyr versions do
+	fake_dwork_run(&sample_work);
+	CHECK_EQ(sensors_get().battery_mv, 3712);
+	fake_battery_uv = 3712;
 
 	fake_adc_read_err = -EIO;
 	fake_dwork_run(&sample_work);
 	CHECK_EQ(sensors_get().soil_mv, -1); // not read
-	CHECK_EQ(sensors_get().samples, 2);
+	CHECK_EQ(sensors_get().samples, 3);  // with the one just before
 }
 
 static void test_sampling_follows_the_period_setting(void)

@@ -212,7 +212,7 @@ int sensor_channel_get(const struct device *dev, enum sensor_channel chan, struc
 /* ---------------------------------------------------------------- fuel gauge */
 
 uint8_t fake_battery_soc;
-int fake_battery_uv = 3712000;  // the fuel gauge's voltage, in uV
+int fake_battery_uv = 3712;  // the fuel gauge's voltage: mV, as this SDK's MAX17048 driver gives it (uV in later ones)
 int fake_fuel_gauge_err;
 
 int fuel_gauge_get_prop(const struct device *dev, struct fuel_gauge_get_property *props, size_t props_len)
@@ -1010,7 +1010,7 @@ void fake_reset(void)
 	memset(&fake_humidity, 0, sizeof(fake_humidity));
 	fake_sensor_err = 0;
 	fake_battery_soc = 0;
-	fake_battery_uv = 3712000;
+	fake_battery_uv = 3712;
 	fake_fuel_gauge_err = 0;
 
 	memset(fake_coap_resources, 0, sizeof(fake_coap_resources));
