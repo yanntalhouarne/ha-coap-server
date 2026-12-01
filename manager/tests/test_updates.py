@@ -221,3 +221,47 @@ def _with(settings, **changes):
     for name, value in changes.items():
         setattr(settings, name, value)
     return settings
+
+
+async def test_a_silent_board_is_waited_for_and_updated_once_heard(fleet, start_sim, monkeypatch):
+    # The board doesn't answer when its update starts (a weak link, missed polls): the job waits
+    # for it, and goes on as soon as the app hears from it, instead of failing within a minute
+    from hacoap_manager import updates
+    monkeypatch.setattr(updates, "SILENT_RETRY_S", 30)    # longer than the test: being heard starts it
+    monkeypatch.setattr(updates, "SILENT_POLL_S", 0.05)
+    server = await start_sim(drop_smp_every=1)
+    fast_settings(fleet.settings, server)
+    fleet.settings.silent_board_wait_minutes = 5
+    fleet.db.upsert_device("1a2b3c4d", address="127.0.0.1", last_seen=1.0)
+    job = fleet.updates.start(NEW_HASH, [{"device_id": "1a2b3c4d"}])
+    target = job.targets[0]
+    while not target.waiting_until:
+        await asyncio.sleep(0.01)
+    assert target.step == "connecting" and target.gives_up_at > target.waiting_until - 1
+    assert target.status == "running"
+    server.device.drop_smp_every = 0
+    fleet.db.upsert_device("1a2b3c4d", last_seen=2.0)     # a push from it
+    job = await asyncio.wait_for(fleet.updates.wait(job.id), 60)
+    assert target.status == "updated" and target.waiting_until == 0
+
+
+async def test_a_silent_board_fails_after_the_wait_or_a_cancel(fleet, start_sim, monkeypatch):
+    from hacoap_manager import updates
+    monkeypatch.setattr(updates, "SILENT_RETRY_S", 0.2)
+    monkeypatch.setattr(updates, "SILENT_POLL_S", 0.05)
+    server = await start_sim(drop_smp_every=1)
+    fast_settings(fleet.settings, server)
+    fleet.settings.silent_board_wait_minutes = 0.05       # 3 s
+    fleet.db.upsert_device("1a2b3c4d", address="127.0.0.1")
+    job = await run(fleet, [{"device_id": "1a2b3c4d"}])
+    target = job.targets[0]
+    assert target.status == "failed" and "waited" in target.message and target.failed_at == "connecting"
+
+    monkeypatch.setattr(updates, "SILENT_RETRY_S", 30)
+    fleet.settings.silent_board_wait_minutes = 5
+    job = fleet.updates.start(NEW_HASH, [{"device_id": "1a2b3c4d"}])
+    while not job.targets[0].waiting_until:
+        await asyncio.sleep(0.01)
+    fleet.updates.cancel(job.id)
+    job = await asyncio.wait_for(fleet.updates.wait(job.id), 10)
+    assert job.targets[0].status == "failed" and "Cancelled" in job.targets[0].message

@@ -15,6 +15,7 @@ import time
 from . import coap, fleet
 from .naming import display_name
 from .inventory import reset_text
+from .network import change_reasons
 
 NAME = "{name}"
 
@@ -151,8 +152,10 @@ class AlertService:
                                                               f"through it. Is it unplugged, or is its computer asleep?{often}")
         now = time.time()
         switches = {}
-        for event in self.db.network_events_between(now - SWITCH_HOURS * 3600, now + 1):
-            if "parent changed" in event["message"]:
+        events = self.db.network_events_between(now - SWITCH_HOURS * 3600, now + 1)
+        explained = change_reasons(self.db, events)   # after an update, a restart, a router gone: not the board's link
+        for event in events:
+            if "parent changed" in event["message"] and event["id"] not in explained:
                 switches[event["device_id"]] = switches.get(event["device_id"], 0) + 1
         for device in devices:
             device_id = device["device_id"]
@@ -257,6 +260,7 @@ class AlertService:
             self.db.end_quiet_alert(key)  # it ended: the next time, it's raised again
         cleared = [a for a in open_alerts if a["kind"] not in EVENTS and a["key"] not in now]
         cleared += self._updated_since(open_alerts)
+        cleared += [a for a in self._older_update_alerts(open_alerts) if a not in cleared]
         for alert in cleared:
             self.db.clear_alert(alert["id"])
         for alert in new:
@@ -266,11 +270,34 @@ class AlertService:
         return new
 
     def update_failed(self, job_id, device_id, label, message):
+        """One alert per board: a board that fails again has its earlier alert replaced by one that
+        counts the tries (a success in between would have closed it: they're in a row)."""
         who = NAME if device_id else label  # a board on USB that isn't in the list has only its port
-        alert = self._named(self.db.add_alert(f"update:{job_id}:{device_id or label}", "update", device_id,
-                                              f"Update of {who} failed: {message}"))
+        earlier = [a for a in self.db.open_alerts() if device_id and a["kind"] == "update" and a["device_id"] == device_id]
+        text = f"Update of {who} failed: {message}"
+        if earlier:
+            since = min(a["raised"] for a in earlier)
+            tries = sum(1 for u in self.db.updates(device_id, limit=100)
+                        if u["result"] == "failed" and (u["finished"] or 0) >= since - 1)
+            tries = max(tries, len(earlier) + 1)
+            text = f"Update of {who} failed for the {_nth(tries)} time in a row: {message}"
+        alert = self._named(self.db.add_alert(f"update:{job_id}:{device_id or label}", "update", device_id, text))
+        for old in earlier:
+            self.db.clear_alert(old["id"])
         self.events.publish("alert", alert=alert)
         self.events.publish("alerts")
+
+    @staticmethod
+    def _older_update_alerts(open_alerts):
+        """A board's failed-update alerts but its newest (from before they were one per board)."""
+        newest = {}
+        for alert in open_alerts:
+            if alert["kind"] == "update" and alert["device_id"]:
+                kept = newest.get(alert["device_id"])
+                if kept is None or alert["raised"] > kept["raised"]:
+                    newest[alert["device_id"]] = alert
+        kept_ids = {a["id"] for a in newest.values()}
+        return [a for a in open_alerts if a["kind"] == "update" and a["device_id"] and a["id"] not in kept_ids]
 
     def _updated_since(self, open_alerts):
         """The failed-update alerts of boards updated since (a later update succeeded, or found the

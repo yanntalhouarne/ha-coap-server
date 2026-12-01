@@ -911,6 +911,21 @@ body.net-wall .net-log { width: min(30rem, 34%); font-size: .82rem; max-height: 
 .net-events li { display: flex; gap: .75rem; padding: .35rem .4rem; border-bottom: 1px solid var(--t-border-subtle); }
 .net-events li:last-child { border-bottom: 0; }
 .net-event-time { flex: none; width: 6.5rem; color: var(--t-text-muted); }
+.net-event-why { color: var(--t-text-muted); }
+/* Router changes and dropouts per day, over the changes list */
+.net-churn { padding: .5rem .6rem 0; }
+.net-churn:empty { display: none; }
+.churn-chart { width: 100%; height: auto; max-height: 150px; display: block; overflow: visible; }
+.churn-link { fill: var(--t-yellow); }
+.churn-explained { fill: var(--t-text-muted); opacity: .45; }
+.churn-gone { fill: var(--t-red); opacity: .7; }
+.churn-axis { stroke: var(--t-border-subtle); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.churn-day { fill: var(--t-text-muted); font-size: 11px; }
+.churn-key { display: inline-flex; align-items: center; gap: .3rem; margin-right: .8rem; }
+.churn-key i { display: inline-block; width: .6rem; height: .6rem; border-radius: 2px; }
+.churn-key .churn-link { background: var(--t-yellow); }
+.churn-key .churn-explained { background: var(--t-text-muted); opacity: .45; }
+.churn-key .churn-gone { background: var(--t-red); opacity: .7; }
 
 @media (prefers-reduced-motion: reduce) {
   .link-flow, .br-glow, .node.pulse .select-ring, .jar-wave, .radar-blip { animation: none; }

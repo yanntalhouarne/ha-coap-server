@@ -30,6 +30,7 @@ class Settings:
     auto_refresh_minutes: int = 15  # refresh every device's status while the app runs (0: never)
     ping_every_minutes: int = 0     # a silent ping to every board this often, for its round-trip history (0: off)
     reboot_timeout_s: float = 180.0  # how long an updated device has to come back
+    silent_board_wait_minutes: float = 30.0  # an update waits this long for a board that doesn't answer (0: fails)
     border_router_url: str = ""     # the border router's REST API, such as http://192.168.1.20:8081
     border_router_container: str = ""  # a border router in Docker on this machine (such as otbr): read through its ot-ctl
     border_router_tx_power: str = ""   # its radio's transmit power (dBm, -40 to 8), kept set; '': as it is

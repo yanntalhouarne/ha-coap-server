@@ -199,8 +199,12 @@ def test_a_failed_update_alert_closes_when_a_later_one_succeeds(services):
     services.alerts.update_failed("job1", "bb", "mint", "no answer")
     services.alerts.update_failed("job0", "aa", "basil", "refused")
     services.alerts.scan()
-    assert len([a for a in services.db.open_alerts() if a["kind"] == "update"]) == 3   # failed is failed
-    # A later job updated basil: its two alerts close at the next scan (as the ones from before this
+    # Failed is failed, one alert per board: basil's second failure replaced its first, counting
+    failed = {a["device_id"]: a["message"] for a in services.db.open_alerts() if a["kind"] == "update"}
+    assert set(failed) == {"aa", "bb"}
+    assert failed["aa"].endswith("failed for the 2nd time in a row: refused")
+    assert failed["bb"].endswith("failed: no answer") and "time in a row" not in failed["bb"]
+    # A later job updated basil: its alert closes at the next scan (as the ones from before this
     # change do), and mint's stays
     services.db.add_update("job2", "aa", "udp", "a" * 64, "1.0.1", now + 1, now + 2, "updated", "")
     services.alerts.scan()
@@ -210,6 +214,57 @@ def test_a_failed_update_alert_closes_when_a_later_one_succeeds(services):
     # At once, when the update manager says so
     assert services.alerts.update_succeeded("bb") == 1
     assert services.db.open_alerts() == []
+
+
+def test_older_failed_update_alerts_fold_into_the_newest(services):
+    # From before they were one per board: four of one board's, open together. A scan keeps the newest
+    services.db.upsert_device("aa", name="basil", soil_moisture=50, battery=80, last_seen=time.time())
+    for job in ("j1", "j2", "j3", "j4"):
+        services.db.add_alert(f"update:{job}:aa", "update", "aa", f"Update of basil failed: no answer ({job})")
+        time.sleep(0.01)
+    services.alerts.scan()
+    assert [a["message"] for a in services.db.open_alerts() if a["kind"] == "update"] == ["Update of basil failed: no answer (j4)"]
+
+
+def test_parent_changes_with_a_cause_dont_make_a_board_switching(services):
+    from hacoap_manager.network import change_reasons
+    now = time.time()
+    for device_id in ("aa", "bb", "cc"):
+        services.db.upsert_device(device_id, name=f"ha-coap-{device_id}", soil_moisture=50, battery=80, last_seen=now)
+    # aa: updated (it restarted with its new image) and attached to another router; restarted on
+    # its own; its router went away; and with bb and cc at once (the network changed): no alert
+    services.db.add_update("job", "aa", "udp", "a" * 64, "1.0.1", now - 600, now - 500, "updated", "")
+    services.db.add_network_event("aa", "ha-coap-aa: parent changed from 0x4000 to 0xf800")
+    services.db.add_activity("aa", "restart", "Restarted: the watchdog", when=now - 60, actor="")
+    services.db.add_network_event("aa", "ha-coap-aa: parent changed from 0xf800 to 0x4000")
+    services.db.add_network_event("aa", "ha-coap-aa: parent changed from 0x4000 to 0xf800 (its router went away)")
+    for device_id in ("aa", "bb", "cc"):
+        services.db.add_network_event(device_id, f"ha-coap-{device_id}: parent changed from 0xf800 to 0x4000")
+    events = services.db.network_events_between(now - 3600, time.time() + 1)
+    why = change_reasons(services.db, events)
+    by_device = {}
+    for e in events:
+        by_device.setdefault(e["device_id"], []).append(why.get(e["id"]))
+    assert by_device["aa"] == ["update", "update", "update", "update"]   # all within its update's half hour
+    assert by_device["bb"] == ["together"] and by_device["cc"] == ["together"]
+    # aa changed routers 4 times in a day, each with a cause: not on the edge between two
+    assert not [a for a in services.alerts.scan() if a["key"].startswith("switching:")]
+
+
+def test_why_a_parent_changed(services):
+    from hacoap_manager.network import change_reasons
+    now = time.time()
+    events = [
+        {"id": 1, "time": now - 7200, "device_id": "aa", "message": "x: parent changed from 0x4000 to 0xf800"},
+        {"id": 2, "time": now - 3600, "device_id": "aa", "message": "x: parent changed from 0xf800 to 0x4000 (its router went away)"},
+        {"id": 3, "time": now - 1800, "device_id": "aa", "message": "x: parent changed from 0x4000 to 0xf800"},
+        {"id": 4, "time": now - 600, "device_id": "bb", "message": "y: parent changed from 0x4000 to 0xf800"},
+        {"id": 5, "time": now - 598, "device_id": "cc", "message": "z: parent changed from 0x4000 to 0xf800"},
+        {"id": 6, "time": now - 597, "device_id": "dd", "message": "w: parent changed from 0x4000 to 0xf800"},
+        {"id": 7, "time": now - 100, "device_id": "ee", "message": "ee: not in the network any more"},
+    ]
+    services.db.add_activity("aa", "restart", "Restarted", when=now - 1900, actor="")
+    assert change_reasons(services.db, events) == {2: "router", 3: "restart", 4: "together", 5: "together", 6: "together"}
 
 
 async def test_a_dismissed_alert_stays_quiet_while_it_lasts(client, services):

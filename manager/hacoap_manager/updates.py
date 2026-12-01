@@ -1,7 +1,8 @@
 """Firmware updates: upload, trial boot, check, confirm, one device after the other.
 
 Each device goes through:
-  1. connect, read its slots (already running this image: nothing to do)
+  1. connect, read its slots (already running this image: nothing to do). A board that doesn't
+     answer is waited for (settings.silent_board_wait_minutes), and tried as soon as it's heard
   2. upload the image to slot 1 (skipped if it's already there)
   3. mark it for test, and reset: MCUboot swaps the images
   4. wait for the device to come back running the new image. If it comes back running the
@@ -28,6 +29,9 @@ from .naming import display_name
 
 log = logging.getLogger(__name__)
 
+SILENT_RETRY_S = 120   # a board that doesn't answer at first: tried again this often, or as soon as it's heard
+SILENT_POLL_S = 2      # how often the wait looks whether the board was heard (a push, a refresh)
+
 
 class UpdateError(Exception):
     pass
@@ -44,6 +48,7 @@ class Target:
     failed_at: str = ""      # the step a failed update stopped at
     progress: float = 0.0    # upload, 0 to 1
     waiting_until: float = 0.0  # the upload stopped (no answer): tried again then (a time; 0: going on)
+    gives_up_at: float = 0.0    # waiting for a board that doesn't answer at first: until then (a time)
     message: str = ""
     started: float = None
     finished: float = None
@@ -205,7 +210,7 @@ class UpdateManager:
         target.status = "running"
         target.started = time.time()
         try:
-            target.status, target.message = await self._update_steps(job, target, data)
+            target.status, target.message = await self._update_when_heard(job, target, data)
         except (McumgrError, UpdateError, OSError) as exc:
             target.status, target.message, target.failed_at = "failed", str(exc), target.step
         except Exception as exc:  # noqa: BLE001 - reported, and the next device can go on
@@ -232,6 +237,48 @@ class UpdateManager:
                     await self.inventory.refresh(target.device_id)  # the new firmware version
                 except Exception:  # noqa: BLE001 - best effort
                     pass
+
+    async def _update_when_heard(self, job, target, data):
+        """The update's steps. A board that doesn't answer at first (nothing changed on it yet) is
+        waited for, up to settings.silent_board_wait_minutes: tried again every SILENT_RETRY_S, or as
+        soon as the app hears from it (a push, a refresh). A board on a weak link misses a few polls
+        in a row now and then, and answers a minute later."""
+        wait_s = self.settings.silent_board_wait_minutes * 60 if target.transport == "udp" and target.device_id else 0
+        gives_up_at = time.time() + wait_s
+        while True:
+            try:
+                return await self._update_steps(job, target, data)
+            except McumgrError as exc:
+                if target.step != "connecting" or "no answer" not in str(exc):
+                    raise
+                if time.time() >= gives_up_at:
+                    if wait_s:
+                        raise McumgrError(f"{exc} (waited {wait_s / 60:.0f} min for it)") from exc
+                    raise
+                await self._wait_to_be_heard(job, target, gives_up_at)
+
+    async def _wait_to_be_heard(self, job, target, gives_up_at):
+        seen_before = self._last_seen(target)
+        next_try = min(gives_up_at, time.time() + SILENT_RETRY_S)
+        target.waiting_until, target.gives_up_at = next_try, gives_up_at
+        self._publish(job)
+        try:
+            while time.time() < next_try:
+                if job.cancel_requested:
+                    raise UpdateError("Cancelled while waiting for the board to answer")
+                if self._last_seen(target) > seen_before:
+                    break   # it answered something: try now
+                await asyncio.sleep(min(SILENT_POLL_S, max(0.0, next_try - time.time())))
+        finally:
+            target.waiting_until = 0.0
+            self._publish(job)
+        device = self.db.device(target.device_id)
+        if device is not None and device["address"]:
+            target.address = device["address"]   # it may have come back with another address
+
+    def _last_seen(self, target):
+        device = self.db.device(target.device_id)
+        return (device["last_seen"] or 0) if device is not None else 0
 
     async def _update_steps(self, job, target, data):
         settings = self.settings.link_settings()

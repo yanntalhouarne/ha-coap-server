@@ -39,4 +39,5 @@ def fast_settings(settings, server):
     settings.mcumgr_timeout_s = 1.0
     settings.coap_timeout_s = 0.3
     settings.reboot_timeout_s = 15.0
+    settings.silent_board_wait_minutes = 0   # an unreachable board fails at once
     return settings

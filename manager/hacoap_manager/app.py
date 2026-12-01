@@ -39,7 +39,7 @@ from .events import EventBus
 from .images import ImageLibrary, build_commit, build_images, changes, find_repository
 from .inventory import Inventory, InventoryError
 from .network import NetworkError, NetworkService
-from .network import round_trip_history
+from .network import changes_with_reasons, round_trip_history
 from .network import signal_history as network_signal_history_of
 from .pictures import PhotoStore, PictureError
 from .setup_tools import SetupError, SetupRunner
@@ -1285,6 +1285,15 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         days = max(1, min(30, days))
         rows = await asyncio.to_thread(s.db.round_trips, time.time() - days * 86400)
         return round_trip_history(rows, days=days)
+
+    @app.get("/api/network/changes")
+    async def network_changes(days: int = 14):
+        """The network events of the last days, each parent change with why (after an update, a
+        restart, its router gone, the network changing: 'why'; None: its link), for the chart of
+        changes per day: [{id, time, device_id, message, why}]."""
+        days = max(1, min(60, days))
+        now = time.time()
+        return await asyncio.to_thread(changes_with_reasons, s.db, now - days * 86400, now + 1)
 
     @app.get("/api/network/history/{snapshot_id}")
     async def network_snapshot(snapshot_id: int):

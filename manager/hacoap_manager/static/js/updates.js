@@ -219,10 +219,13 @@ function timeLeft(key, progress) {
   return seconds < 90 ? `≈ ${Math.round(seconds)} s left` : `≈ ${Math.round(seconds / 60)} min left`;
 }
 
-// An upload that stopped (the board didn't answer): when it's tried again, from where it got to
+// An upload that stopped (the board didn't answer): when it's tried again, from where it got to.
+// At connect: a board that didn't answer at first, waited for until it's heard (or gives up)
+const clock = (time) => new Date(time * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 function waitNote(t) {
   if (!t.waiting_until) return '';
   // A time, not a countdown: the page is redrawn only when the update moves
+  if (t.step === 'connecting') return `no answer: trying again at ${clock(t.waiting_until)}, or as soon as it's heard (until ${clock(t.gives_up_at)})`;
   return `no answer: trying again at ${new Date(t.waiting_until * 1000).toLocaleTimeString()}`;
 }
 
@@ -252,11 +255,13 @@ function targetTimeline(job, t) {
         h('span', { class: 'step-label' }, label));
     }
     const uploading = states[i] === 'active' && step === 'uploading';
+    const waitingToConnect = states[i] === 'active' && step === 'connecting' && t.waiting_until;
     return h('li', { class: `step ${states[i]}` },
       h('span', { class: 'step-mark' }, uploading ? ring(t.progress)
         : svg('svg', { class: 'icon', 'aria-hidden': 'true' }, svg('use', { href: `#i-${stepIcon[states[i]]}` }))),
       h('span', { class: 'step-label' }, uploading ? `${label} ${Math.round(t.progress * 100)} %` : label),
-      uploading ? h('span', { class: 'step-note' }, waitNote(t) || timeLeft(key, t.progress)) : null);
+      uploading ? h('span', { class: 'step-note' }, waitNote(t) || timeLeft(key, t.progress))
+        : waitingToConnect ? h('span', { class: 'step-note' }, waitNote(t)) : null);
   }));
 }
 

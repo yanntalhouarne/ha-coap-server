@@ -42,7 +42,10 @@ function renderFigures(topology) {
   const margins = ways.map((w) => linkMargin(w.link)).filter((m) => m !== null);
   const average = margins.length ? Math.round(margins.reduce((a, b) => a + b, 0) / margins.length) : null;
   const dayAgo = Date.now() / 1000 - 86400;
-  const changes = ((net.state && net.state.events) || []).filter((e) => e.time >= dayAgo).length;
+  // Parent changes down to the boards' links: not the ones after an update, a restart, a router gone
+  const dayEvents = ((net.state && net.state.events) || []).filter((e) => e.time >= dayAgo && e.message.includes('parent changed'));
+  const changes = dayEvents.filter((e) => !e.why).length;
+  const explained = dayEvents.length - changes;
   const online = [...state.devices.values()].filter((d) => d.online).length;
 
   const figure = (label, value, note, { kind = '', icon = null, onclick = null, title = null } = {}) =>
@@ -60,7 +63,7 @@ function renderFigures(topology) {
       onclick: () => selectNode(String(weakest.node.id), true), title: 'Show it on the map' }) : null,
     average !== null ? figure('average signal', `${average} dB`, 'margin on each way in',
       { kind: tone(average > 20 ? 3 : average > 10 ? 2 : 1), icon: 'activity' }) : null,
-    figure('changes', changes, 'parent changes, 24 h', { kind: changes > 3 ? 'warn' : '', icon: 'history',
+    figure('changes', changes, `parent changes, 24 h${explained ? ` (${explained} more with a cause)` : ''}`, { kind: changes > 3 ? 'warn' : '', icon: 'history',
       onclick: () => { showMore('changes'); document.querySelector('.net-more').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); },
       title: 'Show the changes' }),
     radio ? figure(radio.label, radio.value, radio.note, { kind: radio.kind, icon: 'radio', onclick: radio.onclick,
@@ -180,11 +183,79 @@ document.getElementById('net-more-channels').addEventListener('click', () => sho
 document.getElementById('net-more-weak').addEventListener('click', () => { showMore('weak'); renderWeakPoints(); });
 document.getElementById('net-more-radio').addEventListener('click', () => { showMore('radio'); renderRadio(); });
 
+// Why a parent change happened, when it wasn't the board's link (the server says)
+const CHANGE_WHY = { update: 'after its update', restart: 'after it restarted', router: '', together: 'with other boards at once' };
+
 export function renderNetworkEvents(events = []) {
   const dayAgo = Date.now() / 1000 - 86400;
   const recent = events.filter((e) => e.time >= dayAgo).length;
   document.getElementById('net-changes-count').textContent = recent ? recent : '';
   document.getElementById('network-events').replaceChildren(...(events.length
-    ? events.map((e) => h('li', {}, h('span', { class: 'net-event-time', title: when(e.time) }, ago(e.time)), h('span', {}, e.message)))
+    ? events.map((e) => h('li', {}, h('span', { class: 'net-event-time', title: when(e.time) }, ago(e.time)),
+      h('span', {}, e.message, e.why && CHANGE_WHY[e.why] ? h('span', { class: 'net-event-why' }, ` · ${CHANGE_WHY[e.why]}`) : '')))
     : [h('li', { class: 'text-body-secondary' }, 'No changes seen yet. Boards changing parent show here.')]));
+  loadChurn().catch(() => {});
+}
+
+// ------------------------------------------------------------------ changes per day
+
+const CHURN_DAYS = 14;
+
+async function loadChurn() {
+  const events = await api('GET', `/api/network/changes?days=${CHURN_DAYS}`, undefined, { quiet: true });
+  renderChurn(events);
+}
+
+// Each day's parent changes (the ones down to a board's link, and the ones with a cause: an update,
+// a restart, a router gone) and dropouts (a board missing from a reading): whether the network settles.
+export function renderChurn(events) {
+  const box = document.getElementById('network-churn');
+  if (!box) return;
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  start.setDate(start.getDate() - (CHURN_DAYS - 1));
+  const days = Array.from({ length: CHURN_DAYS }, (_, i) => {
+    const day = new Date(start);
+    day.setDate(start.getDate() + i);
+    return { day, link: 0, explained: 0, gone: 0 };
+  });
+  for (const e of events) {
+    const at = new Date(e.time * 1000);
+    at.setHours(0, 0, 0, 0);
+    const i = Math.round((at - start) / 86400000);   // whole days (a DST day is 23 or 25 hours)
+    if (i < 0 || i >= CHURN_DAYS) continue;
+    if (e.message.includes('parent changed')) days[i][e.why ? 'explained' : 'link']++;
+    else if (e.message.includes('not in the network')) days[i].gone++;
+  }
+  if (!days.some((d) => d.link || d.explained || d.gone)) return box.replaceChildren();
+  const W = 600, H = 110, base = H - 14, slot = W / CHURN_DAYS, bar = slot * 0.32;
+  const hi = Math.max(4, ...days.map((d) => Math.max(d.link + d.explained, d.gone)));
+  const y = (n) => (n / hi) * (base - 6);
+  const label = (d) => d.day.toLocaleDateString([], { day: 'numeric', month: 'short' });
+  const marks = days.flatMap((d, i) => {
+    const x = i * slot + slot * 0.15;
+    const tip = `${label(d)}: ${d.link} parent change${d.link === 1 ? '' : 's'} down to the link, `
+      + `${d.explained} with a cause (an update, a restart, a router gone), ${d.gone} dropout${d.gone === 1 ? '' : 's'}`;
+    return [
+      svg('rect', { class: 'churn-link', x, y: base - y(d.link), width: bar, height: y(d.link) }, svg('title', {}, tip)),
+      svg('rect', { class: 'churn-explained', x, y: base - y(d.link + d.explained), width: bar, height: y(d.explained) }, svg('title', {}, tip)),
+      svg('rect', { class: 'churn-gone', x: x + bar + 1, y: base - y(d.gone), width: bar, height: y(d.gone) }, svg('title', {}, tip)),
+      i % 2 === (CHURN_DAYS - 1) % 2 ? svg('text', { class: 'churn-day', x: x + bar, y: H - 1, 'text-anchor': 'middle' }, label(d)) : null,
+    ].filter(Boolean);
+  });
+  const today = days[CHURN_DAYS - 1];
+  const before = days.slice(0, -1).map((d) => d.link).sort((a, b) => a - b);
+  const usual = before[Math.floor(before.length / 2)];
+  box.replaceChildren(
+    h('div', { class: 'small' }, h('b', {}, 'Per day'),
+      h('span', { class: 'text-body-secondary' }, ` · today ${today.link} change${today.link === 1 ? '' : 's'} down to the link`
+        + (today.explained ? ` (${today.explained} more with a cause)` : '') + `, ${today.gone} dropout${today.gone === 1 ? '' : 's'}`
+        + ` · usually ${usual} a day`)),
+    svg('svg', { class: 'churn-chart', viewBox: `0 0 ${W} ${H}`, role: 'img',
+      'aria-label': `parent changes and dropouts over ${CHURN_DAYS} days` },
+    svg('line', { class: 'churn-axis', x1: 0, x2: W, y1: base, y2: base }), ...marks),
+    h('div', { class: 'small text-body-secondary' },
+      h('span', { class: 'churn-key' }, h('i', { class: 'churn-link' }), 'parent changes down to the link'),
+      h('span', { class: 'churn-key' }, h('i', { class: 'churn-explained' }), 'with a cause'),
+      h('span', { class: 'churn-key' }, h('i', { class: 'churn-gone' }), 'dropouts')));
 }
