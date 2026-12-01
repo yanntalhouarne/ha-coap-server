@@ -418,6 +418,27 @@ export async function saveMapPicture(kind) {
   canvas.toBlob((blob) => download(blob, `${name}.png`), 'image/png');
 }
 
+// ------------------------------------------------------------------ the map, bigger
+
+// The map filling the screen: its own full screen (the toolbar, legend and details with it), or,
+// where a page can't (an iPhone), the whole window. Redrawn to the new size each way.
+function setMapBig(on) {
+  const wrap = document.getElementById('map-wrap');
+  const button = document.getElementById('map-expand');
+  if (on === wrap.classList.contains('map-big')) return;
+  wrap.classList.toggle('map-big', on);
+  document.body.classList.toggle('map-big-open', on);
+  button.setAttribute('aria-pressed', on ? 'true' : 'false');
+  button.querySelector('use').setAttribute('href', on ? '#i-minimize' : '#i-maximize');
+  button.querySelector('span').textContent = on ? 'smaller' : 'full screen';
+  try {
+    if (on && wrap.requestFullscreen) wrap.requestFullscreen().catch(() => {});
+    else if (!on && document.fullscreenElement === wrap) document.exitFullscreen().catch(() => {});
+  } catch (error) { /* the whole window then */ }
+  for (const key of ['mesh', 'tree', 'floorplan', 'floorplan3d']) net.zoom[key] = null;  // fit the new size
+  setTimeout(redrawNetwork, 120);
+}
+
 // ------------------------------------------------------------------ the switches
 
 function setToggle(id, on) {
@@ -456,6 +477,15 @@ export function initNetExtra() {
   });
   document.getElementById('map-save-png').addEventListener('click', () => saveMapPicture('png').catch((e) => notify(`Not saved: ${e.message}`, 'danger')));
   document.getElementById('map-save-svg').addEventListener('click', () => saveMapPicture('svg').catch((e) => notify(`Not saved: ${e.message}`, 'danger')));
-  document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && net.route) setToggle('route-toggle', false); });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && net.route) setToggle('route-toggle', false);
+    else if (event.key === 'Escape' && document.getElementById('map-wrap').classList.contains('map-big')) setMapBig(false);
+  });
+  document.getElementById('map-expand').addEventListener('click', () =>
+    setMapBig(!document.getElementById('map-wrap').classList.contains('map-big')));
+  // Leaving the browser's full screen (Esc, F11...) makes it smaller too
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement && document.getElementById('map-wrap').classList.contains('map-big')) setMapBig(false);
+  });
   window.addEventListener('resize', () => { const box = document.getElementById('route-note'); if (box) belowToolbar(box); });
 }
