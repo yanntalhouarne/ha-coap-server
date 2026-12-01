@@ -548,6 +548,34 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         s.alerts.scan()
         return devices
 
+    @app.post("/api/devices/{device_id}/flashed")
+    async def device_flashed(device_id: str, body: dict):
+        """A board flashed over SWD from another computer (scripts/flash-swd.ps1): the image it runs
+        now, so its firmware and bootloader key show before the app can read it (a board that has to
+        join first, say), and the flash in its timeline. Its next read confirms it."""
+        if s.db.device(device_id) is None:
+            raise HTTPException(404, "Unknown device")
+        image_hash = str(body.get("image_hash", "")).strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", image_hash):
+            raise _bad_request("image_hash: the image's SHA-256 (64 hex digits), as imgtool's 'Image digest' gives it")
+        image = s.db.image(image_hash)
+        fields = {"image_hash": image_hash}
+        if image is not None:
+            fields["image_version"] = image["version"]
+        commit = str(body.get("git_commit") or (image or {}).get("git_commit") or "").strip()
+        if re.fullmatch(r"[0-9a-f]{7,40}", commit):
+            fields["fw_version"] = commit
+        device = s.db.upsert_device(device_id, **fields)
+        key = s.inventory.boot_key(image_hash) if s.inventory.boot_key else None
+        by = str(body.get("by", "")).strip()[:60]
+        s.db.add_activity(device_id, "update", "Flashed over SWD" + (f" from {by}" if by else "") +
+                          f": {'v' + image['version'] + ' · ' if image else ''}{image_hash[:8]}" +
+                          (f" ({commit})" if "fw_version" in fields else "") +
+                          {"yours": ", its bootloader with your key", "development": ", its bootloader with the development key"}.get(key, ""))
+        described = s.inventory.describe(device)
+        s.events.publish("device", device=described)
+        return described
+
     @app.post("/api/devices/{device_id}/slots")
     async def slots(device_id: str, body: dict = None):
         body = body or {}

@@ -70,6 +70,10 @@ $imgtool = Join-Path $repo "external\bootloader\mcuboot\scripts\imgtool.py"
 Say "Checking the image..."
 $check = & $nrfutil toolchain-manager launch --ncs-version $NcsVersion -- python $imgtool verify -k $key $app 2>&1
 if (-not ($check -match "correctly validated")) { Fail "The application isn't signed with your key:`n$($check -join "`n")" }
+# The image's SHA-256 (what the board reports, and the library's name for it), and the build's commit
+$digest = (($check | Select-String 'Image digest: ([0-9a-fA-F]{64})').Matches | Select-Object -First 1).Groups[1].Value.ToLower()
+$versionHeader = Join-Path (Split-Path -Parent $zephyr) "include\version.h"
+$commit = if (Test-Path $versionHeader) { ((Select-String -Path $versionHeader -Pattern 'GIT_COMMIT_HASH "([0-9a-f]+)"').Matches | Select-Object -First 1).Groups[1].Value } else { "" }
 $public = & $nrfutil toolchain-manager launch --ncs-version $NcsVersion -- python $imgtool getpub -k $key 2>&1
 $bytes = { param($text) (($text | Select-String -AllMatches '0x[0-9a-fA-F]{2}').Matches.Value -join '').ToLower() }
 $pubkeyFile = Get-ChildItem -Recurse (Split-Path -Parent $zephyr) -Filter autogen-pubkey.c -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -101,6 +105,23 @@ if ($NamesFrom) {
         foreach ($d in $devices) { $names[$d.device_id.ToLower()] = $(if ($d.plant) { $d.plant } else { $d.name }) }
         Say "Your fleet: $(($names.Values | Sort-Object) -join ', ')"
     } catch { Fail "Couldn't read the boards from $NamesFrom ($($_.Exception.Message))." }
+    # The image in the fleet manager's library, so it knows which key the boards flashed with it take
+    $library = ssh $NamesFrom "curl -s 127.0.0.1:8710/api/images" | ConvertFrom-Json
+    if ($digest -and -not ($library | Where-Object { $_.hash -eq $digest })) {
+        scp -q $app "${NamesFrom}:/tmp/flash-swd-image.bin"
+        $notes = [uri]::EscapeDataString("Production (battery, your key), $commit, flashed over SWD from $env:COMPUTERNAME")
+        $added = ssh $NamesFrom "curl -s -X POST -H 'X-HACoap: 1' -H 'Content-Type: application/octet-stream' --data-binary @/tmp/flash-swd-image.bin '127.0.0.1:8710/api/images?filename=app_update.bin&notes=$notes'; rm -f /tmp/flash-swd-image.bin"
+        if ("$added" -match $digest) { Say "The image is now in the fleet manager's library." } else { Say "Couldn't add the image to the fleet manager's library: $added" "Yellow" }
+    }
+}
+
+# Tells the fleet manager what a board now runs: its firmware and key badge before it can read the board
+function Report-Flashed($device) {
+    if (-not $NamesFrom -or -not $digest -or -not $names.ContainsKey($device)) { return }
+    $json = @{ image_hash = $digest; git_commit = $commit; by = $env:COMPUTERNAME } | ConvertTo-Json -Compress
+    $answer = $json | ssh $NamesFrom "curl -s -X POST -H 'X-HACoap: 1' -H 'Content-Type: application/json' --data-binary @- 127.0.0.1:8710/api/devices/$device/flashed"
+    if ("$answer" -match '"boot_key"') { Say "  Recorded in the fleet manager (its key badge, its timeline)." "DarkGray" }
+    else { Say "  Not recorded in the fleet manager: $answer" "Yellow" }
 }
 
 function Chip-Id() {
@@ -212,6 +233,7 @@ $done = @()
             if (-not $why) {
                 $done += $device
                 Beep $true
+                Report-Flashed $device
                 Say "  Done: ha-coap-$device flashed, verified and restarted. RELEASE THE CONNECTOR. It rejoins by itself in a minute or two." "Green"
                 break
             }

@@ -145,6 +145,24 @@ def test_drain_and_forecast_leave_usb_power_out():
     assert fleet.battery_forecast(readings + [{"time": now, "battery": 87, "power": "charging"}]) is None
 
 
+async def test_a_board_flashed_over_swd_elsewhere(client, services):
+    """flash-swd.ps1 tells the app what it wrote: the image, its commit; the key badge from it, and
+    the flash in the timeline, before the app can read the board."""
+    services.db.upsert_device("1a2b3c4d", address="fd11::1", fw_version="5f7d754", image_hash="b" * 64)
+    services.db.add_image("a" * 64, "1.0.0", "app_update.bin", 1000, "your key, from the PC", "")
+    services.inventory.boot_key = lambda image_hash: {"a" * 64: "yours", "b" * 64: "development"}.get(image_hash)
+    answer = await client.post("/api/devices/1a2b3c4d/flashed", json={"image_hash": "A" * 64, "git_commit": "33653f1", "by": "PC"},
+                               headers={"X-HACoap": "1"})
+    assert answer.status_code == 200
+    device = answer.json()
+    assert (device["image_hash"], device["image_version"], device["fw_version"], device["boot_key"]) == ("a" * 64, "1.0.0", "33653f1", "yours")
+    [entry] = services.db.recent_activity("1a2b3c4d", "update", 5)
+    assert entry["message"] == "Flashed over SWD from PC: v1.0.0 · aaaaaaaa (33653f1), its bootloader with your key"
+    bad = await client.post("/api/devices/1a2b3c4d/flashed", json={"image_hash": "xyz"}, headers={"X-HACoap": "1"})
+    assert bad.status_code == 400
+    assert (await client.post("/api/devices/ffffffff/flashed", json={"image_hash": "a" * 64}, headers={"X-HACoap": "1"})).status_code == 404
+
+
 def test_parse_diag_battery_voltage_and_failed_sensors():
     diag = coap.parse_diag(b"boots=1,up=5,reset=power,role=child,soil_mv=-1,power=battery,vbat=3712,failed=6")
     assert (diag.battery_mv, diag.failed) == (3712, coap.SENSOR_FUEL_GAUGE | coap.SENSOR_SOIL)
