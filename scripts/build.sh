@@ -7,6 +7,7 @@
 #   battery       Production firmware: sleepy end device, updates over USB and over Thread.
 #                 Output in application/build (where the update scripts look). Default.
 #   usb-logging   Adds the console and logs on a second USB serial port.
+#   rtt-logging   The logs (OpenThread's too) over SEGGER RTT, read through the SWD connector.
 #   uart-console  Adds the console and logs on the J4 UART.
 #   debug         Adds asserts, -Og and thread info, for a debugger.
 # Other variants are built in application/build_<variant>. Every build starts from a clean
@@ -28,6 +29,9 @@ case "$VARIANT" in
     usb-logging)
         VARIANT_ARGS=("-DEXTRA_CONF_FILE=overlay-logging.conf;overlay-usb.conf" "-DEXTRA_DTC_OVERLAY_FILE=boards/usb-console.overlay")
         ;;
+    rtt-logging)
+        VARIANT_ARGS=("-DEXTRA_CONF_FILE=overlay-logging.conf;overlay-rtt.conf")
+        ;;
     uart-console)
         VARIANT_ARGS=("-DEXTRA_CONF_FILE=overlay-uart.conf;overlay-logging.conf" "-DEXTRA_DTC_OVERLAY_FILE=boards/uart.overlay")
         ;;
@@ -35,7 +39,7 @@ case "$VARIANT" in
         VARIANT_ARGS=("-DEXTRA_CONF_FILE=overlay-debug.conf")
         ;;
     *)
-        echo "Unknown variant '$VARIANT' (battery, usb-logging, uart-console or debug)" >&2
+        echo "Unknown variant '$VARIANT' (battery, usb-logging, rtt-logging, uart-console or debug)" >&2
         exit 1
         ;;
 esac
