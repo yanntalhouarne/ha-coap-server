@@ -34,29 +34,19 @@ def _settled(readings):
 
 
 def battery_forecast(readings, empty_at=0):
-    """Days until the battery reaches 'empty_at' %, from the trend of the readings (a
-    least-squares line through battery % against time). None without a clear downward trend:
-    fewer than 3 readings, less than 6 hours of them, or a flat or rising battery (charging).
-    Only the readings since it was last on USB power count (none while it still is), from a few
-    hours after (CHARGE_SETTLE_S)."""
-    readings = _settled(readings)
-    usb = [i for i, r in enumerate(readings) if on_usb(r)]
-    if usb:
-        readings = readings[usb[-1] + 1:]
-    points = [(r["time"], r["battery"]) for r in readings if r.get("battery") is not None]
-    if len(points) < 3 or points[-1][0] - points[0][0] < 6 * 3600:
+    """Days until the battery reaches 'empty_at' %, at the rate it drains (drain_rate: each stretch
+    on its battery, the long ones counting most, not the first hours after a charge), from its
+    last reading. None without a clear downward trend (too few readings, a flat or rising battery),
+    or while it's on USB power. A short time on USB (flashed over a cable, say) doesn't start the
+    trend over: a few hours of readings that flip between two % can show any slope."""
+    points = [r for r in readings if r.get("battery") is not None]
+    if not points or on_usb(points[-1]):
         return None
-    n = len(points)
-    mean_t = sum(t for t, _ in points) / n
-    mean_b = sum(b for _, b in points) / n
-    spread = sum((t - mean_t) ** 2 for t, _ in points)
-    if spread == 0:
+    rate = drain_rate(points)
+    if rate is None or rate["per_day"] < 0.02:  # flat, rising, or too slow to call
         return None
-    slope = sum((t - mean_t) * (b - mean_b) for t, b in points) / spread  # % per second
-    per_day = slope * DAY
-    if per_day > -0.02:  # flat, rising, or too slow to call
-        return None
-    latest = points[-1][1]
+    per_day = -rate["per_day"]
+    latest = points[-1]["battery"]
     return {"days_left": max(0.0, (latest - empty_at) / -per_day), "per_day": per_day}
 
 

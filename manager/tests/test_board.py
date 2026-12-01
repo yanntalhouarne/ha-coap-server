@@ -160,6 +160,21 @@ def test_the_drop_after_a_charge_is_not_the_drain():
     assert fleet.drain_rate(readings)["per_day"] == pytest.approx(0.5, abs=0.05)
 
 
+def test_a_short_time_on_usb_does_not_start_the_trend_over():
+    # 6 days at 0.5 %/day, 2 hours on USB (flashed over a cable), then 9 hours flipping between
+    # 86 and 85 %: those hours alone gave -3.35 %/day (a month left). Months, from the whole of it.
+    now, hour = time.time(), 3600
+    start = now - 6 * 24 * hour - 11 * hour
+    readings = [{"time": start + q * 900, "battery": round(89 - 0.5 * q * 900 / (24 * hour)), "power": "battery"}
+                for q in range(4 * 24 * 6)]
+    usb_at = start + 6 * 24 * hour
+    readings += [{"time": usb_at + q * 900, "battery": 86, "power": "usb"} for q in range(8)]
+    readings += [{"time": usb_at + 2 * hour + q * 900, "battery": 86 if q < 18 else 85, "power": "battery"} for q in range(36)]
+    forecast = fleet.battery_forecast(readings)
+    assert forecast["per_day"] == pytest.approx(-0.5, abs=0.25)   # the 9 hours count a little, by their length
+    assert forecast["days_left"] > 100
+
+
 async def test_a_firmware_change_reads_its_image(client, services, start_sim):
     """Its image (and so its key) is read by itself when its firmware changed (flashed over SWD,
     updated elsewhere), not only on Read all firmware; not during an update to it."""
