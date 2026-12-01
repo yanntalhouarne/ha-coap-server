@@ -114,6 +114,7 @@ def create_services(data_dir, discover=discovery.discover):
     alerts = AlertService(db, inventory, settings, events)
     alerts.network = network
     updates.on_failure = lambda job, target: alerts.update_failed(job.id, target.device_id, target.label, target.message)
+    updates.on_success = lambda job, target: alerts.update_succeeded(target.device_id)
     inventory.on_restart = alerts.restarted
     inventory.on_pushed = lambda device: alerts.scan()  # a plant that needs water, a board unplugged: at once
     border_router = BorderRouterService(data_dir, settings, events)
@@ -577,6 +578,7 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
                           f": {'v' + image['version'] + ' · ' if image else ''}{image_hash[:8]}" +
                           (f" ({commit})" if "fw_version" in fields else "") +
                           {"yours": ", its bootloader with your key", "development": ", its bootloader with the development key"}.get(key, ""))
+        s.alerts.update_succeeded(device_id)  # its failed updates are behind it
         described = s.inventory.describe(device)
         s.events.publish("device", device=described)
         return described

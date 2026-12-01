@@ -189,6 +189,28 @@ async def test_needs_water_and_alerts(client, services):
     assert all(a["kind"] != "update" for a in response.json()["open"])
 
 
+def test_a_failed_update_alert_closes_when_a_later_one_succeeds(services):
+    services.db.upsert_device("aa", name="basil", soil_moisture=50, battery=80, last_seen=time.time())
+    services.db.upsert_device("bb", name="mint", soil_moisture=50, battery=80, last_seen=time.time())
+    now = time.time()
+    services.db.add_update("job1", "aa", "udp", "a" * 64, "1.0.1", now - 60, now - 50, "failed", "no answer")
+    services.alerts.update_failed("job1", "aa", "basil", "no answer")
+    services.alerts.update_failed("job1", "bb", "mint", "no answer")
+    services.alerts.update_failed("job0", "aa", "basil", "refused")
+    services.alerts.scan()
+    assert len([a for a in services.db.open_alerts() if a["kind"] == "update"]) == 3   # failed is failed
+    # A later job updated basil: its two alerts close at the next scan (as the ones from before this
+    # change do), and mint's stays
+    services.db.add_update("job2", "aa", "udp", "a" * 64, "1.0.1", now + 1, now + 2, "updated", "")
+    services.alerts.scan()
+    assert [a["device_id"] for a in services.db.open_alerts() if a["kind"] == "update"] == ["bb"]
+    # Closed, not dismissed: a failure next time is raised again
+    assert all(not a["dismissed"] for a in services.db.recent_alerts() if a["device_id"] == "aa")
+    # At once, when the update manager says so
+    assert services.alerts.update_succeeded("bb") == 1
+    assert services.db.open_alerts() == []
+
+
 async def test_a_dismissed_alert_stays_quiet_while_it_lasts(client, services):
     services.db.upsert_device("aa", name="basil", soil_moisture=18, battery=80, last_seen=time.time())
     dry = services.alerts.scan()[0]

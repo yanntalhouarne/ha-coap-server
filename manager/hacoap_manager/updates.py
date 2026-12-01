@@ -81,6 +81,7 @@ class UpdateManager:
         self.jobs = {}
         self._tasks = {}
         self.on_failure = None  # called with (job, target) when a device's update fails
+        self.on_success = None  # called with (job, target) when it succeeds (or it already ran the image)
 
     def running_job(self):
         return next((j for j in self.jobs.values() if j.state in ("running", "paused")), None)
@@ -218,6 +219,11 @@ class UpdateManager:
                 self.on_failure(job, target)
             except Exception:  # noqa: BLE001 - an alert is a nicety, never a reason to stop
                 log.exception("update failure alert")
+        if target.device_id and target.status in ("updated", "already-current") and self.on_success is not None:
+            try:
+                self.on_success(job, target)
+            except Exception:  # noqa: BLE001 - as above
+                log.exception("update success")
         if target.device_id and target.status in ("updated", "already-current"):
             self.db.upsert_device(target.device_id, image_hash=job.image_hash, image_version=job.image_version,
                                   last_seen=time.time())

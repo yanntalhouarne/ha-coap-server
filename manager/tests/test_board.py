@@ -181,6 +181,7 @@ async def test_a_board_flashed_over_swd_elsewhere(client, services):
     services.db.upsert_device("1a2b3c4d", address="fd11::1", fw_version="5f7d754", image_hash="b" * 64)
     services.db.add_image("a" * 64, "1.0.0", "app_update.bin", 1000, "your key, from the PC", "")
     services.inventory.boot_key = lambda image_hash: {"a" * 64: "yours", "b" * 64: "development"}.get(image_hash)
+    services.alerts.update_failed("job1", "1a2b3c4d", "basil", "no answer")    # why it was flashed, say
     answer = await client.post("/api/devices/1a2b3c4d/flashed", json={"image_hash": "A" * 64, "git_commit": "33653f1", "by": "PC"},
                                headers={"X-HACoap": "1"})
     assert answer.status_code == 200
@@ -188,6 +189,7 @@ async def test_a_board_flashed_over_swd_elsewhere(client, services):
     assert (device["image_hash"], device["image_version"], device["fw_version"], device["boot_key"]) == ("a" * 64, "1.0.0", "33653f1", "yours")
     [entry] = services.db.recent_activity("1a2b3c4d", "update", 5)
     assert entry["message"] == "Flashed over SWD from PC: v1.0.0 · aaaaaaaa (33653f1), its bootloader with your key"
+    assert services.db.open_alerts() == []                                 # its failed update is behind it
     bad = await client.post("/api/devices/1a2b3c4d/flashed", json={"image_hash": "xyz"}, headers={"X-HACoap": "1"})
     assert bad.status_code == 400
     assert (await client.post("/api/devices/ffffffff/flashed", json={"image_hash": "a" * 64}, headers={"X-HACoap": "1"})).status_code == 404

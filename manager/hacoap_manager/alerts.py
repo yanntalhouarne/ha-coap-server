@@ -18,7 +18,8 @@ from .inventory import reset_text
 
 NAME = "{name}"
 
-# Alerts about something that happened, rather than a state: they stay until dismissed.
+# Alerts about something that happened, rather than a state: they stay until dismissed (a failed
+# update also until a later one of that board succeeds, or it's flashed over SWD).
 EVENTS = ("update", "restart")
 
 WEAK_HOURS = 3        # a board's link weak in every network reading of the last this many hours: an alert...
@@ -214,6 +215,7 @@ class AlertService:
         for key in quiet - now.keys():
             self.db.end_quiet_alert(key)  # it ended: the next time, it's raised again
         cleared = [a for a in open_alerts if a["kind"] not in EVENTS and a["key"] not in now]
+        cleared += self._updated_since(open_alerts)
         for alert in cleared:
             self.db.clear_alert(alert["id"])
         for alert in new:
@@ -228,6 +230,27 @@ class AlertService:
                                               f"Update of {who} failed: {message}"))
         self.events.publish("alert", alert=alert)
         self.events.publish("alerts")
+
+    def _updated_since(self, open_alerts):
+        """The failed-update alerts of boards updated since (a later update succeeded, or found the
+        board already running its image)."""
+        settled = []
+        for alert in open_alerts:
+            if alert["kind"] != "update" or not alert["device_id"]:
+                continue
+            if any(u["result"] in ("updated", "already-current") and (u["finished"] or 0) > alert["raised"]
+                   for u in self.db.updates(alert["device_id"], limit=20)):
+                settled.append(alert)
+        return settled
+
+    def update_succeeded(self, device_id):
+        """A board's update succeeded (or it was flashed over SWD): its failed updates are behind it."""
+        settled = [a for a in self.db.open_alerts() if a["kind"] == "update" and a["device_id"] == device_id]
+        for alert in settled:
+            self.db.clear_alert(alert["id"])
+        if settled:
+            self.events.publish("alerts")
+        return len(settled)
 
     def restarted(self, device, cause, fault):
         """A board restarted for a bad reason: a crash, its watchdog, a CPU lockup."""
