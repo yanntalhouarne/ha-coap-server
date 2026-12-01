@@ -31,6 +31,8 @@ param(
     [string]$Snr = "",          # the J-Link's serial number; default: the only one plugged in
     [string]$NamesFrom = "",    # an SSH host running the fleet manager: the boards' names, and which are yours
     [switch]$NoConfirm,         # flash a board of the fleet as soon as it's on the connector (needs -NamesFrom)
+    [int]$ClockKHz = 1000,      # the SWD clock: slower is surer through a hand-held Tag-Connect (the default
+                                # lost the probe after erasing, on ha-coap-9)
     [string]$NcsVersion = "v2.4.3"
 )
 
@@ -129,7 +131,7 @@ $steps = @(@{ match = 'Erase file'; from = 0; to = 35; label = 'Erasing' },
 function Flash-Board($device) {
     $log = [System.IO.Path]::GetTempFileName()
     $started = Get-Date
-    $process = Start-Process -FilePath "cmd.exe" -ArgumentList "/c nrfjprog -f NRF52 --snr $Snr --program `"$Hex`" --sectorerase --verify > `"$log`" 2>&1" `
+    $process = Start-Process -FilePath "cmd.exe" -ArgumentList "/c nrfjprog -f NRF52 --snr $Snr --clockspeed $ClockKHz --program `"$Hex`" --sectorerase --verify > `"$log`" 2>&1" `
         -NoNewWindow -PassThru
     Say "  HOLD THE CONNECTOR: erasing, writing and verifying (about 45 s)..." "Yellow"
     while (-not $process.HasExited) {
