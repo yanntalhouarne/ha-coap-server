@@ -138,12 +138,14 @@ class Demo:
                 break   # macOS without extra loopback addresses: fewer boards
         self.border = SimulatedBorderRouter("api", "127.0.0.1", 0, scenario([sv.host for sv in self.servers])).start()
         # Each board hears its parent about as well as its parent hears it (its 'diag' rssi), but one
-        # hears it 16 dB worse: a lopsided link, for the map's "both ways"
+        # hears it 22 dB worse: a lopsided link (the map's "both ways"), one-sided (its alert)
         by_address = {sv.host: sv.device for sv in self.servers}
-        for i, child in enumerate(self.border.net["children"]):
-            device = by_address.get(child["ipv6"][0])
-            if device is not None:
-                device.parent_rssi = child["margin"] - 100 + (-16 if i == 4 else (i % 3) - 1)
+        boards = [c for c in self.border.net["children"] if c["ipv6"] and c["ipv6"][0] in by_address]
+        lopsided = min(boards, key=lambda c: abs(c["margin"] - 42)) if boards else None  # a good link, made one-sided
+        for i, child in enumerate(boards):
+            device = by_address[child["ipv6"][0]]
+            device.rloc16, device.parent_rloc16 = child["rloc16"], child["parent"]  # its 'diag' says where it is
+            device.parent_rssi = child["margin"] - 100 + (-22 if child is lopsided else (i % 3) - 1)
 
         first = self.servers[0]  # the ports the boards got (the same for all, unless 0 for tests)
         s.settings.update({"coap_port": first.coap_port, "smp_port": first.smp_port, "border_router_url": self.border.url,

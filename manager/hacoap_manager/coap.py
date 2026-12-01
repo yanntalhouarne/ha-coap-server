@@ -563,6 +563,7 @@ class Diagnostics:
     parent_changes: int | None = None  # times it changed parents since boot (None before this field)
     parent_why: str = ""         # the last change: 'better' (parent search found one) or 'lost' (it lost the one before)
     forgot: str = ""             # why it last forgot its network, and at which boot: 'button@12', 'app@40' ('' never, or before)
+    link_quality_out: int | None = None  # 0 to 3: how its parent heard it, when it attached (None before this field)
 
 
 def parse_diag(payload):
@@ -592,7 +593,8 @@ def parse_diag(payload):
                        number("button_s"), number("pump_ms"), pump_s if pump_s is not None and 1 <= pump_s <= 9 else None,
                        battery_mv if battery_mv is not None and battery_mv >= 1000 else None, number("failed"),
                        number("parents"), fields.get("parent_why", "") if fields.get("parent_why") in ("better", "lost") else "",
-                       fields.get("forgot", "") if re.fullmatch(r"(button|app)@\d+", fields.get("forgot", "")) else "")
+                       fields.get("forgot", "") if re.fullmatch(r"(button|app)@\d+", fields.get("forgot", "")) else "",
+                       number("lq_out"))
 
 
 async def get_diag(host, **kwargs):

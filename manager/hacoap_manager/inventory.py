@@ -115,6 +115,8 @@ class Inventory:
                 "tank": fleet.tank_state(device, runs, self.settings, [r for r in recent if r[0] >= recent_since], now),
                 "watering_missed": missed,
                 "watering_rule": autowater.rule_of(device),
+                # It hears its parent much less well than its parent hears it (messages to it get lost)
+                "one_sided": fleet.one_sided_link(device, self.db.link_samples(device["device_id"], now - fleet.ONE_SIDED_HOURS * 3600), now),
                 # 'yours', 'development' or None (not known: its image isn't in the library, or not read)
                 "boot_key": self.boot_key(device["image_hash"]) if self.boot_key and device.get("image_hash") else None}
 
@@ -424,7 +426,7 @@ class Inventory:
         fields = dict(boots=diag.boots, reset_cause=diag.reset, fault=diag.fault, uptime_s=diag.uptime_s,
                       role=diag.role, srp_state=diag.srp, rloc16=diag.rloc16, parent_rloc16=diag.parent, parent_rssi=diag.rssi,
                       link_quality=diag.link_quality, soil_mv=diag.soil_mv, diag_time=now, no_diag_fw="", power=diag.power,
-                      battery_mv=diag.battery_mv, sensors_failed=diag.failed)
+                      battery_mv=diag.battery_mv, sensors_failed=diag.failed, link_quality_out=diag.link_quality_out)
         if diag.parent_changes is not None:
             fields["parent_changes"] = diag.parent_changes
         if diag.forgot:

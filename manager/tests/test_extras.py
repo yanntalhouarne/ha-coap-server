@@ -4,6 +4,7 @@ photos, the readings export, the problem report, network history and the app upd
 import asyncio
 import hashlib
 import io
+import json
 import logging
 import struct
 import time
@@ -502,3 +503,73 @@ async def test_builds_are_signed_with_the_key_the_boards_take(client, services, 
     assert key["why"].startswith("2 of the boards run an image signed with the development key")
     services.db.upsert_device("bb", image_hash=NEW_HASH)  # half and half: your key
     assert (await client.get("/api/firmware-builds/key")).json()["sign_with"] == "yours"
+
+
+
+# ---------------------------------------------------------------- one-sided links, refused names, SWD flashes
+
+def test_one_sided_link():
+    from hacoap_manager import fleet
+    now = time.time()
+    board = {"parent_rloc16": "0xe400", "parent_rssi": -81, "link_quality": 2, "diag_time": now - 60}
+    heard = [{"parent": "0xe400", "link_margin": m, "link_quality": 3} for m in (29, 31, 30)]
+    found = fleet.one_sided_link(board, heard, now)
+    assert found == {"parent": "0xe400", "hears_db": 19, "heard_db": 30, "rssi": -81}
+    # Both ways alike, or it hears well enough: not one-sided
+    assert fleet.one_sided_link(board, [{**h, "link_margin": 22} for h in heard], now) is None
+    assert fleet.one_sided_link({**board, "parent_rssi": -70}, heard, now) is None
+    # Another parent's readings, or old ones from the board: not known
+    assert fleet.one_sided_link({**board, "parent_rloc16": "0x4000"}, heard, now) is None
+    assert fleet.one_sided_link({**board, "diag_time": now - 3 * 3600}, heard, now) is None
+    # Without its parent's readings: from link qualities (its parent's from when it attached, 'lq_out')
+    assert fleet.one_sided_link({**board, "link_quality": 1, "link_quality_out": 3}, [], now) == \
+        {"parent": "0xe400", "hears_lq": 1, "heard_lq": 3, "rssi": -81}
+    assert fleet.one_sided_link({**board, "link_quality": 2, "link_quality_out": 3}, [], now) is None
+
+
+def test_a_one_sided_link_is_an_alert(services):
+    now = time.time()
+    services.db.upsert_device("aa", name="basil", last_seen=now, parent_rloc16="0x4000", parent_rssi=-82,
+                              link_quality=1, diag_time=now)
+    for minutes in (50, 20):
+        services.db.add_link_sample("aa", "0x4000", 31, -69, 3, when=now - minutes * 60)
+    services.network.cache.write_text(json.dumps({"border_router": {"rloc16": "0x4000"}, "nodes": [], "links": []}))
+    device = services.inventory.describe(services.db.device("aa"))
+    assert device["one_sided"]["heard_db"] == 31
+    services.inventory.refreshed = True
+    [alert] = [a for a in services.alerts.scan() if a["kind"] == "network"]
+    assert alert["key"] == "one-sided:aa" and alert["device_id"] == "aa"
+    assert "basil hears the border router much less well" in alert["message"]
+    assert "18 dB of margin one way, 31 dB the other" in alert["message"]
+    assert "Raise the border router's transmit power to 8" in alert["message"]
+    services.settings.border_router_tx_power = "8"
+    services.db.clear_alert(alert["id"])
+    [alert] = [a for a in services.alerts.scan() if a["kind"] == "network"]
+    assert "already at +8 dBm" in alert["message"]
+
+
+async def test_a_refused_name_is_an_alert_with_its_fix(client, services, monkeypatch):
+    services.db.upsert_device("73065f3a", name="ha-coap-73065f3a", plant="ha-coap-1", last_seen=time.time())
+    problem = {"srp-dup:ha-coap-73065f3a": "The border router refuses the name ha-coap-73065f3a: ..."}
+    services.alerts.check_border_router(problem)
+    services.alerts.check_border_router(problem)                  # seen twice in a row: an alert
+    [alert] = (await client.get("/api/alerts")).json()["open"]
+    assert alert["device_id"] == "73065f3a" and alert["key"] == "srp-dup:ha-coap-73065f3a"
+    assert alert["message"].startswith("ha-coap-1 can't register its name (ha-coap-73065f3a)")
+    restarted = []
+    monkeypatch.setattr(services.border_router, "restart_name_registry", lambda: restarted.append(1) or {"restarted": True})
+    answer = await client.post("/api/border-router/names/restart", headers=CHANGE)
+    assert answer.status_code == 200 and restarted == [1]
+    assert (await client.get("/api/alerts")).json()["open"] == []   # gone at once
+
+
+async def test_no_restart_alert_just_after_an_swd_flash(client, services):
+    services.db.upsert_device("aa", name="basil", address="fd11::1", last_seen=time.time())
+    device = services.db.device("aa")
+    services.alerts.restarted(device, "watchdog", "")
+    assert len(services.alerts.state()["open"]) == 1                # a watchdog restart: an alert
+    services.db.clear_alert(services.alerts.state()["open"][0]["id"])
+    answer = await client.post("/api/devices/aa/flashed", json={"image_hash": "a" * 64}, headers=CHANGE)
+    assert answer.status_code == 200
+    services.alerts.restarted(device, "watchdog", "")
+    assert services.alerts.state()["open"] == []                    # the probe halted it: not one

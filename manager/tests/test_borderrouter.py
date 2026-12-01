@@ -56,6 +56,8 @@ class FakeDocker:
         self.switch_after = None              # the network switches after this many channel readings
         self.channel = 15
         self.txpower = 0                      # dBm: the dongle's default; ot-ctl's setting doesn't survive a restart
+        self.log = "00:00:01.000 [I] Platform------: started\n00:00:02.000 [W] Mle-----------: no parent\n"
+        self.srp = "running"                  # its name registry: running, disabled
 
     @staticmethod
     def _container(image, infra, device):
@@ -102,7 +104,7 @@ class FakeDocker:
         if command == "restart":
             return ""
         if command == "logs":
-            return "00:00:01.000 [I] Platform------: started\n00:00:02.000 [W] Mle-----------: no parent\n"
+            return self.log
         if command == "exec":
             return self._ot_ctl(args[3:])
         raise AssertionError(f"unexpected docker {args}")
@@ -151,6 +153,12 @@ class FakeDocker:
             return "Done\n"
         if args == ["dataset", "pending", "-x"]:
             return f"{self.pending}\nDone\n" if self.pending else "Error 23: NotFound\n"
+        if args == ["srp", "server", "disable"]:
+            self.srp, self.hosts = "disabled", []
+            return "Done\n"
+        if args == ["srp", "server", "auto", "enable"]:
+            self.srp = "running"
+            return "Done\n"
         if args == ["txpower"]:
             return f"{self.txpower} dBm\nDone\n"
         if args[:1] == ["txpower"]:
@@ -260,6 +268,33 @@ def test_health_keeps_tx_power(tmp_path):
     docker.txpower = 0
     service.health("otbr")
     assert docker.txpower == 0
+
+
+CONFLICT = ("12:01:35.831 [W] SrpServer-----: Name conflict: host name ha-coap-73065f3a.default.service.arpa. has "
+            "already been allocated\n12:01:35.831 [W] SrpServer-----: Failed to Process DNS Update section - Duplicated\n")
+
+
+def test_a_refused_name_and_restarting_the_name_registry(tmp_path, monkeypatch):
+    docker = FakeDocker()
+    service = service_with(tmp_path, docker)
+    service.status()
+    dongle = tmp_path / "dongle"
+    dongle.write_text("")
+    service.config.rcp_device = str(dongle)
+    assert service.health("otbr") == {}
+    docker.log = CONFLICT                                          # it refuses a board's name
+    problems = service.health("otbr")
+    assert list(problems) == ["srp-dup:ha-coap-73065f3a"] and "ha-coap-73065f3a" in problems["srp-dup:ha-coap-73065f3a"]
+    assert any(c[0] == "logs" and "--since" in c for c in docker.calls)
+    docker.log = ""                                                # the board retries less and less often:
+    assert list(service.health("otbr")) == ["srp-dup:ha-coap-73065f3a"]  # still in conflict meanwhile
+    monkeypatch.setattr("hacoap_manager.borderrouter.time.sleep", lambda s: None)
+    assert service.restart_name_registry() == {"restarted": True}
+    assert docker.srp == "running" and ["srp", "server", "disable"] in [c[3:] for c in docker.calls]
+    assert service.health("otbr") == {}                            # forgotten: the boards register again
+    service.job = {"action": "update", "state": "running"}
+    with pytest.raises(BorderRouterSetupError, match="busy"):
+        service.restart_name_registry()
 
 
 def test_no_docker(tmp_path):

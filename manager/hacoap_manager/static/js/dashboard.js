@@ -238,6 +238,24 @@ export function dismissAllAlerts() {
   }, done);
 }
 
+// An alert's fix, when the app can do it: a button beside it
+export function alertAction(alert) {
+  if (!alert.key || !alert.key.startsWith('srp-dup:')) return null;
+  return h('button', { class: 'btn btn-sm btn-outline-primary text-nowrap', type: 'button',
+    title: 'The border router forgets every name, and each board registers its own again within a minute',
+    onclick: async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        await api('POST', '/api/border-router/names/restart');
+        notify('Name registry restarted: the boards register their names again within a minute.');
+        await loadAlerts();
+      } finally {
+        button.disabled = false;
+      }
+    } }, 'Restart name registry');
+}
+
 export function renderAlerts() {
   const count = state.alerts.length;
   document.getElementById('status-alerts').classList.toggle('d-none', !count);
@@ -247,6 +265,7 @@ export function renderAlerts() {
       h('span', { class: 'small text-body-secondary text-nowrap' }, ago(a.raised)),
       a.device_id ? h('a', { href: `#device/${encodeURIComponent(a.device_id)}` }, a.message)
         : a.kind === 'border-router' ? h('a', { href: '#border-router' }, a.message) : h('span', {}, a.message),
+      alertAction(a),
       h('button', { class: 'btn-close ms-auto', title: 'Dismiss', 'aria-label': 'Dismiss',
         onclick: () => dismissAlert(a) }))))
     : h('p', { class: 'text-body-secondary mb-0' }, 'Nothing needs attention.'));

@@ -86,6 +86,36 @@ export async function loadDevicePage(id) {
 const notRead = (device, bit) => (device.online && (device.sensors_failed || 0) & bit
   ? h('span', { class: 'text-danger' }, "not read: its sensor didn't answer") : null);
 
+// An offline board (or one whose link is one-sided): its link as it last said, and the last time it
+// changed parents, to tell a board out of range from one that's off
+function lastKnownLink(device) {
+  if (device.online && !device.one_sided) return null;
+  const details = devicePage.details && devicePage.details.device.device_id === device.device_id ? devicePage.details : null;
+  const has = (v) => v !== null && v !== undefined;
+  const margin = has(device.parent_rssi) && device.parent_rssi < 0 ? Math.max(0, device.parent_rssi + 100) : null;
+  const samples = details ? details.links.filter((l) => l.parent === device.parent_rloc16) : [];
+  const theirs = samples.length ? samples[samples.length - 1] : null;
+  const heard = theirs && has(theirs.link_margin) ? `${theirs.link_margin} dB of margin (${ago(theirs.time)})`
+    : has(device.link_quality_out) ? `link quality ${device.link_quality_out} of 3 (when it attached)` : 'not measured';
+  const moves = details ? details.network_events.slice(0, 3) : [];
+  const one = device.one_sided;
+  const hint = one ? 'One-sided: it hears its parent much less well than it’s heard, so messages to it get lost. Raise the '
+      + 'parent’s transmit power, or put a router closer (see the alert).'
+    : margin !== null && margin <= 20 ? 'It was on the edge of its parent’s range: it probably lost it. Move it closer to a '
+      + 'router, or a router closer to it. With newer firmware, a board that hears no router for 30 minutes beeps three times.'
+    : 'Its link was fine: is it powered (its battery, its switch)? A power cycle gives two beeps.';
+  return h('div', { class: 'last-link mt-3' }, h('h6', { class: 'mb-1' }, device.online ? 'Its link' : 'Last known link'),
+    detailsTable([
+      ['Its parent', device.parent_rloc16 || 'not known'],
+      ['It heard its parent', margin !== null ? `${device.parent_rssi} dBm · ${margin} dB of margin${has(device.link_quality) ? ` · quality ${device.link_quality}/3` : ''}` : 'not measured'],
+      ['Its parent heard it', heard],
+      ['Said', device.diag_time ? ago(device.diag_time) : ''],
+      ['Parent changes', has(device.parent_changes) ? `${device.parent_changes} since it started` : ''],
+      ...moves.map((e, i) => [i ? '' : 'Lately', `${ago(e.time)}: ${e.message}`]),
+    ]),
+    h('div', { class: `small ${one || (margin !== null && margin <= 20) ? 'text-warning' : 'text-body-secondary'}` }, hint));
+}
+
 export function renderDeviceStatus(device) {
   if (device.device_id !== devicePage.id) return;
   const forecast = devicePage.details && devicePage.details.health.battery_forecast;
@@ -110,7 +140,7 @@ export function renderDeviceStatus(device) {
       if (await refreshDevice(device, e.currentTarget)) await loadDevicePage(device.device_id);
     } }, 'Refresh'),
     h('button', { class: 'btn btn-sm btn-outline-secondary', title: 'Each step from this computer to this board, and how fast it answers',
-      onclick: () => runDoctor(device) }, 'Check the connection')));
+      onclick: () => runDoctor(device) }, 'Check the connection')), ...[lastKnownLink(device)].filter(Boolean));
   renderDeviceHero(device);
   renderDeviceHealth(device);
   renderWatering(device);

@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS devices (
     parent_rloc16 TEXT NOT NULL DEFAULT '',
     parent_rssi   INTEGER,                    -- dBm, the board's own measure of its parent
     link_quality  INTEGER,                    -- 0 to 3, the same
+    link_quality_out INTEGER,                 -- 0 to 3, how its parent heard it (when it attached)
     soil_mv       INTEGER,                    -- the soil sensor's output, for calibrating
     diag_time     REAL,                       -- when 'diag' last answered
     no_diag_fw    TEXT NOT NULL DEFAULT '',   -- the firmware that didn't answer 'diag' (not asked again)
@@ -193,7 +194,7 @@ DEVICE_FIELDS = ("name", "address", "serial_port", "fw_version", "hw_version", "
                  "role", "rloc16", "parent_rloc16", "parent_rssi", "link_quality", "soil_mv", "diag_time",
                  "no_diag_fw", "pump_s", "srp_state", "power", "tank_ml", "tank_filled", "pump_ml_s", "watering",
                  "hist_boot", "hist_next", "no_hist_fw", "button_s", "last_sample", "pump_ms_seen", "pump_ms_time",
-                 "battery_mv", "sensors_failed", "parent_changes", "forgot")
+                 "battery_mv", "sensors_failed", "parent_changes", "forgot", "link_quality_out")
 
 # Columns added after the first version: (table, column, definition), added to older databases
 ADDED_COLUMNS = [
@@ -213,6 +214,7 @@ ADDED_COLUMNS = [
     ("devices", "parent_rloc16", "TEXT NOT NULL DEFAULT ''"),
     ("devices", "parent_rssi", "INTEGER"),
     ("devices", "link_quality", "INTEGER"),
+    ("devices", "link_quality_out", "INTEGER"),
     ("devices", "soil_mv", "INTEGER"),
     ("devices", "diag_time", "REAL"),
     ("devices", "no_diag_fw", "TEXT NOT NULL DEFAULT ''"),

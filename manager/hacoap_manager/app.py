@@ -1610,6 +1610,16 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         except (BorderRouterSetupError, ValueError) as exc:
             raise _border_router_error(exc)
 
+    @app.post("/api/border-router/names/restart")
+    async def border_router_restart_names():
+        """Restarts the border router's name registry (SRP server): for a board whose name it refuses."""
+        try:
+            result = await asyncio.to_thread(s.border_router.restart_name_registry)
+        except BorderRouterSetupError as exc:
+            raise _border_router_error(exc)
+        s.alerts.forget_border_router("srp-dup:")  # its name alerts go at once
+        return result
+
     @app.post("/api/border-router/commission/stop")
     async def border_router_commission_stop():
         try:

@@ -50,6 +50,10 @@ DATA_VOLUME = "otbr-data"  # the border router's own state (/data/thread): kept 
 READY_ROLES = ("router", "leader")
 READY_TIMEOUT_S = 240
 NOT_INTERFACES = ("lo", "docker", "veth", "br-", "wpan", "zt", "virbr", "tun", "tap")
+# The border router refusing a board's name: it holds it for another key (the board's before its
+# settings were erased), until its key lease ends (about 8 days)
+NAME_CONFLICT = re.compile(r"Name conflict: host name (\S+?)\.default\.service\.arpa")
+NAME_CONFLICT_KEEP_S = 30 * 60   # a name refused this recently is still in conflict (the board retries less and less often)
 WARNING_LINE = re.compile(r"\[(W|E|C)\]|\bWARN|\bERROR|\bCRIT|\bfail", re.IGNORECASE)
 
 # The dataset's TLVs (Thread specification, MeshCoP)
@@ -171,6 +175,8 @@ class BorderRouterService:
         self.settings = settings
         self.events = events
         self._run = run or self._subprocess
+        self._name_conflicts = {}      # names the border router refused lately: {host name: when last}
+        self._logs_read_until = None   # the time its log was last read up to, for those
         self.config = self._load()
         self.job = None
         self._task = None
@@ -255,6 +261,8 @@ class BorderRouterService:
             raise BorderRouterSetupError("Docker isn't installed here: run scripts/install-server.sh") from exc
         except subprocess.TimeoutExpired as exc:
             raise BorderRouterSetupError(f"docker {args[0]}: no answer in {timeout} s") from exc
+        if done.returncode == 0 and args[0] == "logs":
+            return done.stdout + done.stderr  # a container's log is both (OpenThread's goes to stderr)
         if done.returncode != 0:
             lines = (done.stderr or done.stdout).strip().splitlines()
             reason = lines[-1] if lines else f"exit code {done.returncode}"
@@ -352,7 +360,43 @@ class BorderRouterService:
         if role not in READY_ROLES + ("child",):
             return {"br-thread": f"The border router isn't on the Thread network (it says: {role or 'nothing'})"}
         self._keep_tx_power(cli)
-        return {}
+        return self._refused_names(container)
+
+    def _refused_names(self, container):
+        """The names the border router refused lately ('Name conflict' in its log since the last
+        check, kept NAME_CONFLICT_KEEP_S): {"srp-dup:<host name>": message}. A board whose name is
+        refused answers at its address, but can't be found by name."""
+        now = time.time()
+        since = self._logs_read_until if self._logs_read_until is not None else now - 120
+        try:
+            text = self.docker("logs", "--since", str(int(since)), container, timeout=30)
+            self._logs_read_until = now
+            for match in NAME_CONFLICT.finditer(text):
+                self._name_conflicts[match.group(1)] = now
+        except BorderRouterSetupError:
+            pass  # read next time
+        self._name_conflicts = {host: when for host, when in self._name_conflicts.items() if now - when < NAME_CONFLICT_KEEP_S}
+        return {f"srp-dup:{host}": f"The border router refuses the name {host}: it holds it for the key that board had "
+                                   f"before. Restart its name registry (the button): every board registers its name again"
+                for host in sorted(self._name_conflicts)}
+
+    def restart_name_registry(self):
+        """Restarts the border router's SRP server (its name registry): it forgets every name and its
+        key, and each board registers its own again within a minute or so (they notice it came back).
+        For a board whose name it refuses (it holds it for the board's key before its settings were
+        erased), rather than waiting out the key lease (about 8 days)."""
+        if self.job is not None and self.job.get("state") == "running":
+            raise BorderRouterSetupError("The border router is busy (an update, a restart, boards joining): try again after")
+        cli = self.cli()
+        try:
+            cli.run("srp", "server", "disable")
+            time.sleep(3)
+            cli.run("srp", "server", "auto", "enable")  # back as the border router runs it (auto: with its routing)
+        except BorderRouterError as exc:
+            raise BorderRouterSetupError(f"The border router didn't restart its name registry: {exc}") from exc
+        log.info("Border router: name registry restarted (names refused: %s)", ", ".join(sorted(self._name_conflicts)) or "none")
+        self._name_conflicts = {}
+        return {"restarted": True}
 
     def _keep_tx_power(self, cli):
         """Its radio's transmit power as set (border_router_tx_power): set again when it differs, after

@@ -27,6 +27,7 @@ WEAK_READINGS = 3     # ...from this many readings
 SWITCHES = 3          # a board that changed routers this many times in the last day: an alert
 SWITCH_HOURS = 24
 NOT_SAMPLING_S = 2 * 3600  # a board that answers but took no sample for this long: an alert
+FLASH_QUIET_S = 30 * 60  # a board's restarts this soon after it was flashed over SWD aren't alerts
 STUCK_HOURS = 12      # a sensor whose readings sat at the end of its scale this long...
 STUCK_READINGS = 12   # ...in this many readings or more: it isn't measuring
 
@@ -111,12 +112,30 @@ class AlertService:
             self.border_router = confirmed
             self.scan()
 
+    def forget_border_router(self, prefix):
+        """Drops the border router's problems whose key starts with 'prefix' (fixed just now), its
+        others kept."""
+        self.border_router = {k: v for k, v in self.border_router.items() if not k.startswith(prefix)}
+        self._seen_once = {k: v for k, v in self._seen_once.items() if not k.startswith(prefix)}
+        self.scan()
+
     def conditions(self):
         """What's wrong now: {key: (kind, device_id, message)}."""
         found = {}
         devices = self.inventory.devices()
+        ids = {d["device_id"] for d in devices}
         for key, message in self.border_router.items():
-            found[key] = ("border-router", "", message)
+            host = key[len("srp-dup:"):] if key.startswith("srp-dup:") else None
+            device_id = host[len("ha-coap-"):] if host and host.startswith("ha-coap-") else ""
+            if host and device_id in ids:
+                # About one board: on its page, by its name
+                found[key] = ("network", device_id, f"{NAME} can't register its name ({host}): the border router holds it "
+                                                    f"for the key the board had before (its settings were erased). It "
+                                                    f"answers at its address meanwhile, but can't be found by name. "
+                                                    f"Restart the border router's name registry (the button): every "
+                                                    f"board registers its name again within a minute")
+            else:
+                found[key] = ("border-router", "", message)
         for key, (kind, message) in self.problems.items():
             found[key] = (kind, "", message)
         # Every board silent together: the network, not the boards (a single board's is its own alert)
@@ -141,6 +160,9 @@ class AlertService:
                 found[f"weak-link:{device_id}"] = ("network", device_id,
                                                    f"{NAME}'s link to its router has been weak for {WEAK_HOURS} hours: "
                                                    f"move it closer to a router, or add a router between them")
+            one_sided = device.get("one_sided")
+            if one_sided and device["online"]:
+                found[f"one-sided:{device_id}"] = ("network", device_id, self._one_sided_text(one_sided))
             last_sample = device.get("last_sample")
             if device["online"] and last_sample and now - last_sample > NOT_SAMPLING_S:
                 # Its readings are its last sample's, over and over (the Boot probe firmware of Nov 2026
@@ -193,6 +215,25 @@ class AlertService:
                                                 f"{NAME}'s soil didn't rise after its last {fleet.NO_RISE_RUNS} waterings: "
                                                 f"its tank may be empty, or the tube out of the pot")
         return found
+
+    def _one_sided_text(self, link):
+        """The one-sided link alert: how each end hears the other, and what to do about it."""
+        topology = self.network.last() if self.network else None
+        border_router = ((topology or {}).get("border_router") or {}).get("rloc16", "")
+        ways = (f"{link['hears_db']} dB of margin one way, {link['heard_db']} dB the other" if "hears_db" in link
+                else f"link quality {link['hears_lq']} of 3 one way, {link['heard_lq']} the other")
+        if link["parent"] == border_router:
+            power = fleet.tx_power_text(getattr(self.settings, "border_router_tx_power", ""))
+            fix = (f"The border router is already at {power}: move it, or put a router closer" if power == "+8 dBm" else
+                   f"Raise the border router's transmit power to 8 (Settings, Border router transmit power; now {power}), "
+                   f"or put a router closer")
+            who = "the border router"
+        else:
+            fix = ("Raise that router's transmit power (a Thread CLI dongle: txpower 8 on its console), or put a "
+                   "router closer")
+            who = f"its router ({link['parent']})"
+        return (f"{NAME} hears {who} much less well than it's heard: {ways}. Messages to it get lost (updates stall, "
+                f"reads time out) while its own go through. {fix}")
 
     def _named(self, alert):
         """The alert with its device's current name in the message."""
@@ -253,7 +294,11 @@ class AlertService:
         return len(settled)
 
     def restarted(self, device, cause, fault):
-        """A board restarted for a bad reason: a crash, its watchdog, a CPU lockup."""
+        """A board restarted for a bad reason: a crash, its watchdog, a CPU lockup. Not just after it
+        was flashed over SWD (FLASH_QUIET_S): the probe's reads halt its CPU, and its watchdog fires."""
+        flashed = self.db.activity_kind_since(device["device_id"], "update", time.time() - FLASH_QUIET_S)
+        if any(entry["message"].startswith("Flashed over SWD") for entry in flashed):
+            return
         alert = self._named(self.db.add_alert(f"restart:{device['device_id']}:{time.time():.0f}", "restart",
                                               device["device_id"], f"{NAME} restarted: {reset_text(cause, fault)}"))
         self.events.publish("alert", alert=alert)

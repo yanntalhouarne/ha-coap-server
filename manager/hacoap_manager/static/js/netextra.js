@@ -4,7 +4,7 @@
 
 import { closeButton, h, notify, state, svg } from './core.js';
 import { AVATAR_R, applyFocus, calmMotion, linkKey, linkPath, meshTree, net, nodeLabel, qualityColors, redrawNetwork,
-  shownTopology } from './network.js';
+  showLinkDetails, shownTopology } from './network.js';
 import { belowToolbar } from './netplus.js';
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -104,7 +104,33 @@ export function bothWays(link, topology) {
   return { hears, lopsided };
 }
 
+// A board whose link is one-sided (the app's check: it hears its parent much less well than it's
+// heard, so messages to it get lost), marked on its link whether or not both ways are shown
+function oneSidedMark(s, topology) {
+  if (s.link.kind !== 'child') return null;
+  const child = meshTree(topology).byId.get(String(s.link.a));
+  const device = child && child.device_id ? state.devices.get(child.device_id) : null;
+  const link = device ? device.one_sided : null;
+  if (!link) return null;
+  const ways = known(link.hears_db) ? `it hears its parent at ${link.hears_db} dB of margin, its parent hears it at ${link.heard_db} dB`
+    : `link quality ${link.hears_lq} of 3 one way, ${link.heard_lq} the other`;
+  return svg('g', { class: 'link-odd one-sided', onclick: () => showLinkDetails(s) },
+    svg('circle', { r: 7 }), svg('text', { y: 3.5, 'text-anchor': 'middle' }, '≠'),
+    svg('title', {}, `One-sided: ${ways}. Messages to it get lost (updates stall). Click for both ways.`));
+}
+
 const heardText = (view) => (known(view.margin) ? `${view.margin} dB` : known(view.quality) ? `link quality ${view.quality} of 3` : 'not measured');
+
+// The app's own check (over the last network readings): a board that hears its parent too little
+function oneSidedNote(spring, topology) {
+  if (spring.link.kind !== 'child') return null;
+  const child = meshTree(topology).byId.get(String(spring.link.a));
+  const device = child && child.device_id ? state.devices.get(child.device_id) : null;
+  if (!device || !device.one_sided) return null;
+  return h('div', { class: 'small text-warning mt-1' }, 'One-sided: this board hears its parent much less well than its parent ',
+    'hears it, so messages to it get lost (updates stall, reads time out). Raise the parent’s transmit power, or put a ',
+    'router closer (the alert says how).');
+}
 
 // In a link's details: how well each end hears the other
 export function twoWayDetails(spring) {
@@ -117,7 +143,8 @@ export function twoWayDetails(spring) {
   return h('div', { class: 'mt-2' }, h('b', {}, 'Both ways'),
     h('ul', { class: 'list-unstyled net-links mb-0' }, row(b, a), row(a, b)),
     lopsided ? h('div', { class: 'small text-warning' }, 'Lopsided: one end hears the other much better than the other way round. ',
-      'Usually an antenna, a board lying flat or behind metal, or noise next to one of them.') : null);
+      'Usually an antenna, a board lying flat or behind metal, or noise next to one of them.') : null,
+    oneSidedNote(spring, topology));
 }
 
 // ------------------------------------------------------------------ how busy each link is
@@ -176,7 +203,9 @@ export function decorateMesh(drawing, layout) {
         svg('title', {}, 'Lopsided: one end hears the other much better than the other way round (click the link)')) : null;
       s.path.parentNode.append(...s.ways, ...(s.odd ? [s.odd] : []));
     } else {
-      s.ways = null; s.odd = null;
+      s.ways = null;
+      s.odd = oneSidedMark(s, topology);
+      if (s.odd) s.path.parentNode.append(s.odd);
     }
     if (s.flow && net.busyLinks !== false) {
       const { load, perMinute, boards } = linkLoad(s, behind);
@@ -226,13 +255,15 @@ export function afterPlace() {
   if (!layout) return;
   if (layout.rooms) layout.rooms.redraw();
   for (const s of layout.springs) {
-    if (!s.ways) continue;
+    if (!s.ways && !s.odd) continue;
     const dx = s.b.x - s.a.x, dy = s.b.y - s.a.y, length = Math.hypot(dx, dy) || 1;
     const off = (k) => ({ x: (-dy / length) * k, y: (dx / length) * k });
     const bend = s.link.kind === 'mesh' ? 0.06 : 0.12;
     const shifted = (from, to, k) => linkPath({ x: from.x + off(k).x, y: from.y + off(k).y }, { x: to.x + off(k).x, y: to.y + off(k).y }, bend);
-    s.ways[0].setAttribute('d', shifted(s.a, s.b, -2.6));
-    s.ways[1].setAttribute('d', shifted(s.a, s.b, 2.6));
+    if (s.ways) {
+      s.ways[0].setAttribute('d', shifted(s.a, s.b, -2.6));
+      s.ways[1].setAttribute('d', shifted(s.a, s.b, 2.6));
+    }
     if (s.odd) {  // the curve's middle
       const cx = (s.a.x + s.b.x) / 2 - dy * bend, cy = (s.a.y + s.b.y) / 2 + dx * bend;
       s.odd.setAttribute('transform', `translate(${0.25 * s.a.x + 0.5 * cx + 0.25 * s.b.x},${0.25 * s.a.y + 0.5 * cy + 0.25 * s.b.y})`);
