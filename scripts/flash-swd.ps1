@@ -12,7 +12,7 @@
       3. y flashes it (n skips it); with -NoConfirm, a board of your fleet is flashed at once.
       4. While it erases, writes and verifies: a progress bar. Keep holding the connector.
       5. A beep: done, release it. If the connector slipped, a low beep: r tries again.
-      6. It waits until the board is removed, then for the next one. q quits while it waits.
+      6. Release the connector and press a key: it waits for the next board. q quits.
 
     Only the sectors the image covers are erased: the board keeps its settings (its Thread network,
     its board settings), so it rejoins by itself. A board left half-written (the connector removed
@@ -234,7 +234,7 @@ $done = @()
                 $done += $device
                 Beep $true
                 Report-Flashed $device
-                Say "  Done: ha-coap-$device flashed, verified and restarted. RELEASE THE CONNECTOR. It rejoins by itself in a minute or two." "Green"
+                Say "  Done: ha-coap-$device flashed, verified and restarted. RELEASE THE CONNECTOR now (held on, its reads would trip its watchdog). It rejoins by itself in a minute or two." "Green"
                 break
             }
             Beep $false
@@ -246,12 +246,11 @@ $done = @()
         }
     } else { Say "  Skipped." }
 
-    # The same board stays seen until it's removed: wait for that
-    Say "Remove the connector..." "DarkGray"
-    while ((Chip-Id) -eq $device) {
-        if (Quit-Pressed) { break boards }
-        Start-Sleep -Milliseconds 400
-    }
+    # Not watching for the board to be removed: each read over SWD stops its processor for a moment,
+    # and a board read every 0.4 s right after it starts can't feed its watchdog (ha-coap-7 and -11
+    # restarted by it). A key once it's off the connector instead.
+    Say "Release the connector, then press a key for the next board (q quits)." "Cyan"
+    try { if ([console]::ReadKey($true).Key -eq 'Q') { break boards } } catch { break boards }
 }
 Say ""
 if ($done.Count) {
