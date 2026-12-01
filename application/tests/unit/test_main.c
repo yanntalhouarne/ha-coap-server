@@ -413,8 +413,21 @@ static void test_boot_reaches_openthread(void)
 	CHECK_EQ(fake_mod.forgets, 0);
 	CHECK(fake_ot_state_cb != NULL);
 	CHECK(fake_ot_started);
+	/* mcumgr's UDP port, opened once at boot (not when the network comes up: a board that
+	 * joins later had it closed until its next restart) */
+	CHECK_EQ(fake_smp_udp_opens, 1);
+	CHECK(fake_smp_udp_open_after_ot);
 	CHECK_STR(device_id, "1a2b3c4d");
 	CHECK_EQ(fake_mod.led_errors, 0);
+}
+
+static void test_a_port_that_wont_open_is_an_error_not_a_stop(void)
+{
+	reset_module();
+	fake_smp_udp_open_err = -1;
+	CHECK_EQ(firmware_main(), 0);
+	CHECK_EQ(fake_mod.led_errors, 1);
+	CHECK_EQ(fake_mod.joining_starts, 1); // it still joins and answers CoAP
 }
 
 static void test_boot_continues_with_missing_sensors(void)
@@ -790,6 +803,7 @@ static void test_thread_states_and_srp(void)
 int main(void)
 {
 	RUN_TEST(test_boot_reaches_openthread);
+	RUN_TEST(test_a_port_that_wont_open_is_an_error_not_a_stop);
 	RUN_TEST(test_boot_continues_with_missing_sensors);
 	RUN_TEST(test_usb_already_enabled_is_not_an_error);
 	RUN_TEST(test_pumpdc_put_takes_one_ascii_digit);

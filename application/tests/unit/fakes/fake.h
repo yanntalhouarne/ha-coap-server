@@ -618,6 +618,14 @@ void openthread_api_mutex_unlock(struct openthread_context *ot_context);
 int openthread_state_changed_cb_register(struct openthread_context *ot_context, struct openthread_state_changed_cb *cb);
 int openthread_start(struct openthread_context *ot_context);
 
+/* ---------------------------------------------------------------- mcumgr over UDP */
+
+extern int fake_smp_udp_opens;          // calls of smp_udp_open()
+extern bool fake_smp_udp_open_after_ot; // the last one came after openthread_start()
+extern int fake_smp_udp_open_err;       // what it returns
+
+int smp_udp_open(void);
+
 /* ---------------------------------------------------------------- mcumgr */
 
 typedef int32_t (*mgmt_cb)(uint32_t event, int32_t rc, bool *abort_more, void *data, size_t data_size);

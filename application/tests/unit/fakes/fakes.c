@@ -714,6 +714,19 @@ int openthread_start(struct openthread_context *ot_context)
 	return 0;
 }
 
+/* ---------------------------------------------------------------- mcumgr over UDP */
+
+int fake_smp_udp_opens;
+bool fake_smp_udp_open_after_ot;
+int fake_smp_udp_open_err;
+
+int smp_udp_open(void)
+{
+	fake_smp_udp_opens++;
+	fake_smp_udp_open_after_ot = fake_ot_started;
+	return fake_smp_udp_open_err;
+}
+
 /* ---------------------------------------------------------------- mcumgr */
 
 struct mgmt_callback *fake_mgmt_callback;
@@ -1053,6 +1066,9 @@ void fake_reset(void)
 	fake_ot_api_locks = 0;
 	fake_ot_state_cb = NULL;
 	fake_ot_started = false;
+	fake_smp_udp_opens = 0;
+	fake_smp_udp_open_after_ot = false;
+	fake_smp_udp_open_err = 0;
 
 	fake_mgmt_callback = NULL;
 

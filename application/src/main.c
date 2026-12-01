@@ -25,6 +25,7 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/mgmt/mcumgr/transport/smp_udp.h>
 #include <zephyr/net/openthread.h>
 #include <zephyr/usb/usb_device.h>
 #include <openthread/thread.h>
@@ -566,6 +567,15 @@ int main(void)
 	if (ret)
 	{
 		LOG_ERR("Could not start OpenThread");
+		status_led_error();
+	}
+	/* mcumgr over Thread (updates over the air), open from now on: on every address, so it
+	 * answers once the board has one, whether it has a network now or joins later (see
+	 * CONFIG_MCUMGR_TRANSPORT_UDP_AUTOMATIC_INIT in prj.conf) */
+	ret = smp_udp_open();
+	if (ret)
+	{
+		LOG_ERR("Could not open the mcumgr UDP port (%d)", ret);
 		status_led_error();
 	}
 	joining_start();
