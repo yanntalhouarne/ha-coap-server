@@ -145,6 +145,21 @@ def test_drain_and_forecast_leave_usb_power_out():
     assert fleet.battery_forecast(readings + [{"time": now, "battery": 87, "power": "charging"}]) is None
 
 
+def test_the_drop_after_a_charge_is_not_the_drain():
+    # Off the charger at 94 %: 94 to 89 % in two hours as the battery settles (a reading every 15
+    # minutes), then 0.5 % a day for 6 days. Months left, not a month.
+    now, hour = time.time(), 3600
+    off = now - 6 * 24 * hour
+    readings = [{"time": off - 900, "battery": 93, "power": "charging"}]
+    readings += [{"time": off + q * 900, "battery": 94 - q * 5 / 8, "power": "battery"} for q in range(9)]
+    readings += [{"time": off + 2 * hour + q * 900, "battery": 89 - 0.5 * q * 900 / (24 * hour), "power": "battery"}
+                 for q in range(4 * 24 * 6 - 8)]
+    forecast = fleet.battery_forecast(readings)
+    assert forecast["per_day"] == pytest.approx(-0.5, abs=0.05)
+    assert forecast["days_left"] > 150
+    assert fleet.drain_rate(readings)["per_day"] == pytest.approx(0.5, abs=0.05)
+
+
 async def test_a_firmware_change_reads_its_image(client, services, start_sim):
     """Its image (and so its key) is read by itself when its firmware changed (flashed over SWD,
     updated elsewhere), not only on Read all firmware; not during an update to it."""

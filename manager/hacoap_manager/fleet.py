@@ -17,11 +17,29 @@ def on_usb(record):
     """Whether a device, or a reading, is (was) on USB power: not draining its battery."""
     return (record.get("power") or "") in ON_USB
 
+CHARGE_SETTLE_S = 3 * 3600  # after a charge, the battery's reading falls a few % as it settles: not its drain
+
+
+def _settled(readings):
+    """The readings, less those in the first hours after USB power (a charge): the reading falls
+    then (94 % to 89 % in two hours, say) much faster than the battery drains."""
+    kept, unplugged = [], None
+    for r in readings:
+        if on_usb(r):
+            unplugged = r["time"]
+        elif unplugged is not None and r["time"] - unplugged < CHARGE_SETTLE_S:
+            continue
+        kept.append(r)
+    return kept
+
+
 def battery_forecast(readings, empty_at=0):
     """Days until the battery reaches 'empty_at' %, from the trend of the readings (a
     least-squares line through battery % against time). None without a clear downward trend:
     fewer than 3 readings, less than 6 hours of them, or a flat or rising battery (charging).
-    Only the readings since it was last on USB power count (none while it still is)."""
+    Only the readings since it was last on USB power count (none while it still is), from a few
+    hours after (CHARGE_SETTLE_S)."""
+    readings = _settled(readings)
     usb = [i for i, r in enumerate(readings) if on_usb(r)]
     if usb:
         readings = readings[usb[-1] + 1:]
@@ -56,9 +74,10 @@ def drain_rate(readings):
     enough of them. A jump between two readings splits them into runs: a rise of more than 2 %
     (charging), or a fall faster than 5 %/day plus 2 % (the reading drops when the charger is
     unplugged). Readings on USB power (newer firmware says) end a run, and don't count. Each run
-    of 3 readings or more over 6 hours or more counts, weighted by its length."""
+    of 3 readings or more over 6 hours or more counts, weighted by its length. The first hours
+    after a charge don't count (CHARGE_SETTLE_S)."""
     runs, run = [], []
-    for r in readings:
+    for r in _settled(readings):
         if r.get("battery") is None:
             continue
         if on_usb(r):
