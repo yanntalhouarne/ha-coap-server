@@ -483,6 +483,7 @@ export function initNetExtra() {
   });
   document.getElementById('map-expand').addEventListener('click', () =>
     setMapBig(!document.getElementById('map-wrap').classList.contains('map-big')));
+  document.getElementById('map-exit').addEventListener('click', () => setMapBig(false));
   // Leaving the browser's full screen (Esc, F11...) makes it smaller too
   document.addEventListener('fullscreenchange', () => {
     if (!document.fullscreenElement && document.getElementById('map-wrap').classList.contains('map-big')) setMapBig(false);
