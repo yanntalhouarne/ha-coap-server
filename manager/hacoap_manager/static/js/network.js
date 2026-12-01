@@ -378,19 +378,44 @@ export function layoutNetwork(topology, aspect = 1.8) {
       });
       continue;
     }
-    const out = Math.atan2(parent.y, parent.x);
-    // Far enough apart that avatars don't touch: about 80 units between neighbours
-    const r0 = kids.length > 5 ? 120 : 110;
-    const spread = Math.min(2.6, (80 / r0) * (kids.length - 1) / (kids.length > 5 ? 2 : 1));
+    // Away from the node it reaches the border router through
+    const via = byId.get(tree.towards.get(parentId)) || center || { x: 0, y: 0, node: {} };
+    const out = Math.atan2(parent.y - via.y, parent.x - via.x);
+    // Strong: close to its parent. Neighbours far enough apart that they don't touch, each step's
+    // angle from the distance there (closer children need a wider angle); when they don't fit around
+    // the router, its way in kept clear (the arc where a child would touch the node it goes through),
+    // all of them farther by the same factor: the order of their distances, the link strengths, stays
+    let radii = kids.map((n) => 75 + 150 * weakness(tree.linkOf(n.id, parentId)));
+    // The angle that puts two neighbours their gap apart, in a straight line
+    const steps = (rs) => rs.slice(1).map((r, i) => {
+      const gap = nodeGap(kids[i].node) + nodeGap(kids[i + 1].node) + 8, mid = (r + rs[i]) / 2;
+      return 2 * Math.asin(Math.min(1, gap / (2 * mid)));
+    });
+    const toVia = Math.hypot(parent.x - via.x, parent.y - via.y);
+    for (let tries = 0; tries < 6; tries++) {
+      const r = radii.reduce((a, b) => a + b, 0) / radii.length;
+      const clear = 34 + nodeGap(via.node || {}) + 6;
+      // Within this angle of the way in, a child would touch the node it goes through
+      const cos = (r * r + toVia * toVia - clear * clear) / (2 * r * toVia || 1);
+      const blocked = Math.max(0.6, Math.min(Math.PI, 2 * Math.acos(Math.max(-1, Math.min(1, cos))) + 0.12));
+      const fits = 2 * Math.PI - blocked;
+      const needed = steps(radii).reduce((a, b) => a + b, 0);
+      if (needed <= fits) break;
+      radii = radii.map((x) => (x * needed * 1.03) / fits);
+    }
+    const angles = steps(radii);
+    let angle = out - angles.reduce((a, b) => a + b, 0) / 2;
     kids.forEach((n, i) => {
-      const angle = kids.length === 1 ? out : out - spread / 2 + (spread * i) / (kids.length - 1);
-      const r = 75 + 150 * weakness(tree.linkOf(n.id, parentId));  // strong: close to its parent
-      n.x = parent.x + Math.cos(angle) * r; n.y = parent.y + Math.sin(angle) * r;
+      if (i > 0) angle += angles[i - 1];
+      n.x = parent.x + Math.cos(angle) * radii[i]; n.y = parent.y + Math.sin(angle) * radii[i];
     });
   }
   for (const n of nodes) {
     const moved = net.dragged.has(n.id) && net.positions.get(n.id);
     if (moved) { n.x = moved.x; n.y = moved.y; }
+  }
+  separateNodes(nodes, byId, center);
+  for (const n of nodes) {
     net.positions.set(n.id, { x: n.x, y: n.y });
     const way = wayLink(tree, n.id);
     n.quality = way ? linkStrength(way).quality : undefined;
@@ -404,6 +429,60 @@ export function layoutNetwork(topology, aspect = 1.8) {
     return { a, b, link, key, primary: tree.primary.has(key), ...linkStrength(link) };
   }).filter(Boolean);
   return { nodes, springs, byId, center };
+}
+
+// How much room a node needs on each side: a board's photo, its ring and its name; a router's circle
+function nodeGap(node) {
+  return node.device_id ? 34 : node.border_router ? 34 : 22;
+}
+
+// Nodes still overlapping (two routers' children meeting, a child on a router) turn apart around
+// what they hang from: a child around its parent, a router around the border router, with its
+// children. A turn keeps every link's length (its strength), only the angle changes. Nodes you
+// dragged stay where you put them.
+export function separateNodes(nodes, byId, center) {
+  const anchorOf = (n) => (n === center ? null : n.node.parent ? byId.get(String(n.node.parent)) : center);
+  const below = new Map();
+  for (const n of nodes) {
+    const parent = n.node.parent ? byId.get(String(n.node.parent)) : null;
+    if (parent) below.set(parent, [...(below.get(parent) || []), n]);
+  }
+  const turn = (n, about, by) => {
+    const group = [n, ...(n.node.parent ? [] : (below.get(n) || []))];  // a router turns with its children
+    const cos = Math.cos(by), sin = Math.sin(by);
+    for (const m of group) {
+      if (net.dragged.has(m.id)) continue;
+      const dx = m.x - about.x, dy = m.y - about.y;
+      m.x = about.x + dx * cos - dy * sin; m.y = about.y + dx * sin + dy * cos;
+    }
+  };
+  for (let round = 0; round < 120; round++) {
+    let overlaps = 0;
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const a = nodes[i], b = nodes[j];
+        if (anchorOf(a) === b || anchorOf(b) === a) continue;  // a child and its parent: their link's length
+        const need = nodeGap(a.node) + nodeGap(b.node) + 6;
+        const d = Math.hypot(b.x - a.x, b.y - a.y);
+        if (d >= need) continue;
+        overlaps++;
+        const push = (need - d) / 2 + 0.5;
+        let first = 0;
+        for (const [n, other] of [[a, b], [b, a]]) {
+          const about = anchorOf(n);
+          if (!about || net.dragged.has(n.id)) continue;
+          const rx = n.x - about.x, ry = n.y - about.y, r = Math.hypot(rx, ry) || 1;
+          // Along the circle around its anchor, away from the other node (two on the same spot
+          // around the same anchor: opposite ways)
+          let away = (-ry * (n.x - other.x) + rx * (n.y - other.y)) >= 0 ? 1 : -1;
+          if (first && anchorOf(a) === anchorOf(b) && away === first) away = -first;
+          first = first || away;
+          turn(n, about, (away * push) / r);
+        }
+      }
+    }
+    if (!overlaps) break;
+  }
 }
 
 export function placeNode(n) {
