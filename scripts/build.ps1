@@ -61,6 +61,15 @@ if ($LASTEXITCODE -ne 0) {
     throw "Build failed (exit code $LASTEXITCODE)"
 }
 
+# MCUboot (swap using move) starts an image only if the slot keeps a free sector and its status
+# area at the end: a bigger one is refused, and the board stays in the bootloader
+$slot = 0x79000; $spare = 0x1000 + 0x1000
+$image = (Get-Item (Join-Path $repo "$buildDir/zephyr/app_update.bin")).Length
+if ($image -gt $slot - $spare) {
+    throw (("The image is too big for MCUboot: {0} bytes, at most {1} (the slot, 0x{2:x}, less a sector and the swap status). " +
+            "A board wouldn't start it. Turn something off (asserts, logs).") -f $image, ($slot - $spare), $slot)
+}
+
 Write-Host ""
 Write-Host "Firmware update image: $buildDir/zephyr/app_update.bin"
 Write-Host "Full image for SWD:    $buildDir/zephyr/merged.hex"

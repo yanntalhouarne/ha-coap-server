@@ -73,5 +73,13 @@ fi
     west build -p always -d "$BUILD_DIR" application -- ${VARIANT_ARGS[@]+"${VARIANT_ARGS[@]}"} "$@"
 
 echo
+# MCUboot (swap using move) starts an image only if the slot keeps a free sector and its status
+# area at the end: a bigger one is refused, and the board stays in the bootloader
+SLOT=$((0x79000)); SPARE=$((0x2000))
+IMAGE=$(wc -c < "$REPO/$BUILD_DIR/zephyr/app_update.bin")
+if [ "$IMAGE" -gt $((SLOT - SPARE)) ]; then
+    echo "The image is too big for MCUboot: $IMAGE bytes, at most $((SLOT - SPARE)) (the slot less a sector and the swap status). A board wouldn't start it. Turn something off (asserts, logs)." >&2
+    exit 1
+fi
 echo "Firmware update image: $BUILD_DIR/zephyr/app_update.bin"
 echo "Full image for SWD:    $BUILD_DIR/zephyr/merged.hex"
