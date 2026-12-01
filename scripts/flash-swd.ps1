@@ -187,10 +187,11 @@ $done = @()
     }
     $name = if ($names.ContainsKey($device)) { $names[$device] } else { $null }
     $header = First-Word 0xC000
-    $settings = First-Word $settingsStart
+    # The settings are two 4 KB pages: either can hold them, the other erased
+    $settingsKept = @((First-Word $settingsStart), (First-Word ($settingsStart + 0x1000))) | Where-Object { $_ -and $_ -ne 'FFFFFFFF' }
     Say ("Board ha-coap-{0}{1}" -f $device, $(if ($name) { " ($name)" } elseif ($names.Count) { "  NOT ONE OF YOUR BOARDS" } else { "" })) $(if ($name -or -not $names.Count) { "White" } else { "Yellow" })
     Say ("  bootloader and application: {0}" -f $(if ($header -eq '96F3B83D') { 'present' } else { 'none (a new, erased or half-written chip)' }))
-    Say ("  settings (its network): {0}" -f $(if ($settings -and $settings -ne 'FFFFFFFF') { 'kept' } else { 'none: it will need a joining window' }))
+    Say ("  settings (its network): {0}" -f $(if ($settingsKept) { 'kept' } else { 'none: it will need a joining window' }))
     if ($done -contains $device) { Say "  (already flashed in this run)" "Yellow" }
     if (-not $names.Count) { Say "  The dev kit's own chip answers when it doesn't see a board: check this is an ID you expect." "DarkGray" }
 
