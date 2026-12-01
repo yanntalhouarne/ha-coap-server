@@ -285,6 +285,33 @@ async def test_older_firmware_is_not_asked_for_diag_again(client, services, star
     assert device["boots"] == 1 and device["no_diag_fw"] == ""
 
 
+async def test_a_lost_diag_answer_is_not_older_firmware(client, services, start_sim):
+    # A board whose firmware answers 'diag' misses one answer (a weak link): it's asked again the
+    # next time, not taken for older firmware (its map position would freeze)
+    server = await start_sim(dynamic=False)
+    device = await add_board(client, services, server)
+    assert device["no_diag_fw"] == "" and device["diag_time"]
+    server.device.diag = False                       # the answer is lost
+    device = await refresh(client)
+    assert device["no_diag_fw"] == "" and device["online"]
+    server.device.diag = True
+    server.device.rloc16 = 0x5003                    # it moved meanwhile
+    device = await refresh(client)
+    assert device["rloc16"] == "0x5003"
+
+
+async def test_a_board_taken_for_older_firmware_is_asked_again(client, services, start_sim):
+    # Taken for firmware without 'diag' (a lost answer, before this was fixed), while another board
+    # on its firmware answers it: asked again
+    server = await start_sim(dynamic=False)
+    device = await add_board(client, services, server)
+    services.db.upsert_device("ffff0000", address="fd00::9", fw_version=device["fw_version"], diag_time=time.time())
+    services.db.upsert_device("1a2b3c4d", no_diag_fw=device["fw_version"])
+    server.device.rloc16 = 0x5004
+    device = await refresh(client)
+    assert device["no_diag_fw"] == "" and device["rloc16"] == "0x5004"
+
+
 # ---------------------------------------------------------------- settings on the board
 
 async def test_read_and_change_the_boards_settings(client, services, start_sim):

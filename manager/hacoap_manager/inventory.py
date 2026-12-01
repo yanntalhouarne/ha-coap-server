@@ -192,6 +192,15 @@ class Inventory:
             self.observer.close()
             self.observer = None
 
+    def _firmware_answers(self, fw_version, resource):
+        """Whether a board on this firmware answered 'diag' (or 'hist'): then one that doesn't answer
+        lost the answer on the way (a sleepy board on a weak link does now and then), and isn't
+        older firmware without it."""
+        if not fw_version:
+            return False
+        flag, answered = ("no_diag_fw", "diag_time") if resource == "diag" else ("no_hist_fw", "hist_boot")
+        return any(d["fw_version"] == fw_version and not d[flag] and d[answered] is not None for d in self.db.devices())
+
     async def _observe_history(self, address, from_seq, options):
         """Reads the board's samples from 'from_seq' on, and registers to be sent its new ones."""
         if self.observer is None:
@@ -301,9 +310,12 @@ class Inventory:
         if not device["address"]:
             raise InventoryError(f"{device_id} has no network address")
         options = self._coap_options()
-        # Firmware without 'diag' or 'hist' doesn't answer them: once seen, not asked again until an update.
-        ask_diag = not device["no_diag_fw"] or device["no_diag_fw"] != device["fw_version"]
-        ask_hist = not device["no_hist_fw"] or device["no_hist_fw"] != device["fw_version"]
+        # Firmware without 'diag' or 'hist' doesn't answer them: once seen, not asked again until an
+        # update. Unless a board on that firmware answers them: then it was an answer lost on the way.
+        ask_diag = (not device["no_diag_fw"] or device["no_diag_fw"] != device["fw_version"]
+                    or self._firmware_answers(device["fw_version"], "diag"))
+        ask_hist = (not device["no_hist_fw"] or device["no_hist_fw"] != device["fw_version"]
+                    or self._firmware_answers(device["fw_version"], "hist"))
         requests = [coap.get_info(device["address"], **options), coap.get_data(device["address"], **options)]
         if ask_diag:
             requests.append(coap.get_diag(device["address"], **options))
@@ -330,8 +342,8 @@ class Inventory:
             diag = answers[2]
             if isinstance(diag, coap.Diagnostics):
                 fields.update(self._diagnostics(device, diag))
-            elif isinstance(diag, (TimeoutError, coap.CoapError)):
-                fields["no_diag_fw"] = info.fw_version  # older firmware
+            elif isinstance(diag, (TimeoutError, coap.CoapError)) and not self._firmware_answers(info.fw_version, "diag"):
+                fields["no_diag_fw"] = info.fw_version  # older firmware (not an answer lost on a weak link)
             elif isinstance(diag, BaseException) and not isinstance(diag, OSError):
                 raise diag
         history = answers[-1] if ask_hist else None
@@ -339,7 +351,7 @@ class Inventory:
             fields["no_hist_fw"] = ""
             await self._read_more_history(device, history, options)  # its samples are its readings
         else:
-            if ask_hist and isinstance(history, (TimeoutError, coap.CoapError)):
+            if ask_hist and isinstance(history, (TimeoutError, coap.CoapError)) and                     (isinstance(history, coap.NoHistory) or not self._firmware_answers(info.fw_version, "hist")):
                 fields["no_hist_fw"] = info.fw_version  # older firmware
             elif ask_hist and isinstance(history, BaseException) and not isinstance(history, OSError):
                 raise history
