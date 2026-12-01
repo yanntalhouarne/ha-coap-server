@@ -20,7 +20,9 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/local.conf)
 endif()
 
 # Firmware version, from the VERSION file (Zephyr's format), into the MCUboot image header:
-# what mcumgr's image list and the fleet manager show. VERSION_TWEAK is the build number.
+# what mcumgr's image list and the fleet manager show. VERSION_TWEAK is the build number. The
+# patch level is the number of commits (git rev-list --count HEAD), so every commit has its own
+# version, the same wherever it's built (VERSION's PATCHLEVEL without git).
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/VERSION version_file)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/VERSION)
 foreach(field VERSION_MAJOR VERSION_MINOR PATCHLEVEL VERSION_TWEAK)
@@ -29,6 +31,11 @@ foreach(field VERSION_MAJOR VERSION_MINOR PATCHLEVEL VERSION_TWEAK)
     endif()
     set(${field} ${CMAKE_MATCH_1})
 endforeach()
+execute_process(COMMAND git rev-list --count HEAD WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    OUTPUT_VARIABLE commit_count OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE git_result)
+if(git_result EQUAL 0 AND commit_count MATCHES "^[0-9]+$" AND commit_count LESS 65536)
+    set(PATCHLEVEL ${commit_count})
+endif()
 set(image_version "${VERSION_MAJOR}.${VERSION_MINOR}.${PATCHLEVEL}+${VERSION_TWEAK}")
 file(WRITE ${CMAKE_BINARY_DIR}/image_version.conf "CONFIG_MCUBOOT_IMAGE_VERSION=\"${image_version}\"\n")
 list(APPEND EXTRA_CONF_FILE ${CMAKE_BINARY_DIR}/image_version.conf)

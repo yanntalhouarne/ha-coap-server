@@ -10,6 +10,7 @@ default).
 import asyncio
 import os
 import random
+import re
 import socket
 import struct
 from dataclasses import dataclass
@@ -559,6 +560,9 @@ class Diagnostics:
     pump_s: int | None = None    # its pump's run time setting (s; None before this field)
     battery_mv: int | None = None  # its battery's voltage from the fuel gauge (mV; None when not read, or before this field)
     failed: int | None = None    # the sensors its last sample couldn't read (SENSOR_* bits; None before this field)
+    parent_changes: int | None = None  # times it changed parents since boot (None before this field)
+    parent_why: str = ""         # the last change: 'better' (parent search found one) or 'lost' (it lost the one before)
+    forgot: str = ""             # why it last forgot its network, and at which boot: 'button@12', 'app@40' ('' never, or before)
 
 
 def parse_diag(payload):
@@ -586,7 +590,9 @@ def parse_diag(payload):
                        fields.get("role", ""), fields.get("srp", ""), hex16("rloc"), hex16("parent"), number("rssi"), number("last_rssi"),
                        number("lq"), soil_mv if soil_mv is not None and soil_mv >= 0 else None, fields.get("power", ""),
                        number("button_s"), number("pump_ms"), pump_s if pump_s is not None and 1 <= pump_s <= 9 else None,
-                       battery_mv if battery_mv is not None and battery_mv >= 1000 else None, number("failed"))
+                       battery_mv if battery_mv is not None and battery_mv >= 1000 else None, number("failed"),
+                       number("parents"), fields.get("parent_why", "") if fields.get("parent_why") in ("better", "lost") else "",
+                       fields.get("forgot", "") if re.fullmatch(r"(button|app)@\d+", fields.get("forgot", "")) else "")
 
 
 async def get_diag(host, **kwargs):

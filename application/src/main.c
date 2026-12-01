@@ -53,7 +53,7 @@ LOG_MODULE_REGISTER(coap_server, CONFIG_COAP_SERVER_LOG_LEVEL);
 
 #define FW_VERSION GIT_COMMIT_HASH
 #define BOOT_JINGLE_STEP_MS 100
-#define FORGET_HOLD_MS 3000          // S1 held this long at boot forgets the network
+#define FORGET_HOLD_MS 10000         // S1 held this long at boot forgets the network (3 s was too easy by accident)
 #define FORGET_RELEASE_WAIT_MS 10000 // then how long to wait for it to be released
 #define FORGET_POLL_MS 100
 
@@ -331,6 +331,7 @@ static void on_thread_state_changed(otChangedFlags flags, struct openthread_cont
 
 	ARG_UNUSED(user_data);
 
+	diag_thread_changed(ot_context->instance); // its parent changes, for 'diag'
 	if (!(flags & OT_CHANGED_THREAD_ROLE))
 	{
 		return;
@@ -390,7 +391,7 @@ static void forget_network_if_held(void)
 	{
 		k_sleep(K_MSEC(FORGET_POLL_MS));
 	}
-	joining_forget(0);
+	joining_forget(0, FORGOT_BUTTON);
 	k_sleep(K_SECONDS(5)); // the reset comes from the work queue
 }
 
@@ -476,6 +477,8 @@ int main(void)
 	{
 		LOG_ERR("Could not start the watchdog (error: %d)", ret);
 	}
+	/* Two short beeps at once: it's on (most boards have no LEDs fitted). They play during the boot delay. */
+	(void)buzzer_play(BUZZER_POWER_ON);
 	probe(2);
 
 	k_sleep(K_MSEC(CONFIG_HACOAP_BOOT_DELAY_MS));

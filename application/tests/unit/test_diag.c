@@ -18,6 +18,13 @@ uint32_t device_settings_boots(void)
 	return fake_boots;
 }
 
+static struct device_forgot_record fake_forgot;
+
+struct device_forgot_record device_settings_forgot(void)
+{
+	return fake_forgot;
+}
+
 int device_settings_count_boot(void)
 {
 	fake_boots++;
@@ -35,6 +42,11 @@ static void reset_module(void)
 	fake_boot_counts = 0;
 	memset(&crash, 0, sizeof(crash));
 	crashed = false;
+	fake_forgot = (struct device_forgot_record){0};
+	parent_rloc16 = 0xFFFFU;
+	detached_since = false;
+	parent_changes = 0U;
+	last_change_lost = false;
 }
 
 static const char *format(const struct diag_link *link, int32_t soil_mv)
@@ -82,7 +94,7 @@ static void test_each_boot_is_counted(void)
 	reset_module();
 	diag_init();
 	CHECK_EQ(fake_boot_counts, 1);
-	CHECK_STR(format(&detached, 1696), "boots=12,up=0,reset=power,role=detached,srp=registered,soil_mv=1696,power=battery,button_s=6,pump_ms=14020,pump_s=3,observers=3,vbat=3712,failed=0");
+	CHECK_STR(format(&detached, 1696), "boots=12,up=0,reset=power,role=detached,srp=registered,soil_mv=1696,power=battery,button_s=6,pump_ms=14020,pump_s=3,observers=3,vbat=3712,failed=0,parents=0");
 }
 
 static void test_a_crash_is_recorded_for_the_next_boot(void)
@@ -98,7 +110,7 @@ static void test_a_crash_is_recorded_for_the_next_boot(void)
 	fake_reset_cause = RESET_SOFTWARE;
 	diag_init();
 	CHECK_EQ(diag_reset_cause(), DIAG_RESET_CRASH);
-	CHECK_STR(format(&detached, -1), "boots=12,up=0,reset=crash,fault=3@0001a2b4,role=detached,srp=registered,soil_mv=-1,power=battery,button_s=6,pump_ms=14020,pump_s=3,observers=3,vbat=3712,failed=0");
+	CHECK_STR(format(&detached, -1), "boots=12,up=0,reset=crash,fault=3@0001a2b4,role=detached,srp=registered,soil_mv=-1,power=battery,button_s=6,pump_ms=14020,pump_s=3,observers=3,vbat=3712,failed=0,parents=0");
 
 	/* Read once: the boot after that is an ordinary one */
 	fake_reset_cause = RESET_SOFTWARE;
@@ -142,13 +154,53 @@ static void test_the_link_to_the_parent(void)
 	diag_init();
 	fake_uptime_ms = 3600500;
 	CHECK_STR(format(&link, 1696),
-		  "boots=12,up=3600,reset=power,role=child,srp=registered,rloc=5c01,parent=5c00,rssi=-62,last_rssi=-60,lq=3,soil_mv=1696,power=battery,button_s=6,pump_ms=14020,pump_s=3,observers=3,vbat=3712,failed=0");
+		  "boots=12,up=3600,reset=power,role=child,srp=registered,rloc=5c01,parent=5c00,rssi=-62,last_rssi=-60,lq=3,soil_mv=1696,power=battery,button_s=6,pump_ms=14020,pump_s=3,observers=3,vbat=3712,failed=0,parents=0");
 
 	fake_device_role = OT_DEVICE_ROLE_DETACHED;
 	diag_link_read(&fake_ot_instance, &link);
 	CHECK(!link.attached);
 	CHECK_EQ(link.rloc16, 0);
 	CHECK_STR(link.role, "detached");
+}
+
+static void test_parent_changes_and_why(void)
+{
+	reset_module();
+	diag_init();
+	fake_device_role = OT_DEVICE_ROLE_CHILD;
+	fake_parent = (otRouterInfo){.mRloc16 = 0x5c00, .mLinkQualityIn = 3};
+	diag_thread_changed(&fake_ot_instance); // its first parent: no change
+	CHECK(strstr(format(&detached, 1), ",parents=0") != NULL);
+	CHECK(strstr(format(&detached, 1), "parent_why") == NULL);
+
+	fake_parent.mRloc16 = 0x6000; // another, without detaching: parent search found a better one
+	diag_thread_changed(&fake_ot_instance);
+	CHECK(strstr(format(&detached, 1), ",parents=1,parent_why=better") != NULL);
+
+	fake_device_role = OT_DEVICE_ROLE_DETACHED; // lost it...
+	diag_thread_changed(&fake_ot_instance);
+	fake_device_role = OT_DEVICE_ROLE_CHILD;    // ...then another
+	fake_parent.mRloc16 = 0x7000;
+	diag_thread_changed(&fake_ot_instance);
+	CHECK(strstr(format(&detached, 1), ",parents=2,parent_why=lost") != NULL);
+
+	fake_device_role = OT_DEVICE_ROLE_DETACHED; // lost, then the same one back: no change
+	diag_thread_changed(&fake_ot_instance);
+	fake_device_role = OT_DEVICE_ROLE_CHILD;
+	diag_thread_changed(&fake_ot_instance);
+	CHECK(strstr(format(&detached, 1), ",parents=2,") != NULL);
+	fake_device_role = OT_DEVICE_ROLE_DISABLED;
+}
+
+static void test_why_it_forgot_its_network(void)
+{
+	reset_module();
+	diag_init();
+	CHECK(strstr(format(&detached, 1), "forgot") == NULL); // never did
+	fake_forgot = (struct device_forgot_record){.reason = FORGOT_BUTTON, .boot = 12};
+	CHECK(strstr(format(&detached, 1), ",forgot=button@12") != NULL);
+	fake_forgot = (struct device_forgot_record){.reason = FORGOT_REQUEST, .boot = 40};
+	CHECK(strstr(format(&detached, 1), ",forgot=app@40") != NULL);
 }
 
 static void test_a_small_buffer_gets_whole_fields(void)
@@ -211,6 +263,8 @@ static void test_the_battery_voltage_and_the_sensors_that_failed(void)
 int main(void)
 {
 	RUN_TEST(test_reset_causes);
+	RUN_TEST(test_parent_changes_and_why);
+	RUN_TEST(test_why_it_forgot_its_network);
 	RUN_TEST(test_the_battery_voltage_and_the_sensors_that_failed);
 	RUN_TEST(test_each_boot_is_counted);
 	RUN_TEST(test_a_crash_is_recorded_for_the_next_boot);

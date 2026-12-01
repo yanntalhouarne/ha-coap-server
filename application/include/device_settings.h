@@ -54,6 +54,24 @@ int device_settings_set(const enum device_setting *ids, const int32_t *values, s
 
 /* Number of boots, kept with the settings (diag.c counts them). */
 uint32_t device_settings_boots(void);
+
+/* Why the board last forgot its Thread network, and at which boot (kept through it, and
+ * reported in 'diag' once it joined again). */
+enum device_forgot
+{
+	FORGOT_NONE,    // it never did
+	FORGOT_BUTTON,  // S1 held at boot
+	FORGOT_REQUEST, // asked over mcumgr (the fleet manager's Forget its network)
+};
+
+struct device_forgot_record
+{
+	uint32_t reason; // enum device_forgot
+	uint32_t boot;   // the boot count when it forgot
+};
+
+int device_settings_note_forgot(enum device_forgot reason);
+struct device_forgot_record device_settings_forgot(void);
 int device_settings_count_boot(void);
 
 #endif // DEVICE_SETTINGS_H_

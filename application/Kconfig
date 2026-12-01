@@ -174,6 +174,21 @@ config HACOAP_JOIN_RETRY_FAST_FOR_S
 	range 0 86400
 	default 600
 
+config HACOAP_JOIN_RETRY_SLOWEST_AFTER_S
+	int "From this long after boot (s)..."
+	range 0 864000
+	default 3600
+
+config HACOAP_JOIN_RETRY_SLOWEST_S
+	int "...try only every (s)"
+	range 10 86400
+	default 900
+	help
+	  A board without a network an hour after it started tries every 15
+	  minutes: a 30 minute joining window still gets it, and a board left
+	  unjoined doesn't drain its battery. Powering it off and on again makes
+	  it try often again.
+
 config HACOAP_JOIN_RETRY_SLOW_S
 	int "Then try every (s)"
 	range 10 86400

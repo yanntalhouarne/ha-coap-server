@@ -57,7 +57,14 @@ void diag_link_read(otInstance *instance, struct diag_link *link);
  * time setting, 'observers' how many can observe 'hist' at once, with CONFIG_HACOAP_PUSH; 'vbat' the
  * battery's voltage in mV, -1 when the fuel gauge didn't give it, 'failed' the SENSOR_* bits
  * (sensors.h) of the sensors the last sample couldn't read: last, so that a full buffer drops them
- * first). Returns its length. */
+ * first; then 'parents', how many times it changed parents since boot, with 'parent_why' (better or
+ * lost) for the last change, and 'forgot' (button@<boot> or app@<boot>) once it forgot its network).
+ * Returns its length. */
+/* Notes a change of its Thread state (OpenThread's state callback, its lock held): counts the
+ * times it changed parents since boot, and whether the last one came after losing the one before
+ * (detached in between) or found a better one (parent search, without detaching). */
+void diag_thread_changed(otInstance *instance);
+
 size_t diag_format(char *payload, size_t size, const struct diag_link *link, const char *srp, int32_t soil_mv,
 		   const char *power, uint32_t button_s, uint32_t pump_ms, uint8_t pump_s, int32_t battery_mv,
 		   uint32_t failed);

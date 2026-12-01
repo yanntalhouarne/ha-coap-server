@@ -22,6 +22,7 @@ LOG_MODULE_DECLARE(coap_server, CONFIG_COAP_SERVER_LOG_LEVEL);
 
 #define SUBTREE "hacoap"
 #define BOOTS_NAME "boots"
+#define FORGOT_NAME "forgot"
 
 const struct device_setting_info device_settings_info[SETTING_COUNT] = {
 	[SETTING_SAMPLE_S] = {"sample_s", 10, 86400, CONFIG_HACOAP_SENSOR_SAMPLE_PERIOD_S},
@@ -35,6 +36,7 @@ static struct k_spinlock lock;
 static int32_t values[SETTING_COUNT];
 static uint32_t dirty; // settings changed but not stored yet (bits), under the lock
 static uint32_t boots;
+static struct device_forgot_record forgot;
 static device_settings_changed_cb on_changed;
 
 static bool in_range(enum device_setting id, int32_t value)
@@ -60,6 +62,14 @@ static int on_set(const char *name, size_t length, settings_read_cb read_cb, voi
 	int32_t value;
 	int id;
 
+	if (strcmp(name, FORGOT_NAME) == 0)
+	{
+		if ((length == sizeof(forgot)) && (read_cb(cb_arg, &forgot, sizeof(forgot)) == sizeof(forgot)))
+		{
+			return 0;
+		}
+		return -EINVAL;
+	}
 	if (strcmp(name, BOOTS_NAME) == 0)
 	{
 		if ((length == sizeof(boots)) && (read_cb(cb_arg, &boots, sizeof(boots)) == sizeof(boots)))
@@ -231,4 +241,15 @@ int device_settings_count_boot(void)
 {
 	boots++;
 	return store(BOOTS_NAME, &boots, sizeof(boots));
+}
+
+int device_settings_note_forgot(enum device_forgot reason)
+{
+	forgot = (struct device_forgot_record){.reason = (uint32_t)reason, .boot = boots};
+	return store(FORGOT_NAME, &forgot, sizeof(forgot));
+}
+
+struct device_forgot_record device_settings_forgot(void)
+{
+	return forgot;
 }

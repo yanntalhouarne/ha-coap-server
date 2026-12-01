@@ -200,6 +200,31 @@ def test_parse_diag_battery_voltage_and_failed_sensors():
     assert coap.parse_diag(b"boots=1,up=5,reset=power,role=child,vbat=4,failed=0").battery_mv is None  # not a cell (5f7d754)
     older = coap.parse_diag(b"boots=1,up=5,reset=power,role=child,soil_mv=900")
     assert (older.battery_mv, older.failed) == (None, None)
+    assert (older.parent_changes, older.parent_why, older.forgot) == (None, "", "")
+    newer = coap.parse_diag(b"boots=12,up=5,reset=pin,role=child,vbat=4090,failed=0,parents=2,parent_why=better,forgot=button@11")
+    assert (newer.parent_changes, newer.parent_why, newer.forgot) == (2, "better", "button@11")
+    assert coap.parse_diag(b"boots=1,up=5,reset=pin,role=child,forgot=nonsense").forgot == ""
+
+
+def test_why_it_forgot_and_changed_parents(services):
+    """Its timeline says why it forgot its network (once), and each parent change with why."""
+    def diag(boots, parents, why="", forgot=""):
+        text = f"boots={boots},up=100,reset=pin,role=child,parents={parents}" + (f",parent_why={why}" if why else "") + \
+            (f",forgot={forgot}" if forgot else "")
+        return coap.parse_diag(text.encode())
+
+    services.db.upsert_device("1a2b3c4d", address="fd11::1", boots=12, uptime_s=50)
+    device = services.db.device("1a2b3c4d")
+    services.db.upsert_device("1a2b3c4d", **services.inventory._diagnostics(device, diag(12, 0, forgot="button@11")))
+    services.db.upsert_device("1a2b3c4d", **services.inventory._diagnostics(services.db.device("1a2b3c4d"), diag(12, 0, forgot="button@11")))
+    services.db.upsert_device("1a2b3c4d", **services.inventory._diagnostics(services.db.device("1a2b3c4d"), diag(12, 1, "better", "button@11")))
+    services.db.upsert_device("1a2b3c4d", uptime_s=50)
+    services.db.upsert_device("1a2b3c4d", **services.inventory._diagnostics(services.db.device("1a2b3c4d"), diag(12, 3, "lost", "button@11")))
+    messages = [a["message"] for a in services.db.recent_activity("1a2b3c4d", "network", 10)]
+    assert "It had forgotten its Thread network (boot 11): S1 held for 10 s as it started" in messages
+    assert messages.count("It had forgotten its Thread network (boot 11): S1 held for 10 s as it started") == 1  # once
+    assert "Changed its parent: it found a better one (it heard its parent weakly)" in messages
+    assert "Changed its parent (2 times): it had lost the one before" in messages
 
 
 async def test_a_sensor_the_board_couldnt_read(client, services, start_sim):

@@ -61,7 +61,9 @@ CREATE TABLE IF NOT EXISTS devices (
     pump_ms_seen  INTEGER,                    -- its pump's run time since boot ('diag' pump_ms) its activity accounts for...
     pump_ms_time  REAL,                       -- ...with its pump runs noted until then
     battery_mv    INTEGER,                    -- its battery's voltage ('diag' vbat, newer firmware)
-    sensors_failed INTEGER                    -- the sensors its last sample couldn't read ('diag' failed: 1 air, 2 fuel gauge, 4 soil)
+    sensors_failed INTEGER,                   -- the sensors its last sample couldn't read ('diag' failed: 1 air, 2 fuel gauge, 4 soil)
+    parent_changes INTEGER,                   -- its parent changes since boot ('diag' parents), as last read
+    forgot         TEXT NOT NULL DEFAULT ''   -- why it last forgot its network ('diag' forgot), as noted in its timeline
 );
 CREATE TABLE IF NOT EXISTS images (
     hash     TEXT PRIMARY KEY,
@@ -191,7 +193,7 @@ DEVICE_FIELDS = ("name", "address", "serial_port", "fw_version", "hw_version", "
                  "role", "rloc16", "parent_rloc16", "parent_rssi", "link_quality", "soil_mv", "diag_time",
                  "no_diag_fw", "pump_s", "srp_state", "power", "tank_ml", "tank_filled", "pump_ml_s", "watering",
                  "hist_boot", "hist_next", "no_hist_fw", "button_s", "last_sample", "pump_ms_seen", "pump_ms_time",
-                 "battery_mv", "sensors_failed")
+                 "battery_mv", "sensors_failed", "parent_changes", "forgot")
 
 # Columns added after the first version: (table, column, definition), added to older databases
 ADDED_COLUMNS = [
@@ -234,6 +236,8 @@ ADDED_COLUMNS = [
     ("builds", "recipe", "TEXT NOT NULL DEFAULT ''"),
     ("devices", "battery_mv", "INTEGER"),
     ("devices", "sensors_failed", "INTEGER"),
+    ("devices", "parent_changes", "INTEGER"),
+    ("devices", "forgot", "TEXT NOT NULL DEFAULT ''"),
 ]
 
 

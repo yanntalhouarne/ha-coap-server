@@ -42,6 +42,12 @@ static enum diag_reset reset_cause;
 static bool crashed;
 static struct crash_record last_crash;
 
+/* Its parents since boot (diag_thread_changed) */
+static uint16_t parent_rloc16 = 0xFFFFU; // the one it has, 0xFFFF: none yet
+static bool detached_since;              // it lost its parent since it last had one
+static uint32_t parent_changes;
+static bool last_change_lost;
+
 static const char *const reset_names[] = {
 	[DIAG_RESET_POWER] = "power",
 	[DIAG_RESET_PIN] = "pin",
@@ -164,6 +170,29 @@ void diag_link_read(otInstance *instance, struct diag_link *link)
 	(void)otThreadGetParentLastRssi(instance, &link->last_rssi);
 }
 
+void diag_thread_changed(otInstance *instance)
+{
+	otDeviceRole role = otThreadGetDeviceRole(instance);
+	otRouterInfo parent;
+
+	if ((role == OT_DEVICE_ROLE_DETACHED) || (role == OT_DEVICE_ROLE_DISABLED))
+	{
+		detached_since = detached_since || (parent_rloc16 != 0xFFFFU);
+		return;
+	}
+	if ((role != OT_DEVICE_ROLE_CHILD) || (otThreadGetParentInfo(instance, &parent) != OT_ERROR_NONE))
+	{
+		return; // a router has no parent
+	}
+	if ((parent_rloc16 != 0xFFFFU) && (parent.mRloc16 != parent_rloc16))
+	{
+		parent_changes++;
+		last_change_lost = detached_since;
+	}
+	parent_rloc16 = parent.mRloc16;
+	detached_since = false;
+}
+
 size_t diag_format(char *payload, size_t size, const struct diag_link *link, const char *srp, int32_t soil_mv,
 		   const char *power, uint32_t button_s, uint32_t pump_ms, uint8_t pump_s, int32_t battery_mv,
 		   uint32_t failed)
@@ -212,6 +241,19 @@ size_t diag_format(char *payload, size_t size, const struct diag_link *link, con
 #endif
 	APPEND(",vbat=%d", (int)battery_mv);
 	APPEND(",failed=%u", (unsigned int)failed);
+	APPEND(",parents=%u", (unsigned int)parent_changes);
+	if (parent_changes > 0U)
+	{
+		APPEND(",parent_why=%s", last_change_lost ? "lost" : "better");
+	}
+	{
+		struct device_forgot_record forgot = device_settings_forgot();
+
+		if ((forgot.reason == FORGOT_BUTTON) || (forgot.reason == FORGOT_REQUEST))
+		{
+			APPEND(",forgot=%s@%u", (forgot.reason == FORGOT_BUTTON) ? "button" : "app", (unsigned int)forgot.boot);
+		}
+	}
 
 #undef APPEND
 

@@ -392,6 +392,19 @@ class Inventory:
             self.db.add_activity(device["device_id"], "restart", message, when=now - diag.uptime_s, actor="")
             if diag.reset in BAD_RESETS and self.on_restart is not None:
                 self.on_restart(device, diag.reset, diag.fault)
+        # Why it forgot its network (newer firmware says, once it joined again): noted once
+        if diag.forgot and diag.forgot != device["forgot"]:
+            how, boot = diag.forgot.split("@")
+            why = {"button": "S1 held for 10 s as it started", "app": "asked to (Forget its network)"}[how]
+            self.db.add_activity(device["device_id"], "network", f"It had forgotten its Thread network (boot {boot}): {why}", actor="")
+        # Its parent changes since boot: each new one in its timeline, with why
+        if diag.parent_changes is not None and not restarted and device["parent_changes"] is not None \
+                and diag.parent_changes > device["parent_changes"]:
+            count = diag.parent_changes - device["parent_changes"]
+            why = {"better": "it found a better one (it heard its parent weakly)",
+                   "lost": "it had lost the one before"}.get(diag.parent_why, "")
+            self.db.add_activity(device["device_id"], "network",
+                                 f"Changed its parent{f' ({count} times)' if count > 1 else ''}{f': {why}' if why else ''}", actor="")
         # Its power now, not as the refresh started: a sample it pushed meanwhile may have told already
         power = device["power"]
         if diag.power and power and diag.power != power and diag.power in POWER_CHANGES:
@@ -400,6 +413,10 @@ class Inventory:
                       role=diag.role, srp_state=diag.srp, rloc16=diag.rloc16, parent_rloc16=diag.parent, parent_rssi=diag.rssi,
                       link_quality=diag.link_quality, soil_mv=diag.soil_mv, diag_time=now, no_diag_fw="", power=diag.power,
                       battery_mv=diag.battery_mv, sensors_failed=diag.failed)
+        if diag.parent_changes is not None:
+            fields["parent_changes"] = diag.parent_changes
+        if diag.forgot:
+            fields["forgot"] = diag.forgot
         if diag.button_s is not None:
             # Its pump's runs with its button since the last answer (all of them since boot after a
             # restart), for its water tank. Not known before the first answer.

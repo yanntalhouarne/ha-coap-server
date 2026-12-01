@@ -32,7 +32,8 @@ static struct
 	void (*pump_run_end)(void);
 	uint32_t missing_sensors;
 	struct sensors_data sensors;
-	int sounds[4];        // plays per enum buzzer_sound
+	int sounds[BUZZER_COUNT]; // plays per enum buzzer_sound
+	enum device_forgot forget_reason;
 	int64_t s1_released_at; // S1 reads pressed until then (uptime, ms); 0: never pressed
 	int joining_starts;
 	int forgets;
@@ -55,6 +56,7 @@ static struct
 	device_settings_changed_cb settings_changed;
 	int settings_init_call;
 	int diag_inits;
+	int thread_changes;
 	const struct coap_resources_handlers *coap;
 	sensors_sampled_cb_t sampled;
 	int samples_now;
@@ -267,10 +269,17 @@ void joining_start(void)
 	fake_mod.joining_starts++;
 }
 
-void joining_forget(int delay_ms)
+void joining_forget(int delay_ms, enum device_forgot reason)
 {
 	fake_mod.forgets++;
 	fake_mod.forget_delay_ms = delay_ms;
+	fake_mod.forget_reason = reason;
+}
+
+void diag_thread_changed(otInstance *instance)
+{
+	(void)instance;
+	fake_mod.thread_changes++;
 }
 
 void mcumgr_poll_set_normal_period(uint32_t period_ms)
@@ -411,6 +420,7 @@ static void test_boot_reaches_openthread(void)
 	CHECK_EQ(fake_mod.hacoap_mgmt_inits, 1);
 	CHECK_EQ(fake_mod.joining_starts, 1); // after OpenThread started
 	CHECK_EQ(fake_mod.forgets, 0);
+	CHECK_EQ(fake_mod.sounds[BUZZER_POWER_ON], 1); // two beeps at power-on: it's on
 	CHECK(fake_ot_state_cb != NULL);
 	CHECK(fake_ot_started);
 	/* mcumgr's UDP port, opened once at boot (not when the network comes up: a board that
@@ -488,6 +498,7 @@ static void test_s1_held_at_boot_forgets_the_network(void)
 	CHECK_EQ(fake_mod.sounds[BUZZER_FORGET], 1);
 	CHECK_EQ(fake_mod.forgets, 1);
 	CHECK_EQ(fake_mod.forget_delay_ms, 0);
+	CHECK_EQ(fake_mod.forget_reason, FORGOT_BUTTON);
 }
 
 static void test_a_short_press_at_boot_forgets_nothing(void)
