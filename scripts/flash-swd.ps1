@@ -1,27 +1,36 @@
 <#
 .SYNOPSIS
-    Flashes boards over SWD, one after the other, with a J-Link (an nRF52840 DK's Debug out).
+    Flashes boards over SWD, one after the other, with a J-Link (an nRF52840 DK's Debug out), hands-free.
 
 .DESCRIPTION
-    For each board: reads its chip ID (the board's device ID: ha-coap-<id>) and what its flash holds,
-    asks you to confirm, then writes MCUboot and the application (merged.hex) with a sector erase,
-    verifies and restarts it. Only the sectors the image covers are erased: the board's settings
-    (its Thread network, its board settings, at 0xFE000) stay, so it rejoins by itself.
+    First it checks the image: the application signed with your key
+    (application\keys\mcuboot-signing-key.pem), the bootloader holding your public key, and nothing
+    written over the settings (0xFE000). Then, for each board:
 
-    Before the first board, it checks the image: the application signed with your key
-    (application\keys\mcuboot-signing-key.pem), the bootloader holding your public key, and the
-    image clear of the settings. A board flashed with it only takes updates signed with your key.
+      1. It waits for a board on the connector (no key to press): hold the Tag-Connect on it.
+      2. It shows the board (ha-coap-<chip ID>, its name with -NamesFrom) and what its flash holds.
+      3. y flashes it (n skips it); with -NoConfirm, a board of your fleet is flashed at once.
+      4. While it erases, writes and verifies: a progress bar. Keep holding the connector.
+      5. A beep: done, release it. If the connector slipped, a low beep: r tries again.
+      6. It waits until the board is removed, then for the next one. q quits while it waits.
+
+    Only the sectors the image covers are erased: the board keeps its settings (its Thread network,
+    its board settings), so it rejoins by itself. A board left half-written (the connector removed
+    while it wrote) doesn't start: flash it again.
 
     Build the image first: scripts\build.ps1 battery (with your key in application\keys).
     Needs nrfjprog (nRF Command Line Tools) and nrfutil with the toolchain (scripts\setup.ps1).
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts\flash-swd.ps1
-    powershell -ExecutionPolicy Bypass -File scripts\flash-swd.ps1 -Snr 683095361
+    powershell -ExecutionPolicy Bypass -File scripts\flash-swd.ps1 -NamesFrom hacoap
+    powershell -ExecutionPolicy Bypass -File scripts\flash-swd.ps1 -NamesFrom hacoap -NoConfirm
 #>
 param(
     [string]$Hex = "",          # default: application\build\zephyr\merged.hex
     [string]$Snr = "",          # the J-Link's serial number; default: the only one plugged in
+    [string]$NamesFrom = "",    # an SSH host running the fleet manager: the boards' names, and which are yours
+    [switch]$NoConfirm,         # flash a board of the fleet as soon as it's on the connector (needs -NamesFrom)
     [string]$NcsVersion = "v2.4.3"
 )
 
@@ -35,13 +44,23 @@ $app = Join-Path $zephyr "app_update.bin"
 $key = Join-Path $repo "application\keys\mcuboot-signing-key.pem"
 $settingsStart = 0xFE000
 
-function Fail($text) { Write-Host $text -ForegroundColor Red; exit 1 }
 function Say($text, $color = "Gray") { Write-Host $text -ForegroundColor $color }
+function Fail($text) { Say $text "Red"; exit 1 }
+function Beep($high) { try { if ($high) { [console]::Beep(1200, 150); [console]::Beep(1600, 250) } else { [console]::Beep(300, 600) } } catch { } }
 
 if (-not (Get-Command nrfjprog -ErrorAction SilentlyContinue)) { Fail "nrfjprog not found: install the nRF Command Line Tools." }
 foreach ($file in $Hex, $app, $key) { if (-not (Test-Path $file)) { Fail "Missing: $file" } }
+if ($NoConfirm -and -not $NamesFrom) { Fail "-NoConfirm needs -NamesFrom: only boards of your fleet are flashed without asking." }
 
-# The image: your key on the application and in the bootloader, clear of the settings
+# nrfjprog through cmd, so its stderr is plain text, without the J-Link library's noise
+function Nrf([string]$arguments) {
+    $out = cmd /c "nrfjprog $arguments 2>&1"
+    $code = $LASTEXITCODE
+    return @{ code = $code; lines = @($out | Where-Object { $_ -and $_ -notmatch 'SeggerBackend|JLinkARM\.dll|^\s*$' }) }
+}
+
+# ------------------------------------------------------------------ the image
+
 $nrfutil = (Get-Command nrfutil -ErrorAction SilentlyContinue).Source
 if (-not $nrfutil) { $nrfutil = Join-Path $env:LOCALAPPDATA "Programs\nrfutil\nrfutil.exe" }
 if (-not (Test-Path $nrfutil)) { Fail "nrfutil not found: run scripts\setup.ps1 first." }
@@ -66,43 +85,142 @@ foreach ($line in Get-Content $Hex) {
 if ($end -gt $settingsStart) { Fail ("The image reaches 0x{0:x5}: it would erase the settings at 0x{1:x5}." -f $end, $settingsStart) }
 Say ("Image OK: signed with your key, your key in the bootloader, writes 0x00000-0x{0:x5}, built {1}." -f $end, (Get-Item $Hex).LastWriteTime) "Green"
 
-# The J-Link
+# ------------------------------------------------------------------ the J-Link, the fleet's names
+
 if (-not $Snr) {
-    $ids = @(nrfjprog --ids 2>$null | Where-Object { $_ -match '^\d+$' })
+    $ids = @((Nrf "--ids").lines | Where-Object { $_ -match '^\d+$' })
     if ($ids.Count -ne 1) { Fail "Found $($ids.Count) J-Links: give one with -Snr <serial> ($($ids -join ', '))." }
     $Snr = $ids[0]
 }
-
-function Read-Words($address, $count) {
-    $line = nrfjprog -f NRF52 --snr $Snr --memrd $address --w 32 --n ($count * 4) 2>$null | Select-String '^0x'
-    if (-not $line) { return $null }
-    return ("$line" -split '\s+')[1..$count]
+$names = @{}
+if ($NamesFrom) {
+    try {
+        $devices = ssh $NamesFrom "curl -s 127.0.0.1:8710/api/devices" | ConvertFrom-Json
+        foreach ($d in $devices) { $names[$d.device_id.ToLower()] = $(if ($d.plant) { $d.plant } else { $d.name }) }
+        Say "Your fleet: $(($names.Values | Sort-Object) -join ', ')"
+    } catch { Fail "Couldn't read the boards from $NamesFrom ($($_.Exception.Message))." }
 }
+
+function Chip-Id() {
+    $r = Nrf "-f NRF52 --snr $Snr --memrd 0x10000060 --w 32 --n 4"
+    $line = $r.lines | Where-Object { $_ -match '^0x10000060' } | Select-Object -First 1
+    if (-not $line) { return $null }
+    return ($line -split '\s+')[1].ToLower()
+}
+function First-Word($address) {
+    $r = Nrf "-f NRF52 --snr $Snr --memrd $address --w 32 --n 4"
+    $line = $r.lines | Where-Object { $_ -match '^0x' } | Select-Object -First 1
+    if (-not $line) { return $null }
+    return ($line -split '\s+')[1]
+}
+function Quit-Pressed() {
+    try { while ([console]::KeyAvailable) { if ([console]::ReadKey($true).Key -eq 'Q') { return $true } } }
+    catch { }  # no console (input redirected): Ctrl+C then
+    return $false
+}
+
+# ------------------------------------------------------------------ flashing one, with a progress bar
+
+# nrfjprog's steps, and the share of the whole each one takes
+$steps = @(@{ match = 'Erase file'; from = 0; to = 35; label = 'Erasing' },
+           @{ match = 'Program file'; from = 35; to = 70; label = 'Writing' },
+           @{ match = 'Verify file'; from = 70; to = 100; label = 'Verifying' })
+
+function Flash-Board($device) {
+    $log = [System.IO.Path]::GetTempFileName()
+    $started = Get-Date
+    $process = Start-Process -FilePath "cmd.exe" -ArgumentList "/c nrfjprog -f NRF52 --snr $Snr --program `"$Hex`" --sectorerase --verify > `"$log`" 2>&1" `
+        -NoNewWindow -PassThru
+    Say "  HOLD THE CONNECTOR: erasing, writing and verifying (about 45 s)..." "Yellow"
+    while (-not $process.HasExited) {
+        Start-Sleep -Milliseconds 250
+        $text = Get-Content $log -Raw -ErrorAction SilentlyContinue
+        $percent = 0; $label = 'Starting'
+        if ($text) {
+            foreach ($step in $steps) {
+                $at = $text.LastIndexOf($step.match)
+                if ($at -lt 0) { continue }
+                # nrfjprog's own bar for the step: [ ######     ] (20 wide)
+                $bar = [regex]::Matches($text.Substring([Math]::Max(0, $at - 60)), '\[ (#*) *\]') | Select-Object -Last 1
+                $inside = if ($bar) { $bar.Groups[1].Value.Length / 20 } else { 0 }
+                $percent = [int]($step.from + ($step.to - $step.from) * $inside)
+                $label = $step.label
+            }
+        }
+        $seconds = [int]((Get-Date) - $started).TotalSeconds
+        Write-Progress -Activity "Flashing ha-coap-$device - hold the connector" -Status "$label ($seconds s)" -PercentComplete ([Math]::Min(99, $percent))
+    }
+    Write-Progress -Activity "Flashing ha-coap-$device" -Completed
+    $process.WaitForExit()
+    $ok = $process.ExitCode -eq 0 -and (Get-Content $log -Raw) -match 'Verify successful'
+    if (-not $ok) {
+        $why = (Get-Content $log | Where-Object { $_ -notmatch 'SeggerBackend|JLinkARM\.dll|^\s*\[ ' } | Select-Object -Last 3) -join ' / '
+        Remove-Item $log -ErrorAction SilentlyContinue
+        return $why
+    }
+    Remove-Item $log -ErrorAction SilentlyContinue
+    Nrf "-f NRF52 --snr $Snr --reset" | Out-Null
+    return $null
+}
+
+# ------------------------------------------------------------------ board after board
 
 $done = @()
-while ($true) {
+:boards while ($true) {
     Say ""
-    $answer = Read-Host "Connect a board (Debug out to its Tag-Connect, the board powered), then Enter (q to quit)"
-    if ($answer -match '^[qQ]') { break }
-    $id = Read-Words 0x10000060 1
-    if (-not $id) { Say "No answer from a chip: reseat the Tag-Connect and check the board is powered." "Yellow"; continue }
-    $device = $id[0].ToLower()
-    $header = Read-Words 0xC000 1
-    $settings = Read-Words $settingsStart 1
-    Say "Board ha-coap-$device"
-    Say ("  bootloader and application: {0}" -f $(if ($header -and $header[0] -eq '96F3B83D') { 'present' } else { 'none (a new or erased chip)' }))
-    Say ("  settings (its network): {0}" -f $(if ($settings -and $settings[0] -ne 'FFFFFFFF') { 'kept' } else { 'none: it will need a joining window' }))
+    Say "Waiting for a board: hold the Tag-Connect on it, the board powered (q quits)." "Cyan"
+    $device = $null
+    while (-not $device) {
+        if (Quit-Pressed) { break boards }
+        $device = Chip-Id
+        if (-not $device) { Start-Sleep -Milliseconds 400 }
+    }
+    $name = if ($names.ContainsKey($device)) { $names[$device] } else { $null }
+    $header = First-Word 0xC000
+    $settings = First-Word $settingsStart
+    Say ("Board ha-coap-{0}{1}" -f $device, $(if ($name) { " ($name)" } elseif ($names.Count) { "  NOT ONE OF YOUR BOARDS" } else { "" })) $(if ($name -or -not $names.Count) { "White" } else { "Yellow" })
+    Say ("  bootloader and application: {0}" -f $(if ($header -eq '96F3B83D') { 'present' } else { 'none (a new, erased or half-written chip)' }))
+    Say ("  settings (its network): {0}" -f $(if ($settings -and $settings -ne 'FFFFFFFF') { 'kept' } else { 'none: it will need a joining window' }))
     if ($done -contains $device) { Say "  (already flashed in this run)" "Yellow" }
-    Say "  The dev kit's own chip answers when it doesn't see a board: check this is the ID you expect." "DarkGray"
-    $go = Read-Host "Flash ha-coap-$device with your key? (y/N)"
-    if ($go -notmatch '^[yY]') { Say "Skipped."; continue }
-    # The same chip still there, just before writing
-    $again = Read-Words 0x10000060 1
-    if (-not $again -or $again[0].ToLower() -ne $device) { Say "The chip changed or stopped answering: not flashed." "Red"; continue }
-    $out = nrfjprog -f NRF52 --snr $Snr --program $Hex --sectorerase --verify 2>&1
-    if ($LASTEXITCODE -ne 0) { Say "Flashing failed:`n$(($out | Where-Object { $_ -notmatch 'SeggerBackend' }) -join "`n")" "Red"; continue }
-    nrfjprog -f NRF52 --snr $Snr --reset 2>$null | Out-Null
-    $done += $device
-    Say "ha-coap-$device flashed, verified and restarted: it rejoins by itself in a minute or so." "Green"
+    if (-not $names.Count) { Say "  The dev kit's own chip answers when it doesn't see a board: check this is an ID you expect." "DarkGray" }
+
+    $flash = $false
+    if ($NoConfirm -and $name -and $done -notcontains $device) { $flash = $true }
+    else {
+        Say "  Flash it with your key? y = yes, n = no" "White"
+        while ($true) {
+            $k = [console]::ReadKey($true).Key
+            if ($k -eq 'Y') { $flash = $true; break }
+            if ($k -eq 'N' -or $k -eq 'Q') { break }
+        }
+    }
+    if ($flash) {
+        while ($true) {
+            if ((Chip-Id) -ne $device) { $why = "the chip stopped answering, or changed" }
+            else { $why = Flash-Board $device }
+            if (-not $why) {
+                $done += $device
+                Beep $true
+                Say "  Done: ha-coap-$device flashed, verified and restarted. RELEASE THE CONNECTOR. It rejoins by itself in a minute or two." "Green"
+                break
+            }
+            Beep $false
+            Say "  Not flashed: $why" "Red"
+            Say "  Hold the connector on it again, then r to retry, or s to skip (a half-written board doesn't start: retry it)." "Yellow"
+            $k = $null
+            while ($k -ne 'R' -and $k -ne 'S') { $k = [console]::ReadKey($true).Key }
+            if ($k -eq 'S') { break }
+        }
+    } else { Say "  Skipped." }
+
+    # The same board stays seen until it's removed: wait for that
+    Say "Remove the connector..." "DarkGray"
+    while ((Chip-Id) -eq $device) {
+        if (Quit-Pressed) { break boards }
+        Start-Sleep -Milliseconds 400
+    }
 }
-if ($done.Count) { Say "`nFlashed: $(($done | ForEach-Object { "ha-coap-$_" }) -join ', ')" "Green" }
+Say ""
+if ($done.Count) {
+    Say "Flashed: $(($done | ForEach-Object { if ($names.ContainsKey($_)) { "$($names[$_]) (ha-coap-$_)" } else { "ha-coap-$_" } }) -join ', ')" "Green"
+} else { Say "Nothing flashed." }
