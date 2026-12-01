@@ -1285,6 +1285,11 @@ td.flip { display: table-cell; animation: flip-cell 1.4s ease-out; }
 
 /* ------------------------------------------------------------------ the health view (devices.js) */
 
+#devices-table th.sortable { cursor: pointer; white-space: nowrap; user-select: none; }
+#devices-table th.sortable:hover, #devices-table th.sortable:focus-visible { color: var(--t-text); }
+#devices-table th.sorted { color: var(--t-brand); }
+#devices-table th.sorted::after { content: " ▴"; }
+#devices-table th.sorted.desc::after { content: " ▾"; }
 .health-table th.sortable { cursor: pointer; white-space: nowrap; user-select: none; }
 .health-table th.sortable:hover { color: var(--t-text); }
 .health-table th.sorted { color: var(--t-brand); }

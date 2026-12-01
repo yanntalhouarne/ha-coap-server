@@ -333,8 +333,10 @@
         <label class="small text-body-secondary" for="device-sort"><svg class="icon" aria-hidden="true"><use href="#i-arrow-up-down"/></svg> sort</label>
         <select class="form-select form-select-sm w-auto" id="device-sort">
           <option value="name">name</option><option value="water">needs water soonest</option>
-          <option value="driest">driest first</option><option value="battery">lowest battery</option>
-          <option value="seen">last seen</option><option value="attention">needs attention first</option></select>
+          <option value="driest">driest first</option><option value="battery">battery</option>
+          <option value="seen">last seen</option><option value="attention">needs attention first</option>
+          <option value="soil">soil</option><option value="signal">signal</option><option value="air">air temperature</option>
+          <option value="firmware">firmware</option><option value="id">device ID</option><option value="address">address</option></select>
         <div class="form-check form-switch mb-0 small" title="The device ID and address columns of the table">
           <input class="form-check-input" type="checkbox" role="switch" id="show-ids">
           <label class="form-check-label text-body-secondary" for="show-ids">IDs</label></div>
@@ -355,8 +357,9 @@
       <table class="table table-hover align-middle" id="devices-table">
         <thead><tr>
           <th><input class="form-check-input" type="checkbox" id="select-all" title="Select all"></th>
-          <th>Name</th><th class="col-id">Device ID</th><th class="col-id">Address</th><th>Firmware</th>
-          <th>Battery</th><th>Soil</th><th>Signal</th><th>Air</th><th>Last seen</th><th></th>
+          <th data-sort="name">Name</th><th class="col-id" data-sort="id">Device ID</th><th class="col-id" data-sort="address">Address</th>
+          <th data-sort="firmware">Firmware</th><th data-sort="battery">Battery</th><th data-sort="soil">Soil</th>
+          <th data-sort="signal">Signal</th><th data-sort="air">Air</th><th data-sort="seen">Last seen</th><th></th>
         </tr></thead>
         <tbody></tbody>
       </table>

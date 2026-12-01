@@ -72,6 +72,7 @@ export function renderTagFilter() {
 const remembered = (key, fallback) => { try { return localStorage.getItem(key) || fallback; } catch (error) { return fallback; } };
 const remember = (key, value) => { try { localStorage.setItem(key, value); } catch (error) { /* not remembered */ } };
 export const deviceView = { mode: remembered('hacoap-devices-view', 'table'), sort: remembered('hacoap-devices-sort', 'name'),
+  desc: remembered('hacoap-devices-desc', remembered('hacoap-devices-sort', '') === 'seen' ? '1' : '0') === '1',  // newest first, as before
   showIds: remembered('hacoap-devices-ids', '0') === '1', forecasts: new Map(), fetched: 0 };
 
 // When each plant will need water and how long its battery lasts (the wall display's data), each
@@ -117,19 +118,65 @@ const attentionScore = (device) => { const found = attention(device); return fou
 const missing = (v) => v === null || v === undefined;
 const lastly = (v) => (missing(v) ? Infinity : v);
 
+// Text in the order people expect: ha-coap-2 before ha-coap-10, case left aside
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const byName = (a, b) => collator.compare(deviceName(a), deviceName(b));
+
+// The table's columns that sort (a click on the header; again: the other way): [each board's value,
+// 'text' or 'number', true when the first click shows the biggest first]
+const COLUMN_SORTS = {
+  name: [deviceName, 'text'],
+  id: [(d) => d.device_id, 'text'],
+  address: [(d) => d.address, 'text'],
+  firmware: [(d) => (d.image_version ? `${d.image_version} ${d.fw_version || ''}` : d.fw_version), 'text'],
+  battery: [(d) => d.battery, 'number'],
+  soil: [(d) => d.soil_moisture, 'number'],
+  signal: [(d) => lastSignal(d.device_id), 'number'],
+  air: [(d) => d.temperature, 'number'],
+  seen: [(d) => d.last_seen, 'number', true],
+};
+
 function sortDevices(list) {
+  const column = COLUMN_SORTS[deviceView.sort];
+  if (column) {
+    const [value, kind] = column;
+    const sign = deviceView.desc ? -1 : 1;
+    const blank = (v) => v === null || v === undefined || v === '';
+    return [...list].sort((a, b) => {
+      const x = value(a), y = value(b);
+      if (blank(x) || blank(y)) return (blank(x) - blank(y)) || byName(a, b);  // nothing to show: last, either way
+      return sign * (kind === 'text' ? collator.compare(String(x), String(y)) : x - y) || byName(a, b);
+    });
+  }
   const by = {
-    name: (a, b) => deviceName(a).localeCompare(deviceName(b)),
     driest: (a, b) => lastly(a.soil_moisture - (a.water_target || 0)) - lastly(b.soil_moisture - (b.water_target || 0)),
-    battery: (a, b) => lastly(a.battery) - lastly(b.battery),
-    seen: (a, b) => (b.last_seen || 0) - (a.last_seen || 0),
     attention: (a, b) => attentionScore(b) - attentionScore(a),
     water: (a, b) => {
       const days = (d) => (d.needs_water ? -1 : lastly(((deviceView.forecasts.get(d.device_id) || {}).water_forecast || {}).days));
       return days(a) - days(b);
     },
-  }[deviceView.sort] || ((a, b) => deviceName(a).localeCompare(deviceName(b)));
-  return [...list].sort((a, b) => by(a, b) || deviceName(a).localeCompare(deviceName(b)));
+  }[deviceView.sort] || byName;
+  return [...list].sort((a, b) => by(a, b) || byName(a, b));
+}
+
+// Sorted by this (from the menu or a column's header): each column's usual way first
+function setDeviceSort(key, desc = Boolean((COLUMN_SORTS[key] || [])[2])) {
+  deviceView.sort = key;
+  deviceView.desc = desc;
+  remember('hacoap-devices-sort', key);
+  remember('hacoap-devices-desc', desc ? '1' : '0');
+  document.getElementById('device-sort').value = key;
+  renderDevices();
+}
+
+// The table's headers: which one it's sorted by, which way
+function markSortedColumn() {
+  for (const th of document.querySelectorAll('#devices-table th[data-sort]')) {
+    const sorted = th.dataset.sort === deviceView.sort;
+    th.classList.toggle('sorted', sorted);
+    th.classList.toggle('desc', sorted && deviceView.desc);
+    th.setAttribute('aria-sort', sorted ? (deviceView.desc ? 'descending' : 'ascending') : 'none');
+  }
 }
 
 // A ring gauge: the soil moisture, with the watering target marked. With a 'key', a new value
@@ -214,11 +261,15 @@ document.getElementById('show-ids').addEventListener('change', (event) => {
   remember('hacoap-devices-ids', deviceView.showIds ? '1' : '0');
   renderDevices();
 });
-document.getElementById('device-sort').addEventListener('change', (event) => {
-  deviceView.sort = event.target.value;
-  remember('hacoap-devices-sort', deviceView.sort);
-  renderDevices();
-});
+document.getElementById('device-sort').addEventListener('change', (event) => setDeviceSort(event.target.value));
+for (const th of document.querySelectorAll('#devices-table th[data-sort]')) {
+  th.classList.add('sortable');
+  th.tabIndex = 0;
+  th.title = 'Sort by this column (again: the other way)';
+  const sortBy = () => (th.dataset.sort === deviceView.sort ? setDeviceSort(th.dataset.sort, !deviceView.desc) : setDeviceSort(th.dataset.sort));
+  th.addEventListener('click', sortBy);
+  th.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); sortBy(); } });
+}
 
 export function renderDevices() {
   // The Updates tab lists the same boards, ticked there too
@@ -235,6 +286,7 @@ export function renderDevices() {
   document.getElementById('device-cards').classList.toggle('d-none', !cards);
   document.getElementById('device-health-wrap').classList.toggle('d-none', mode !== 'health');
   body.replaceChildren(...visible.map(deviceRow));
+  markSortedColumn();
   if (cards) {
     const container = document.getElementById('device-cards');
     slide(container, () => container.replaceChildren(...visible.map(deviceCard)));
