@@ -539,17 +539,33 @@ button.net-figure:hover { border-color: var(--t-brand); }
   border: 0; border-radius: 0; }
 .map-wrap:fullscreen { height: 100vh !important; border: 0; border-radius: 0; }
 body.map-big-open { overflow: hidden; }
-/* Full screen's way out, plain to see: top right (the zoom below it); on a phone, bottom left */
-.map-exit { display: none; }
-.map-wrap.map-big .map-exit { display: inline-flex; align-items: center; gap: .35rem; position: absolute; z-index: 6;
-  top: .7rem; right: .7rem; padding: .4rem .8rem; border-radius: 999px; font-size: .85rem; color: var(--t-text);
-  background: var(--t-surface); border: 1px solid var(--t-border-strong); box-shadow: 0 2px 10px rgb(0 0 0 / .25); }
-.map-wrap.map-big .map-exit:hover { background: var(--t-surface-2); }
-.map-wrap.map-big .map-exit:focus-visible { outline: 2px solid var(--t-brand); outline-offset: 2px; }
+/* In full screen, plain to see: read the network, ping all, and the way out, top right (the zoom
+   below them); on a phone, bottom left */
+.map-actions { display: none; }
+.map-wrap.map-big .map-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .4rem; position: absolute;
+  z-index: 6; top: .7rem; right: .7rem; }
+.map-wrap.map-big .map-action { display: inline-flex; align-items: center; gap: .35rem; padding: .4rem .8rem;
+  border-radius: 999px; font-size: .85rem; color: var(--t-text); background: var(--t-surface);
+  border: 1px solid var(--t-border-strong); box-shadow: 0 2px 10px rgb(0 0 0 / .25); }
+.map-wrap.map-big .map-action:hover:not(:disabled) { background: var(--t-surface-2); }
+.map-wrap.map-big .map-action:focus-visible { outline: 2px solid var(--t-brand); outline-offset: 2px; }
+.map-wrap.map-big .map-action:disabled { opacity: .65; cursor: progress; }
+.map-wrap.map-big .map-action:disabled .icon { animation: map-action-spin 1s linear infinite; }
+@keyframes map-action-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .map-wrap.map-big .map-action:disabled .icon { animation: none; } }
 .map-wrap.map-big .zoom-controls { top: 3.6rem; }
-.map-wrap.map-big:has(.map-drawer.open) .map-exit { right: calc(min(22rem, 40%) + 1.4rem); }
+/* The toolbar wraps before it reaches them; under 1700px, they're icons (their names as tooltips) */
+@media (min-width: 576px) {
+  .map-wrap.map-big .map-toolbar { max-width: calc(100% - 31rem - 2rem); }
+}
+@media (min-width: 576px) and (max-width: 1699.98px) {
+  .map-wrap.map-big .map-action-label { display: none; }
+  .map-wrap.map-big .map-action { padding: .45rem .55rem; }
+  .map-wrap.map-big .map-toolbar { max-width: calc(100% - 9rem - 2rem); }
+}
+.map-wrap.map-big:has(.map-drawer.open) .map-actions { right: calc(min(22rem, 40%) + 1.4rem); }
 @media (max-width: 575.98px) {
-  .map-wrap.map-big .map-exit { position: fixed; top: auto; right: auto; bottom: 1rem; left: 1rem; }
+  .map-wrap.map-big .map-actions { position: fixed; top: auto; right: auto; bottom: 1rem; left: 1rem; justify-content: flex-start; }
 }
 .map-expand[aria-pressed="true"] { color: var(--t-brand); background: color-mix(in srgb, var(--t-brand) 14%, transparent); }
 .network-canvas > svg, .tree-view > svg { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; cursor: grab; }

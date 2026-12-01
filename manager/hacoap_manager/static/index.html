@@ -458,7 +458,11 @@
         <div class="net-list-body" id="net-list-body"></div>
       </aside>
       <div class="map-wrap" id="map-wrap">
-        <button class="map-exit" id="map-exit" type="button" title="Back to the page (Esc)"><svg class="icon"><use href="#i-x"/></svg>exit full screen</button>
+        <div class="map-actions" role="group" aria-label="Full screen">
+          <button class="map-action" id="map-read" type="button" aria-label="Read the network" title="Read the network again from the border router"><svg class="icon" aria-hidden="true"><use href="#i-refresh-cw"/></svg><span class="map-action-label">read the network</span></button>
+          <button class="map-action" id="map-ping" type="button" aria-label="Ping all" title="A silent ping to every board (no beep): watch each one answer"><svg class="icon" aria-hidden="true"><use href="#i-radio-tower"/></svg><span class="map-action-label">ping all</span></button>
+          <button class="map-action map-exit" id="map-exit" type="button" aria-label="Exit full screen" title="Exit full screen (Esc)"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span class="map-action-label">exit full screen</span></button>
+        </div>
         <div class="map-toolbar" role="toolbar" aria-label="Map">
           <div class="map-seg" role="group" aria-label="View">
             <button class="active" id="view-mesh" type="button"><svg class="icon"><use href="#i-share-2"/></svg>mesh</button>

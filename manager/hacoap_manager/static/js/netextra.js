@@ -515,6 +515,15 @@ export function initNetExtra() {
   document.getElementById('map-expand').addEventListener('click', () =>
     setMapBig(!document.getElementById('map-wrap').classList.contains('map-big')));
   document.getElementById('map-exit').addEventListener('click', () => setMapBig(false));
+  // Read the network and ping all, in full screen: the page's own buttons (hidden behind it),
+  // busy while theirs are
+  for (const [id, pageId] of [['map-read', 'network-refresh'], ['map-ping', 'net-ping-all']]) {
+    const button = document.getElementById(id);
+    const original = document.getElementById(pageId);
+    button.addEventListener('click', () => { if (!original.disabled) original.click(); });
+    new MutationObserver(() => { button.disabled = original.disabled; })
+      .observe(original, { attributes: true, attributeFilter: ['disabled'] });
+  }
   // Leaving the browser's full screen (Esc, F11...) makes it smaller too
   document.addEventListener('fullscreenchange', () => {
     if (!document.fullscreenElement && document.getElementById('map-wrap').classList.contains('map-big')) setMapBig(false);
