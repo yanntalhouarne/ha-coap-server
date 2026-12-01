@@ -6,7 +6,7 @@ Start here when you come back. To pick up with Claude, say: *"Resume from docs/N
 
 | What | State |
 |---|---|
-| Boards | Nine in use: ha-coap-1, 2, 3, 4, 5, 7, 9, 10 and 11. **Every bootloader has your own key** (flashed over SWD on 2026-11-30): updates are signed with your key. Eight run **1.0.306** (22cf1ef: a beep after 30 min without a network, how the parent heard it in `diag`). **ha-coap-9 is still on 1.0.291**: four updates on Dec 1 failed with "no answer" (the weakest link in the fleet, -79 dBm). ha-coap-1 is a Rev 1 board; ha-coap-2 has all its LEDs fitted, ha-coap 4 only the USR one (both drain faster). **Every board's soil reads 100 %**: sensors not in soil, unplugged, or uncalibrated |
+| Boards | Nine in use: ha-coap-1, 2, 3, 4, 5, 7, 9, 10 and 11. **Every bootloader has your own key** (flashed over SWD on 2026-11-30): updates are signed with your key. All run **1.0.306** (22cf1ef: a beep after 30 min without a network, how the parent heard it in `diag`); ha-coap-9 took five tries on Dec 1 (four "no answer": the weakest link in the fleet, -79 dBm). ha-coap-1 is a Rev 1 board; ha-coap-2 has all its LEDs fitted, ha-coap 4 only the USR one (both drain faster). **Every board's soil reads 100 %**: sensors not in soil, unplugged, or uncalibrated |
 | Network | The border router is the Docker container `otbr` on the server, its transmit power kept at +8 dBm by the fleet manager. ha-coap-9 and -10 are in the bedroom, with a router dongle there. **Router changes jumped on Nov 30 and Dec 1** (17 and 23 a day, against 0 to 3 before; 26 to 30 dropouts a day), the days of the updates, the transmit power change and the name registry restart: the Network tab's changes now show per day whether it settles |
 | Server | The VM `hacoap` (LAN 192.168.50.178, ZeroTier 10.243.120.130) runs the fleet manager (always on, deployed from `fleet-manager`) and the border router. See `manager/README.md` → Running it on a server, and Reaching the server |
 | Home Assistant | The [HA CoAP integration](https://github.com/yanntalhouarne/ha-coap-integration): v2.6.0 is tagged (Needs attention, the fleet manager's alerts as Repairs, unknown readings, Battery voltage) |
@@ -15,11 +15,10 @@ Start here when you come back. To pick up with Claude, say: *"Resume from docs/N
 ## Next, in order
 
 1. **Watch the network settle** for a day without updates: the Network tab → **changes** → Per day. Changes with a cause (after an update or a restart, a router gone, several boards at once) are grey and no longer count toward the "changed routers" alert. If changes down to the link stay over about 10 a day, try the border router's transmit power back at its default (Settings → Network and timing → empty) for a day, and compare.
-2. **ha-coap-9:** update it to the release again. An update now waits up to 30 minutes for a board that doesn't answer (Settings → **Wait for a silent board**), and starts as soon as the app hears from it. If it still fails, move it or its router dongle closer.
-3. **The firmware of Dec 1** (Builds → Production → Build, then Updates, when you choose): what the watchdog caught (ha-coap-7 and -11 restarted by the watchdog on Nov 30, with no clue why) and each board's radio counters (frames sent again, lost, a busy channel, attach attempts), on its page. Needs no Home Assistant change.
-4. **The soil sensors:** put them in the soil (or plug them in), then calibrate each (its page → Settings on the board → **Calibrate the soil sensor…**). Until then the **stuck sensor** alerts say which ones still read 100 %.
-5. **Set the plants up** (Devices → More → **Set up the plants…**: names, rooms, targets and tanks on one form; care tasks on each plant's page).
-6. **Dismiss** the old watchdog alerts of ha-coap-7 and -11 once read; mark the image the fleet runs as the **release** (Images).
+2. **The firmware of Dec 1** (Builds → Production → Build, then Updates, when you choose): what the watchdog caught (ha-coap-7 and -11 restarted by the watchdog on Nov 30, with no clue why) and each board's radio counters (frames sent again, lost, a busy channel, attach attempts), on its page. Needs no Home Assistant change. A board that doesn't answer when its update starts is now waited for, up to 30 minutes (Settings → **Wait for a silent board**).
+3. **The soil sensors:** put them in the soil (or plug them in), then calibrate each (its page → Settings on the board → **Calibrate the soil sensor…**). Until then the **stuck sensor** alerts say which ones still read 100 %.
+4. **Set the plants up** (Devices → More → **Set up the plants…**: names, rooms, targets and tanks on one form; care tasks on each plant's page).
+5. **Dismiss** the old watchdog alerts of ha-coap-7 and -11 once read; mark the image the fleet runs as the **release** (Images).
 
 ## Not tried on the real hardware yet
 
