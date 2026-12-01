@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "diag.h"
 #include "device_settings.h"
 
 LOG_MODULE_DECLARE(coap_server, CONFIG_COAP_SERVER_LOG_LEVEL);
@@ -131,7 +132,8 @@ static void on_store_work(struct k_work *work)
 	}
 }
 
-static K_WORK_DEFINE(store_work, on_store_work);
+DIAG_TRACKED_WORK(on_store_work_tracked, on_store_work, "store")
+static K_WORK_DEFINE(store_work, on_store_work_tracked);
 
 int device_settings_init(device_settings_changed_cb changed)
 {

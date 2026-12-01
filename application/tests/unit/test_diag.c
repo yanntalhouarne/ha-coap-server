@@ -47,6 +47,12 @@ static void reset_module(void)
 	detached_since = false;
 	parent_changes = 0U;
 	last_change_lost = false;
+	memset(&wdt_record, 0, sizeof(wdt_record));
+	wdt_caught = false;
+	work_running = NULL;
+	fake_current_thread = NULL;
+	fake_mac_counters = (otMacCounters){0};
+	fake_mle_counters = (otMleCounters){0};
 }
 
 static const char *format(const struct diag_link *link, int32_t soil_mv)
@@ -94,7 +100,7 @@ static void test_each_boot_is_counted(void)
 	reset_module();
 	diag_init();
 	CHECK_EQ(fake_boot_counts, 1);
-	CHECK_STR(format(&detached, 1696), "boots=12,up=0,reset=power,role=detached,srp=registered,soil_mv=1696,power=battery,button_s=6,pump_ms=14020,pump_s=3,observers=3,vbat=3712,failed=0,parents=0");
+	CHECK_STR(format(&detached, 1696), "boots=12,up=0,reset=power,role=detached,srp=registered,soil_mv=1696,power=battery,button_s=6,pump_ms=14020,pump_s=3,observers=3,vbat=3712,failed=0,parents=0,tx=0,retry=0,tx_fail=0,cca=0,attach=0");
 }
 
 static void test_a_crash_is_recorded_for_the_next_boot(void)
@@ -110,7 +116,7 @@ static void test_a_crash_is_recorded_for_the_next_boot(void)
 	fake_reset_cause = RESET_SOFTWARE;
 	diag_init();
 	CHECK_EQ(diag_reset_cause(), DIAG_RESET_CRASH);
-	CHECK_STR(format(&detached, -1), "boots=12,up=0,reset=crash,fault=3@0001a2b4,role=detached,srp=registered,soil_mv=-1,power=battery,button_s=6,pump_ms=14020,pump_s=3,observers=3,vbat=3712,failed=0,parents=0");
+	CHECK_STR(format(&detached, -1), "boots=12,up=0,reset=crash,fault=3@0001a2b4,role=detached,srp=registered,soil_mv=-1,power=battery,button_s=6,pump_ms=14020,pump_s=3,observers=3,vbat=3712,failed=0,parents=0,tx=0,retry=0,tx_fail=0,cca=0,attach=0");
 
 	/* Read once: the boot after that is an ordinary one */
 	fake_reset_cause = RESET_SOFTWARE;
@@ -154,13 +160,88 @@ static void test_the_link_to_the_parent(void)
 	diag_init();
 	fake_uptime_ms = 3600500;
 	CHECK_STR(format(&link, 1696),
-		  "boots=12,up=3600,reset=power,role=child,srp=registered,rloc=5c01,parent=5c00,rssi=-62,last_rssi=-60,lq=3,lq_out=1,soil_mv=1696,power=battery,button_s=6,pump_ms=14020,pump_s=3,observers=3,vbat=3712,failed=0,parents=0");
+		  "boots=12,up=3600,reset=power,role=child,srp=registered,rloc=5c01,parent=5c00,rssi=-62,last_rssi=-60,lq=3,lq_out=1,soil_mv=1696,power=battery,button_s=6,pump_ms=14020,pump_s=3,observers=3,vbat=3712,failed=0,parents=0,tx=0,retry=0,tx_fail=0,cca=0,attach=0");
 
 	fake_device_role = OT_DEVICE_ROLE_DETACHED;
 	diag_link_read(&fake_ot_instance, &link);
 	CHECK(!link.attached);
 	CHECK_EQ(link.rloc16, 0);
 	CHECK_STR(link.role, "detached");
+}
+
+static void test_the_watchdog_says_what_was_running(void)
+{
+	static struct k_thread idle = {.name = "idle"};
+	static struct k_thread busy = {.name = "mcumgr smp,x=y/z long"};
+
+	/* The sample handler was waiting for something (the CPU idle) when the watchdog fired */
+	reset_module();
+	fake_current_thread = &idle;
+	diag_work_enter("sample");
+	diag_watchdog_timeout();
+	diag_work_leave();
+	fake_reset_cause = RESET_WATCHDOG;
+	diag_init();
+	CHECK_EQ(diag_reset_cause(), DIAG_RESET_WATCHDOG);
+	CHECK(strstr(format(&detached, 0), ",reset=watchdog,wdt=sample/idle,role=") != NULL);
+
+	/* Read once */
+	fake_reset_cause = RESET_WATCHDOG;
+	diag_init();
+	CHECK(strstr(format(&detached, 0), "wdt=") == NULL);
+
+	/* No handler running, another thread kept the CPU: its name cut, and kept to one value */
+	fake_current_thread = &busy;
+	diag_watchdog_timeout();
+	fake_reset_cause = RESET_WATCHDOG;
+	diag_init();
+	CHECK(strstr(format(&detached, 0), ",wdt=-/mcumgr_smp_,") != NULL);
+
+	/* Without thread names */
+	fake_current_thread = NULL;
+	diag_work_enter("push");
+	diag_watchdog_timeout();
+	diag_work_leave();
+	fake_reset_cause = RESET_WATCHDOG;
+	diag_init();
+	CHECK(strstr(format(&detached, 0), ",wdt=push/-,") != NULL);
+
+	/* A record after another kind of reset isn't that reset's, nor the next watchdog's */
+	diag_watchdog_timeout();
+	fake_reset_cause = RESET_SOFTWARE;
+	diag_init();
+	CHECK(strstr(format(&detached, 0), "wdt=") == NULL);
+	fake_reset_cause = RESET_WATCHDOG;
+	diag_init();
+	CHECK(strstr(format(&detached, 0), "wdt=") == NULL);
+
+	/* A damaged one (RAM that didn't keep it) */
+	fake_current_thread = &idle;
+	diag_watchdog_timeout();
+	wdt_record.work[0] ^= 1;
+	fake_reset_cause = RESET_WATCHDOG;
+	diag_init();
+	CHECK_EQ(diag_reset_cause(), DIAG_RESET_WATCHDOG);
+	CHECK(strstr(format(&detached, 0), "wdt=") == NULL);
+	fake_current_thread = NULL;
+}
+
+static void test_the_radio_counters(void)
+{
+	struct diag_link link;
+
+	/* Read whether attached or not: a board looking for a parent counts its attach attempts */
+	reset_module();
+	fake_device_role = OT_DEVICE_ROLE_DETACHED;
+	fake_mac_counters = (otMacCounters){.mTxAckRequested = 5210, .mTxRetry = 96, .mTxDirectMaxRetryExpiry = 3,
+					    .mTxIndirectMaxRetryExpiry = 1, .mTxErrCca = 2, .mTxErrBusyChannel = 1};
+	fake_mle_counters.mAttachAttempts = 4;
+	diag_link_read(&fake_ot_instance, &link);
+	CHECK(!link.attached);
+	diag_init();
+	CHECK(strstr(format(&link, 0), ",parents=0,tx=5210,retry=96,tx_fail=4,cca=3,attach=4") != NULL);
+	fake_mac_counters = (otMacCounters){0};
+	fake_mle_counters = (otMleCounters){0};
 }
 
 static void test_parent_changes_and_why(void)
@@ -244,11 +325,23 @@ static void test_the_battery_voltage_and_the_sensors_that_failed(void)
 	{
 		struct diag_link longest = {.role = "detached", .attached = true, .rloc16 = 0xffff, .parent_rloc16 = 0xffff,
 					    .parent_rssi = -128, .last_rssi = -128, .link_quality = 3, .link_quality_out = 3};
-		static char big[320]; /* DIAG_PAYLOAD_MAX_SIZE (coap_resources.h) */
+		static char big[400]; /* DIAG_PAYLOAD_MAX_SIZE (coap_resources.h) */
+		static struct k_thread longest_thread = {.name = "a thread with a long name"};
 
 		fake_boots = 4294967294U;
 		diag_init();
 		CHECK_EQ(diag_reset_cause(), DIAG_RESET_CRASH);
+		/* A crash and a watchdog record can't both be: the longest is with each. The record's
+		 * part: as long as the crash's and more */
+		fake_current_thread = &longest_thread;
+		diag_work_enter("normal_poll");
+		diag_watchdog_timeout();
+		diag_work_leave();
+		wdt_caught = true;
+		last_wdt = wdt_record;
+		fake_current_thread = NULL;
+		longest.tx = longest.retry = longest.tx_fail = longest.cca = 4294967295U;
+		longest.attach = 65535U;
 		fake_uptime_ms = 4294967295000LL;
 		length = diag_format(big, sizeof(big), &longest, "registering", -32768, "charging", 4294967295U,
 				     4294967295U, 255, 32767, 7);
@@ -256,6 +349,8 @@ static void test_the_battery_voltage_and_the_sensors_that_failed(void)
 		big[length] = '\0';
 		CHECK(strstr(big, ",vbat=32767,failed=7") != NULL);
 		CHECK(strstr(big, "fault=255@ffffffff") != NULL);
+		CHECK(strstr(big, ",wdt=normal_poll/a_thread_wi,") != NULL);
+		CHECK(strstr(big, ",tx=4294967295,retry=4294967295,tx_fail=4294967295,cca=4294967295,attach=65535") != NULL);
 	}
 	fake_uptime_ms = 0;
 }
@@ -263,6 +358,8 @@ static void test_the_battery_voltage_and_the_sensors_that_failed(void)
 int main(void)
 {
 	RUN_TEST(test_reset_causes);
+	RUN_TEST(test_the_watchdog_says_what_was_running);
+	RUN_TEST(test_the_radio_counters);
 	RUN_TEST(test_parent_changes_and_why);
 	RUN_TEST(test_why_it_forgot_its_network);
 	RUN_TEST(test_the_battery_voltage_and_the_sensors_that_failed);

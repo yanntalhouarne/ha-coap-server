@@ -16,6 +16,7 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/spinlock.h>
 
+#include "diag.h"
 #include "device_settings.h"
 #include "sensors.h"
 
@@ -274,7 +275,8 @@ static void on_sample_work(struct k_work *work)
 	k_work_schedule(k_work_delayable_from_work(work), K_SECONDS(device_setting_get(SETTING_SAMPLE_S)));
 }
 
-static K_WORK_DELAYABLE_DEFINE(sample_work, on_sample_work);
+DIAG_TRACKED_WORK(on_sample_work_tracked, on_sample_work, "sample")
+static K_WORK_DELAYABLE_DEFINE(sample_work, on_sample_work_tracked);
 
 /* Configures the soil sensor ADC channel and power outputs. */
 static int soil_init(void)

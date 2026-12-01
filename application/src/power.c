@@ -15,6 +15,7 @@
 #include <zephyr/logging/log.h>
 #include <hal/nrf_power.h>
 
+#include "diag.h"
 #include "power.h"
 
 LOG_MODULE_DECLARE(coap_server, CONFIG_COAP_SERVER_LOG_LEVEL);
@@ -52,7 +53,8 @@ static enum power_source read_source(void)
 }
 
 static void on_check(struct k_work *work);
-static K_WORK_DELAYABLE_DEFINE(check_work, on_check);
+DIAG_TRACKED_WORK(on_check_tracked, on_check, "power")
+static K_WORK_DELAYABLE_DEFINE(check_work, on_check_tracked);
 
 static void on_check(struct k_work *work)
 {

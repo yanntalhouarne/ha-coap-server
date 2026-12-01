@@ -694,6 +694,42 @@ otError otThreadGetParentInfo(otInstance *instance, otRouterInfo *parent);
 otError otThreadGetParentAverageRssi(otInstance *instance, int8_t *rssi);
 otError otThreadGetParentLastRssi(otInstance *instance, int8_t *rssi);
 
+/* ---------------------------------------------------------------- OpenThread counters */
+
+typedef struct otMacCounters
+{
+	uint32_t mTxAckRequested;
+	uint32_t mTxRetry;
+	uint32_t mTxDirectMaxRetryExpiry;
+	uint32_t mTxIndirectMaxRetryExpiry;
+	uint32_t mTxErrCca;
+	uint32_t mTxErrBusyChannel;
+} otMacCounters;
+
+typedef struct otMleCounters
+{
+	uint16_t mAttachAttempts;
+} otMleCounters;
+
+extern otMacCounters fake_mac_counters;
+extern otMleCounters fake_mle_counters;
+
+const otMacCounters *otLinkGetCounters(otInstance *instance);
+const otMleCounters *otThreadGetMleCounters(otInstance *instance);
+
+/* ---------------------------------------------------------------- threads */
+
+struct k_thread
+{
+	const char *name;
+};
+typedef struct k_thread *k_tid_t;
+
+extern struct k_thread *fake_current_thread; // NULL: k_thread_name_get() gives NULL (no thread names)
+
+k_tid_t k_current_get(void);
+const char *k_thread_name_get(k_tid_t thread);
+
 /* ---------------------------------------------------------------- settings */
 
 typedef long (*settings_read_cb)(void *cb_arg, void *data, size_t len);

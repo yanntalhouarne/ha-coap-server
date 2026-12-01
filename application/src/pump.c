@@ -11,6 +11,7 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/atomic.h>
 
+#include "diag.h"
 #include "buzzer.h"
 #include "pump.h"
 #include "status_led.h"
@@ -137,7 +138,8 @@ uint32_t pump_run_ms(void)
 	return total;
 }
 
-static K_WORK_DEFINE(usr_button_work, on_usr_button_work);
+DIAG_TRACKED_WORK(on_usr_button_work_tracked, on_usr_button_work, "usr_button")
+static K_WORK_DEFINE(usr_button_work, on_usr_button_work_tracked);
 
 /* Called when S1 is pressed. */
 static void on_usr_button_changed(const struct device *dev, struct gpio_callback *cb, uint32_t pins)

@@ -71,7 +71,8 @@ static void push_changes(struct k_work *work);
 /* The pump's run time changed (from Home Assistant, the fleet manager or the board's settings),
  * or a pump run ended (whatever started it): its observers are told, so that each one shows it at
  * once (see push_changes()) */
-static K_WORK_DEFINE(changes_push_work, push_changes);
+DIAG_TRACKED_WORK(push_changes_tracked, push_changes, "push")
+static K_WORK_DEFINE(changes_push_work, push_changes_tracked);
 
 /* Applies a setting: at boot (when it differs from its default), and after each change */
 static void on_setting_changed(enum device_setting id, int32_t value)
@@ -332,7 +333,8 @@ static void lost_network_beep(struct k_work *work)
 	(void)k_work_reschedule(k_work_delayable_from_work(work), K_SECONDS(CONFIG_HACOAP_LOST_BEEP_AGAIN_S));
 }
 
-static K_WORK_DELAYABLE_DEFINE(lost_network_work, lost_network_beep);
+DIAG_TRACKED_WORK(lost_network_beep_tracked, lost_network_beep, "lost_beep")
+static K_WORK_DELAYABLE_DEFINE(lost_network_work, lost_network_beep_tracked);
 
 /* Callback for OT network state change */
 static void on_thread_state_changed(otChangedFlags flags, struct openthread_context *ot_context,

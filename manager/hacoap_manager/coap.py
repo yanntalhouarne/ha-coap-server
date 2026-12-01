@@ -564,6 +564,11 @@ class Diagnostics:
     parent_why: str = ""         # the last change: 'better' (parent search found one) or 'lost' (it lost the one before)
     forgot: str = ""             # why it last forgot its network, and at which boot: 'button@12', 'app@40' ('' never, or before)
     link_quality_out: int | None = None  # 0 to 3: how its parent heard it, when it attached (None before this field)
+    watchdog: str = ""           # after the watchdog: "<handler>/<thread>" it caught ('' otherwise, or before this field)
+    radio: dict | None = None    # its radio since boot: {tx, retry, tx_fail, cca, attach} (None before these fields)
+
+
+RADIO_FIELDS = ("tx", "retry", "tx_fail", "cca", "attach")
 
 
 def parse_diag(payload):
@@ -594,7 +599,9 @@ def parse_diag(payload):
                        battery_mv if battery_mv is not None and battery_mv >= 1000 else None, number("failed"),
                        number("parents"), fields.get("parent_why", "") if fields.get("parent_why") in ("better", "lost") else "",
                        fields.get("forgot", "") if re.fullmatch(r"(button|app)@\d+", fields.get("forgot", "")) else "",
-                       number("lq_out"))
+                       number("lq_out"),
+                       fields.get("wdt", "") if re.fullmatch(r"[\w\[\]-]{1,11}/[\w\[\]-]{1,11}", fields.get("wdt", "")) else "",
+                       {key: number(key) for key in RADIO_FIELDS} if all(number(key) is not None for key in RADIO_FIELDS) else None)
 
 
 async def get_diag(host, **kwargs):

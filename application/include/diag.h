@@ -37,7 +37,40 @@ struct diag_link
 	int8_t last_rssi;       // last frame (dBm)
 	uint8_t link_quality;   // 0 to 3, incoming
 	uint8_t link_quality_out; // 0 to 3, how the parent heard it (the margin in its Parent Response, when it attached)
+	/* Its radio since boot (OpenThread's MAC and MLE counters), read attached or not: why it
+	 * leaves its parent. A link that's weak loses frames for want of an acknowledgement
+	 * (tx_fail, retry); a busy channel (Wi-Fi, interference) fails the clear channel check (cca) */
+	uint32_t tx;            // frames sent that asked for an acknowledgement (data polls included)
+	uint32_t retry;         // retransmissions
+	uint32_t tx_fail;       // frames given up on after every retry (no acknowledgement)
+	uint32_t cca;           // frames not sent: the channel was busy
+	uint16_t attach;        // attach attempts while detached
 };
+
+/* What the system work queue was running when the watchdog fired: each of its handlers is
+ * wrapped (DIAG_TRACKED_WORK) to say so, and the watchdog's interrupt, just before it resets the
+ * SoC, writes it to RAM that the next boot reads (with the thread the CPU was running: "idle"
+ * when a handler was waiting for something, another thread when it kept the CPU). */
+void diag_work_enter(const char *name);
+void diag_work_leave(void);
+void diag_watchdog_timeout(void);
+
+/* static void wrapper(struct k_work *): runs 'handler', noted as 'name' (11 characters at most) */
+#ifndef HACOAP_UNIT_TEST
+#define DIAG_TRACKED_WORK(wrapper, handler, name)                                                  \
+	static void wrapper(struct k_work *work)                                                   \
+	{                                                                                          \
+		diag_work_enter(name);                                                             \
+		handler(work);                                                                     \
+		diag_work_leave();                                                                 \
+	}
+#else /* the modules' own unit tests: diag.c isn't there */
+#define DIAG_TRACKED_WORK(wrapper, handler, name)                                                  \
+	static void wrapper(struct k_work *work)                                                   \
+	{                                                                                          \
+		handler(work);                                                                     \
+	}
+#endif
 
 /* Reads and clears the reset cause and the crash record, and counts the boot. Call once at
  * boot, after device_settings_init() (the count is stored with the settings). */
@@ -52,14 +85,16 @@ void diag_link_read(otInstance *instance, struct diag_link *link);
 /* Writes the 'diag' payload, for example
  * "boots=12,up=3600,reset=crash,fault=3@0001a2b4,role=child,srp=registered,rloc=5c01,parent=5c00,rssi=-62,
  *  last_rssi=-60,lq=3,lq_out=3,soil_mv=1696,power=charging,button_s=6,pump_ms=14020,pump_s=3,observers=3,
- *  vbat=3712,failed=0"
- * ('fault' only after a crash, the link only when attached; 'srp' is srp_state(), 'power'
+ *  vbat=3712,failed=0,tx=5210,retry=96,tx_fail=4,cca=0,attach=1"
+ * ('fault' only after a crash, 'wdt' (<handler>/<thread>, see diag_watchdog_timeout) only after
+ * the watchdog with its record, the link only when attached; 'srp' is srp_state(), 'power'
  * power_name(), 'button_s' pump_button_seconds(), 'pump_ms' pump_run_ms(), 'pump_s' the pump's run
  * time setting, 'observers' how many can observe 'hist' at once, with CONFIG_HACOAP_PUSH; 'vbat' the
  * battery's voltage in mV, -1 when the fuel gauge didn't give it, 'failed' the SENSOR_* bits
  * (sensors.h) of the sensors the last sample couldn't read: last, so that a full buffer drops them
  * first; then 'parents', how many times it changed parents since boot, with 'parent_why' (better or
- * lost) for the last change, and 'forgot' (button@<boot> or app@<boot>) once it forgot its network).
+ * lost) for the last change, 'forgot' (button@<boot> or app@<boot>) once it forgot its network, and
+ * the radio's counters since boot: tx, retry, tx_fail, cca, attach (see struct diag_link)).
  * Returns its length. */
 /* Notes a change of its Thread state (OpenThread's state callback, its lock held): counts the
  * times it changed parents since boot, and whether the last one came after losing the one before

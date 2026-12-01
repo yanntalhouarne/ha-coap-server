@@ -3,6 +3,7 @@ to their parent, and their settings (the firmware's 'hacoap' mcumgr group). Also
 the simulated boards."""
 
 import asyncio
+import json
 import time
 
 import httpx
@@ -53,6 +54,24 @@ def test_parse_diag():
     assert (detached.rloc16, detached.rssi, detached.soil_mv, detached.fault) == ("", None, None, "")
     with pytest.raises(coap.CoapError):
         coap.parse_diag(b"garbage")
+    # Newer firmware: the watchdog's record, and the radio's counters since boot
+    newer = coap.parse_diag(b"boots=3,up=60,reset=watchdog,wdt=sample/idle,role=child,soil_mv=900,"
+                            b"tx=5210,retry=96,tx_fail=4,cca=3,attach=1")
+    assert newer.watchdog == "sample/idle" and newer.fault == ""
+    assert newer.radio == {"tx": 5210, "retry": 96, "tx_fail": 4, "cca": 3, "attach": 1}
+    assert (detached.watchdog, detached.radio) == ("", None)                      # firmware before them
+    assert coap.parse_diag(b"boots=3,up=6,reset=watchdog,wdt=a,b,role=child").watchdog == ""   # not a record
+
+
+def test_what_the_watchdog_caught_in_words():
+    from hacoap_manager.inventory import reset_text
+    assert reset_text("watchdog", "sample/idle") == ("the watchdog: it stopped responding (stuck taking a sample: it "
+                                                     "waited for something that never came)")
+    assert reset_text("watchdog", "push/openthread").endswith("(stuck telling Home Assistant and the app about a "
+                                                             "change, while openthread kept the processor)")
+    assert reset_text("watchdog", "-/openthread").endswith("(openthread kept the processor, so nothing else ran)")
+    assert reset_text("watchdog", "power/sysworkq").endswith("(stuck checking its power)")
+    assert reset_text("watchdog", "-/idle") == reset_text("watchdog") == "the watchdog: it stopped responding"
 
 
 async def test_a_refresh_reads_diag_and_records_restarts(client, services, start_sim):
@@ -71,16 +90,17 @@ async def test_a_refresh_reads_diag_and_records_restarts(client, services, start
     assert len(restarts) == 1 and "software reset" in restarts[0]["message"]
     assert not [a for a in services.db.open_alerts() if a["kind"] == "restart"]
 
-    # A crash, then a watchdog reset, between two refreshes: one entry, an alert
+    # A crash, then a watchdog reset, between two refreshes: one entry, an alert, with what it caught
     server.device.crash()
-    server.device.reset("watchdog")
+    server.device.reset("watchdog", "sample/idle")
     time.sleep(0.35)
     device = await refresh(client)
-    assert device["reset_cause"] == "watchdog"
+    assert (device["reset_cause"], device["fault"]) == ("watchdog", "sample/idle")
     newest = services.db.recent_activity("1a2b3c4d", "restart", 10)[0]["message"]
-    assert "watchdog" in newest and "2 restarts since the last check" in newest
+    assert "watchdog" in newest and "2 restarts since the last check" in newest and "stuck taking a sample" in newest
     alerts = [a for a in services.db.open_alerts() if a["kind"] == "restart"]
-    assert len(alerts) == 1
+    assert len(alerts) == 1 and "stuck taking a sample" in alerts[0]["message"]
+    assert json.loads(device["radio"])["tx"] >= 50       # its radio's counters, kept
     services.alerts.scan()  # an event: it stays until dismissed
     assert [a for a in services.db.open_alerts() if a["kind"] == "restart"]
 

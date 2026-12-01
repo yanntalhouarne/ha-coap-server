@@ -5,6 +5,7 @@ Newer firmware keeps its latest samples ('hist'): each refresh reads the ones th
 changed (a plant watered, a board plugged in) arrives as it's taken (on_history)."""
 
 import asyncio
+import json
 import logging
 import time
 
@@ -59,11 +60,37 @@ POWER_CHANGES = {
 }
 
 
+# What the system work queue was doing when the watchdog fired (firmware's DIAG_TRACKED_WORK names)
+WATCHDOG_WORK = {
+    "sample": "taking a sample", "push": "telling Home Assistant and the app about a change",
+    "store": "saving its settings", "join_retry": "trying to join the network", "forget": "forgetting its network",
+    "lost_beep": "beeping for its lost network", "fast_poll": "changing how often it polls",
+    "normal_poll": "changing how often it polls", "poll_apply": "changing how often it polls",
+    "power": "checking its power", "usr_button": "handling its button",
+}
+
+
+def watchdog_text(record):
+    """The watchdog's record ("<handler>/<thread>", newer firmware) in words: what hung."""
+    work, _, thread = record.partition("/")
+    busy = thread not in ("", "-", "idle", "sysworkq")
+    if work in ("", "-"):
+        return f"{thread} kept the processor, so nothing else ran" if busy else ""
+    task = WATCHDOG_WORK.get(work, f"its {work} task")
+    if thread == "idle":
+        return f"stuck {task}: it waited for something that never came"
+    if busy:
+        return f"stuck {task}, while {thread} kept the processor"
+    return f"stuck {task}"
+
+
 def reset_text(cause, fault=""):
     text = RESET_CAUSES.get(cause, cause or "an unknown reason")
     if cause == "crash" and fault:
         reason, _, address = fault.partition("@")
         text += f" (fatal error {reason} at 0x{address})"
+    elif cause == "watchdog" and fault and watchdog_text(fault):
+        text += f" ({watchdog_text(fault)})"
     return text
 
 
@@ -400,12 +427,12 @@ class Inventory:
         if restarted:
             # Several restarts between two refreshes: only the last one's cause is known.
             count = diag.boots - previous if diag.boots > previous else 1  # a lower count: its flash was erased
-            message = f"Restarted: {reset_text(diag.reset, diag.fault)}"
+            message = f"Restarted: {reset_text(diag.reset, diag.fault or diag.watchdog)}"
             if count > 1:
                 message += f" ({count} restarts since the last check)"
             self.db.add_activity(device["device_id"], "restart", message, when=now - diag.uptime_s, actor="")
             if diag.reset in BAD_RESETS and self.on_restart is not None:
-                self.on_restart(device, diag.reset, diag.fault)
+                self.on_restart(device, diag.reset, diag.fault or diag.watchdog)
         # Why it forgot its network (newer firmware says, once it joined again): noted once
         if diag.forgot and diag.forgot != device["forgot"]:
             how, boot = diag.forgot.split("@")
@@ -423,12 +450,15 @@ class Inventory:
         power = device["power"]
         if diag.power and power and diag.power != power and diag.power in POWER_CHANGES:
             self.db.add_activity(device["device_id"], "power", POWER_CHANGES[diag.power], actor="")
-        fields = dict(boots=diag.boots, reset_cause=diag.reset, fault=diag.fault, uptime_s=diag.uptime_s,
+        # 'fault': a crash's record, or the watchdog's (one or the other: the last restart's)
+        fields = dict(boots=diag.boots, reset_cause=diag.reset, fault=diag.fault or diag.watchdog, uptime_s=diag.uptime_s,
                       role=diag.role, srp_state=diag.srp, rloc16=diag.rloc16, parent_rloc16=diag.parent, parent_rssi=diag.rssi,
                       link_quality=diag.link_quality, soil_mv=diag.soil_mv, diag_time=now, no_diag_fw="", power=diag.power,
                       battery_mv=diag.battery_mv, sensors_failed=diag.failed, link_quality_out=diag.link_quality_out)
         if diag.parent_changes is not None:
             fields["parent_changes"] = diag.parent_changes
+        if diag.radio is not None:
+            fields["radio"] = json.dumps(diag.radio)
         if diag.forgot:
             fields["forgot"] = diag.forgot
         if diag.button_s is not None:

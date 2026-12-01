@@ -849,6 +849,33 @@ otError otThreadGetParentLastRssi(otInstance *instance, int8_t *rssi)
 	return OT_ERROR_NONE;
 }
 
+otMacCounters fake_mac_counters;
+otMleCounters fake_mle_counters;
+
+const otMacCounters *otLinkGetCounters(otInstance *instance)
+{
+	(void)instance;
+	return &fake_mac_counters;
+}
+
+const otMleCounters *otThreadGetMleCounters(otInstance *instance)
+{
+	(void)instance;
+	return &fake_mle_counters;
+}
+
+struct k_thread *fake_current_thread;
+
+k_tid_t k_current_get(void)
+{
+	return fake_current_thread;
+}
+
+const char *k_thread_name_get(k_tid_t thread)
+{
+	return (thread != NULL) ? thread->name : NULL;
+}
+
 /* ---------------------------------------------------------------- settings */
 
 struct fake_setting fake_settings[FAKE_SETTINGS_MAX];

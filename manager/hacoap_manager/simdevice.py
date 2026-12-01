@@ -325,9 +325,11 @@ class SimulatedDevice:
     # ------------------------------------------------------------ diagnostics and settings
 
     def diag_payload(self):
-        text = f"boots={self.boots},up={int(time.time() - self._booted)},reset={self.reset_cause}"
+        up = int(time.time() - self._booted)
+        text = f"boots={self.boots},up={up},reset={self.reset_cause}"
         if self.fault:
-            text += f",fault={self.fault}"
+            # A crash's record, or the watchdog's ("<handler>/<thread>": reset("watchdog", "sample/idle"))
+            text += f",{'wdt' if self.reset_cause == 'watchdog' else 'fault'}={self.fault}"
         text += (f",role=child,srp={self.srp_state},rloc={self.rloc16:04x},parent={self.parent_rloc16:04x},"
                  f"rssi={self.parent_rssi},last_rssi={self.parent_rssi + 2},lq={3 if self.parent_rssi > -80 else 2 if self.parent_rssi > -90 else 1}")
         text += f",soil_mv={-1 if self.failed & coap.SENSOR_SOIL else self.soil_mv()},power={self.power}"
@@ -336,6 +338,10 @@ class SimulatedDevice:
             battery = self.readings()[1]
             vbat = -1 if self.failed & coap.SENSOR_FUEL_GAUGE else 3300 + battery * 9
             text += f",vbat={vbat},failed={self.failed}"
+            # Its radio since boot: a data poll every few seconds, a weak link losing more
+            tx = 50 + up // 3
+            weak = self.parent_rssi <= -85
+            text += f",tx={tx},retry={tx // (3 if weak else 40)},tx_fail={tx // (20 if weak else 1000)},cca=0,attach=1"
         return text.encode()
 
     def _settings_response(self):

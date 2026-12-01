@@ -26,6 +26,7 @@
 #include <zephyr/sys/reboot.h>
 #include <version.h>
 
+#include "diag.h"
 #include "buzzer.h"
 #include "joining.h"
 #include "srp.h"
@@ -111,7 +112,8 @@ static void on_retry_work(struct k_work *work)
 	}
 }
 
-static K_WORK_DELAYABLE_DEFINE(retry_work, on_retry_work);
+DIAG_TRACKED_WORK(on_retry_work_tracked, on_retry_work, "join_retry")
+static K_WORK_DELAYABLE_DEFINE(retry_work, on_retry_work_tracked);
 
 /* Erases what makes the device part of its network, OpenThread stopped first (it saves its
  * network info as it stops). */
@@ -151,7 +153,8 @@ static void on_forget_work(struct k_work *work)
 	sys_reboot(SYS_REBOOT_COLD);
 }
 
-static K_WORK_DELAYABLE_DEFINE(forget_work, on_forget_work);
+DIAG_TRACKED_WORK(on_forget_work_tracked, on_forget_work, "forget")
+static K_WORK_DELAYABLE_DEFINE(forget_work, on_forget_work_tracked);
 
 bool joining_has_network(void)
 {

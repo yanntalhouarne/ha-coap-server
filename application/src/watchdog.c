@@ -17,6 +17,7 @@
 #include <zephyr/kernel.h>
 #include <hal/nrf_wdt.h>
 
+#include "diag.h"
 #include "watchdog.h"
 
 BUILD_ASSERT(CONFIG_HACOAP_WDT_FEED_PERIOD_MS < CONFIG_HACOAP_WDT_TIMEOUT_MS,
@@ -33,6 +34,15 @@ static void on_wdt_feed_work(struct k_work *work)
 }
 
 static K_WORK_DELAYABLE_DEFINE(wdt_feed_work, on_wdt_feed_work);
+
+/* The watchdog fired: its interrupt comes about 60 µs before the reset, time to note what the
+ * system work queue was running (for 'diag' at the next boot) */
+static void on_wdt_timeout(const struct device *dev, int channel)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(channel);
+	diag_watchdog_timeout();
+}
 
 /* The first thing after a reset: a watchdog still running from before gets a full timeout
  * again (every reload register: whichever channels the previous image enabled). */
@@ -63,7 +73,7 @@ int watchdog_init(void)
 	struct wdt_timeout_cfg wdt_config = {
 		.window.min = 0U,
 		.window.max = CONFIG_HACOAP_WDT_TIMEOUT_MS,
-		.callback = NULL,
+		.callback = on_wdt_timeout,
 		.flags = WDT_FLAG_RESET_SOC,
 	};
 	int err;

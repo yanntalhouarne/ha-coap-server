@@ -9,6 +9,11 @@
  * CONFIG_RESET_ON_FATAL_ERROR=n) into RAM that is not cleared at boot, then the device
  * resets: the next boot finds it there. RAM keeps its content through a software reset, so
  * the record survives; a power loss clears it, and a magic value and a check word tell.
+ *
+ * The watchdog's record works the same way, written in the watchdog's interrupt just before its
+ * reset: the handler the system work queue was running (each one says, DIAG_TRACKED_WORK) and the
+ * thread the CPU was in. Whether the nRF52840's RAM keeps it through a watchdog reset and the
+ * bootloader isn't certain: without it (the check word fails), 'diag' says watchdog as before.
  */
 
 #include <zephyr/drivers/hwinfo.h>
@@ -17,6 +22,7 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/logging/log_ctrl.h>
 #include <zephyr/sys/reboot.h>
+#include <openthread/link.h>
 #include <openthread/thread.h>
 #include <stdio.h>
 #include <string.h>
@@ -41,6 +47,24 @@ static __noinit struct crash_record crash; // written just before a reset, read 
 static enum diag_reset reset_cause;
 static bool crashed;
 static struct crash_record last_crash;
+
+/* The watchdog's record: what the system work queue ran when it fired (diag_watchdog_timeout).
+ * Written in its interrupt, about 60 µs before the reset, read like the crash record. */
+#define WDT_MAGIC 0x48435744U // "HCWD"
+#define WDT_NAME_SIZE 12U
+
+struct watchdog_record
+{
+	uint32_t magic;
+	char work[WDT_NAME_SIZE];   // the handler running ("" between two)
+	char thread[WDT_NAME_SIZE]; // the thread the CPU ran ("" without thread names)
+	uint32_t check;             // watchdog_check()
+};
+
+static __noinit struct watchdog_record wdt_record;
+static bool wdt_caught;
+static struct watchdog_record last_wdt;
+static const char *volatile work_running; // the system work queue's handler now, or NULL
 
 /* Its parents since boot (diag_thread_changed) */
 static uint16_t parent_rloc16 = 0xFFFFU; // the one it has, 0xFFFF: none yet
@@ -70,6 +94,49 @@ void k_sys_fatal_error_handler(unsigned int reason, const z_arch_esf_t *esf)
 	LOG_PANIC();
 	LOG_ERR("Fatal error %u at 0x%08x: resetting", reason, (unsigned int)crash.pc);
 	sys_reboot(SYS_REBOOT_COLD);
+}
+
+static uint32_t watchdog_check(const struct watchdog_record *record)
+{
+	uint32_t check = record->magic;
+
+	for (size_t i = 0U; i < WDT_NAME_SIZE; i++)
+	{
+		check = (check * 31U) + (uint8_t)record->work[i];
+		check = (check * 31U) + (uint8_t)record->thread[i];
+	}
+	return check;
+}
+
+/* A name as one 'diag' value: no separators, cut to fit */
+static void copy_name(char *to, const char *from)
+{
+	size_t i = 0U;
+
+	for (; (from != NULL) && (from[i] != '\0') && (i < WDT_NAME_SIZE - 1U); i++)
+	{
+		to[i] = ((from[i] == ',') || (from[i] == '=') || (from[i] == '/') || (from[i] == ' ')) ? '_' : from[i];
+	}
+	to[i] = '\0';
+}
+
+void diag_work_enter(const char *name)
+{
+	work_running = name;
+}
+
+void diag_work_leave(void)
+{
+	work_running = NULL;
+}
+
+void diag_watchdog_timeout(void)
+{
+	memset(&wdt_record, 0, sizeof(wdt_record));
+	copy_name(wdt_record.work, work_running);
+	copy_name(wdt_record.thread, k_thread_name_get(k_current_get()));
+	wdt_record.magic = WDT_MAGIC;
+	wdt_record.check = watchdog_check(&wdt_record);
 }
 
 /* The most telling cause among the hardware's reset reasons */
@@ -118,6 +185,18 @@ void diag_init(void)
 
 	reset_cause = crashed ? DIAG_RESET_CRASH : cause_from_hwinfo(flags);
 
+	/* Only after the watchdog: a record left from an earlier one, kept through other resets,
+	 * isn't this one's */
+	wdt_caught = (reset_cause == DIAG_RESET_WATCHDOG) && (wdt_record.magic == WDT_MAGIC) &&
+		     (wdt_record.check == watchdog_check(&wdt_record));
+	if (wdt_caught)
+	{
+		last_wdt = wdt_record;
+		last_wdt.work[WDT_NAME_SIZE - 1U] = '\0';
+		last_wdt.thread[WDT_NAME_SIZE - 1U] = '\0';
+	}
+	memset(&wdt_record, 0, sizeof(wdt_record));
+
 	err = device_settings_count_boot();
 	if (err != 0)
 	{
@@ -128,6 +207,12 @@ void diag_init(void)
 	{
 		LOG_WRN("Boot %u, after a crash: fatal error %u at 0x%08x", device_settings_boots(),
 			last_crash.reason, (unsigned int)last_crash.pc);
+	}
+	else if (wdt_caught)
+	{
+		LOG_WRN("Boot %u, after the watchdog: running %s, the CPU in %s", device_settings_boots(),
+			(last_wdt.work[0] != '\0') ? last_wdt.work : "no handler",
+			(last_wdt.thread[0] != '\0') ? last_wdt.thread : "?");
 	}
 	else
 	{
@@ -151,8 +236,22 @@ void diag_link_read(otInstance *instance, struct diag_link *link)
 	otDeviceRole role = otThreadGetDeviceRole(instance);
 	otRouterInfo parent;
 
+	const otMacCounters *mac = otLinkGetCounters(instance);
+	const otMleCounters *mle = otThreadGetMleCounters(instance);
+
 	memset(link, 0, sizeof(*link));
 	link->role = ((unsigned int)role < ARRAY_SIZE(role_names)) ? role_names[role] : "unknown";
+	if (mac != NULL)
+	{
+		link->tx = mac->mTxAckRequested;
+		link->retry = mac->mTxRetry;
+		link->tx_fail = mac->mTxDirectMaxRetryExpiry + mac->mTxIndirectMaxRetryExpiry;
+		link->cca = mac->mTxErrCca + mac->mTxErrBusyChannel;
+	}
+	if (mle != NULL)
+	{
+		link->attach = mle->mAttachAttempts;
+	}
 	link->attached = (role == OT_DEVICE_ROLE_CHILD) || (role == OT_DEVICE_ROLE_ROUTER) ||
 			 (role == OT_DEVICE_ROLE_LEADER);
 	if (!link->attached)
@@ -224,6 +323,11 @@ size_t diag_format(char *payload, size_t size, const struct diag_link *link, con
 	{
 		APPEND(",fault=%u@%08x", (unsigned int)last_crash.reason, (unsigned int)last_crash.pc);
 	}
+	if (wdt_caught)
+	{
+		APPEND(",wdt=%s/%s", (last_wdt.work[0] != '\0') ? last_wdt.work : "-",
+		       (last_wdt.thread[0] != '\0') ? last_wdt.thread : "-");
+	}
 	APPEND(",role=%s,srp=%s", link->role, srp);
 	if (link->attached)
 	{
@@ -255,6 +359,8 @@ size_t diag_format(char *payload, size_t size, const struct diag_link *link, con
 			APPEND(",forgot=%s@%u", (forgot.reason == FORGOT_BUTTON) ? "button" : "app", (unsigned int)forgot.boot);
 		}
 	}
+	APPEND(",tx=%u,retry=%u,tx_fail=%u,cca=%u,attach=%u", (unsigned int)link->tx, (unsigned int)link->retry,
+	       (unsigned int)link->tx_fail, (unsigned int)link->cca, (unsigned int)link->attach);
 
 #undef APPEND
 
