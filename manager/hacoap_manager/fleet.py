@@ -8,6 +8,7 @@ from .naming import display_name, names
 
 DAY = 86400
 FORECAST_WINDOW_DAYS = 14   # battery readings used for the forecast
+FORECAST_MIN_DAYS = 1       # on its battery for at least this long (all its stretches together) before a forecast
 LOW_BATTERY = 20            # %
 WEAK_MARGIN_DB = 10         # a link margin under this is weak (link quality 1 or less)
 NOISE_FLOOR_DBM = -100      # the nRF52840's: a board's RSSI of its parent less this is its link margin
@@ -81,6 +82,8 @@ def battery_forecast(readings, empty_at=0):
     rate = drain_rate(points)
     if rate is None or rate["per_day"] < 0.02:  # flat, rising, or too slow to call
         return None
+    if rate["days"] < FORECAST_MIN_DAYS:
+        return None  # a few hours: one 1 % step in them can say anything (a month left, or a year)
     per_day = -rate["per_day"]
     latest = points[-1]["battery"]
     return {"days_left": max(0.0, (latest - empty_at) / -per_day), "per_day": per_day}

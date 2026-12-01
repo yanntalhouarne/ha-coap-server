@@ -135,14 +135,26 @@ def test_a_charger_charges_until_full():
 
 def test_drain_and_forecast_leave_usb_power_out():
     now, hour = time.time(), 3600
-    # 12 h on the battery at 1 %/h, 6 h on a charger, then 12 h on the battery again
-    readings = [{"time": now - (30 - h) * hour, "battery": 80 - h, "power": "battery"} for h in range(12)]
-    readings += [{"time": now - (18 - h) * hour, "battery": 68 + 5 * h, "power": "charging"} for h in range(6)]
-    readings += [{"time": now - (12 - h) * hour, "battery": 98 - h, "power": "battery"} for h in range(12)]
+    # 24 h on the battery at 1 %/h, 6 h on a charger, then 24 h on the battery again
+    readings = [{"time": now - (54 - h) * hour, "battery": 80 - h, "power": "battery"} for h in range(24)]
+    readings += [{"time": now - (30 - h) * hour, "battery": 56 + 7 * h, "power": "charging"} for h in range(6)]
+    readings += [{"time": now - (24 - h) * hour, "battery": 98 - h, "power": "battery"} for h in range(24)]
     assert fleet.drain_rate(readings)["per_day"] == pytest.approx(24, abs=0.5)  # both runs, not the charge
     forecast = fleet.battery_forecast(readings)
     assert forecast["per_day"] == pytest.approx(-24, abs=0.5)                  # since it was unplugged
     assert fleet.battery_forecast(readings + [{"time": now, "battery": 87, "power": "charging"}]) is None
+
+
+def test_no_forecast_from_a_few_hours():
+    # Off the charger at 99 % (ha-coap-1), then 7 hours on its battery: one 1 % step in them says
+    # 4.6 %/day, 20 days. Not enough to tell: no forecast until a day of readings.
+    now, hour = time.time(), 3600
+    off = now - 10 * hour
+    readings = [{"time": off - q * 900, "battery": 99, "power": "charging"} for q in range(4, 0, -1)]
+    readings += [{"time": off + q * 900, "battery": 98 - (q // 4 if q < 13 else 3) - (1 if q > 32 else 0), "power": "battery"}
+                 for q in range(40)]
+    assert fleet.battery_forecast(readings) is None
+    assert fleet.drain_rate(readings) is not None   # the health view still shows what it has
 
 
 def test_the_drop_after_a_charge_is_not_the_drain():
