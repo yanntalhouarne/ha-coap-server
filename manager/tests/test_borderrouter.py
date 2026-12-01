@@ -55,6 +55,7 @@ class FakeDocker:
         self.pending = ""
         self.switch_after = None              # the network switches after this many channel readings
         self.channel = 15
+        self.txpower = 0                      # dBm: the dongle's default; ot-ctl's setting doesn't survive a restart
 
     @staticmethod
     def _container(image, infra, device):
@@ -150,6 +151,11 @@ class FakeDocker:
             return "Done\n"
         if args == ["dataset", "pending", "-x"]:
             return f"{self.pending}\nDone\n" if self.pending else "Error 23: NotFound\n"
+        if args == ["txpower"]:
+            return f"{self.txpower} dBm\nDone\n"
+        if args[:1] == ["txpower"]:
+            self.txpower = int(args[1])
+            return "Done\n"
         if args == ["channel"]:
             if self.switch_after is not None:
                 self.switch_after -= 1
@@ -231,6 +237,29 @@ def test_health(tmp_path):
     assert set(service_with(tmp_path, missing).health("otbr")) == {"br-docker"}
     # Elsewhere (a Pi): its REST API
     assert set(service.health("", "http://127.0.0.1:1")) == {"br-unreachable"}
+
+
+def test_health_keeps_tx_power(tmp_path):
+    docker = FakeDocker()
+    service = service_with(tmp_path, docker)
+    service.status()                                                  # adopts the container
+    dongle = tmp_path / "dongle"
+    dongle.write_text("")
+    service.config.rcp_device = str(dongle)
+    assert service.health("otbr") == {} and docker.txpower == 0      # not set: left as it is
+    assert ["txpower", "8"] not in [c[3:] for c in docker.calls]
+    service.settings.border_router_tx_power = "8"
+    assert service.health("otbr") == {} and docker.txpower == 8      # set back
+    sent = len([c for c in docker.calls if c[3:] == ["txpower", "8"]])
+    assert service.health("otbr") == {}                               # already so: not sent again
+    assert len([c for c in docker.calls if c[3:] == ["txpower", "8"]]) == sent == 1
+    docker.txpower = 0                                                # the border router restarted
+    service.health("otbr")
+    assert docker.txpower == 8
+    service.settings.border_router_tx_power = "20"                    # out of range: ignored
+    docker.txpower = 0
+    service.health("otbr")
+    assert docker.txpower == 0
 
 
 def test_no_docker(tmp_path):

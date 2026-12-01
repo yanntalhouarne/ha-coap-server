@@ -67,6 +67,15 @@ CHANNELS = range(11, 27)
 CHANGE_DELAYS_S = (120, 300, 600)
 
 
+def tx_power_setting(text):
+    """The transmit power to keep (dBm, an int from -40 to 8: the nRF52840's range), or None ('' or not one)."""
+    try:
+        value = int(str(text).strip())
+    except ValueError:
+        return None
+    return value if -40 <= value <= 8 else None
+
+
 def dataset_tlvs(hex_text):
     """[(type, value bytes)] of a dataset."""
     data, tlvs, i = bytes.fromhex(hex_text), [], 0
@@ -342,7 +351,23 @@ class BorderRouterService:
             return {"br-cli": f"The border router ({container}) doesn't answer: {exc}"}
         if role not in READY_ROLES + ("child",):
             return {"br-thread": f"The border router isn't on the Thread network (it says: {role or 'nothing'})"}
+        self._keep_tx_power(cli)
         return {}
+
+    def _keep_tx_power(self, cli):
+        """Its radio's transmit power as set (border_router_tx_power): set again when it differs, after
+        the border router restarted (ot-ctl's setting doesn't last). Its default (0 dBm on a nRF52840
+        dongle) can be too weak for boards that hear it less well than it hears them."""
+        wanted = tx_power_setting(getattr(self.settings, "border_router_tx_power", ""))
+        if wanted is None:
+            return
+        try:
+            now = cli._value("txpower")  # "8 dBm"
+            if int(now.split()[0]) != wanted:
+                cli.run("txpower", str(wanted))
+                log.info("Border router transmit power: %s, set back to %d dBm", now, wanted)
+        except (BorderRouterError, BorderRouterSetupError, ValueError, IndexError):
+            pass  # checked again in a minute
 
     @staticmethod
     def _rest_health(url):
