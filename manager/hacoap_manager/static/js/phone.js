@@ -204,9 +204,11 @@ export function renderInstall(st) {
     'Share, Add to Home Screen. Open the app from the Home Screen, then Settings, Notifications: Get notifications on this device.',
   ]);
   const android = steps([
-    ['In Chrome, open ', ...plain.flatMap((url, i) => [i ? ' or ' : '', code(url)]), ' to download the certificate.'],
-    'Settings, Security and privacy, More security settings, Encryption and credentials, Install a certificate, CA '
-      + 'certificate (the names vary a little between phones: search Settings for "CA certificate"), and choose the file.',
+    ['In Chrome, open ', ...plain.flatMap((url, i) => [i ? ' or ' : '', code(url)]), ' to download the certificate. ',
+      'Don't open the file it downloads: Android refuses that ("Can't install CA certificates").'],
+    'Instead, in Settings, search for "CA certificate" (Pixel: Security and privacy, More security and privacy, Encryption '
+      + 'and credentials, Install a certificate, CA certificate; Samsung: Security and privacy, More security settings, '
+      + 'Install from device storage, CA certificate), tap Install anyway, and choose ha-coap-fleet-manager.crt in Downloads.',
     ['Open ', ...st.secure_addresses.flatMap((url, i) => [i ? ' or ' : '', code(url)]), ' in Chrome and sign in.'],
     'The menu (⋮), Add to home screen, Install. Open the app, then Settings, Notifications: Get notifications on this device.',
   ]);
