@@ -10,8 +10,11 @@ Charts of the fleet over months: the plants, the batteries, the network and the 
   Read on the server itself, or by a signed-in device.
 - **Prometheus** reads them every minute and keeps 3 years (8 GB at most, far more than the fleet
   needs). It listens on the server only (127.0.0.1:9090).
-- **Grafana** charts them: the **ha-coap fleet** dashboard, its home page. It listens on port 3000,
-  on the LAN and over ZeroTier, and asks you to sign in (user `admin`).
+- **Grafana** charts them: the **ha-coap fleet** dashboard, its home page. It listens on the server
+  only (127.0.0.1:3000). The fleet manager serves it under `/grafana/`: its **grafana** menu item,
+  and a **grafana** button on each board's page, which shows that board only. It's signed in as you
+  already: whoever may use the app (this computer, a signed-in device) may use Grafana, through the
+  app. Dashboard links can't. Grafana trusts the app's word only from 127.0.0.1 (its auth proxy).
 
 ## Installing (on the server)
 
@@ -25,7 +28,8 @@ restarting with the server. It keeps their data in `/var/lib/hacoap-monitoring`,
 nightly backup.
 
 The first time, it prints Grafana's admin password: keep it in your password manager. It's also in
-`/var/lib/hacoap-monitoring/grafana-admin-password`. Running the script again replaces the
+`/var/lib/hacoap-monitoring/grafana-admin-password`. You need it only when the fleet manager is down:
+an SSH tunnel to the server's port 3000, then `http://localhost:3000/grafana/`. Running the script again replaces the
 containers and keeps the data and the password, for example after changing an image version in
 it.
 

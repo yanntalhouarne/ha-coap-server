@@ -3,8 +3,9 @@
 # Runs again safely: it replaces the containers, keeps their data and Grafana's password.
 #
 #   Prometheus  127.0.0.1:9090 only. Reads the fleet manager's /metrics every minute, keeps 3 years.
-#   Grafana     port 3000 on every address (LAN, ZeroTier), signing in required. Its data source
-#               and dashboards come from this repository (monitoring/grafana): a deploy updates them.
+#   Grafana     127.0.0.1:3000 only, served by the fleet manager under /grafana/ (its Grafana menu
+#               item), signed in as the app's user (Grafana's auth proxy, trusted from 127.0.0.1 only).
+#               Its data source and dashboards come from this repository (monitoring/grafana).
 #   Backups     nightly at 03:30, Prometheus's history and Grafana's data to the TrueNAS share
 #               (monitoring/backup-metrics.sh), before TrueNAS copies it to Google Drive at 04:00.
 set -euo pipefail
@@ -54,7 +55,18 @@ docker run -d --name hacoap-grafana --restart unless-stopped --network host \
   -v "$PASSWORD_FILE:/run/secrets/grafana-admin-password:ro" \
   -v "$HERE/grafana/provisioning:/etc/grafana/provisioning:ro" \
   -v "$HERE/grafana/dashboards:/etc/grafana/dashboards:ro" \
+  -e GF_SERVER_HTTP_ADDR=127.0.0.1 \
   -e GF_SERVER_HTTP_PORT=3000 \
+  -e GF_SERVER_DOMAIN=localhost \
+  -e GF_SERVER_ROOT_URL=http://localhost:3000/grafana/ \
+  -e GF_SERVER_SERVE_FROM_SUB_PATH=true \
+  -e GF_AUTH_PROXY_ENABLED=true \
+  -e GF_AUTH_PROXY_HEADER_NAME=X-WEBAUTH-USER \
+  -e GF_AUTH_PROXY_HEADER_PROPERTY=username \
+  -e GF_AUTH_PROXY_AUTO_SIGN_UP=false \
+  -e GF_AUTH_PROXY_WHITELIST=127.0.0.1 \
+  -e GF_AUTH_DISABLE_SIGNOUT_MENU=true \
+  -e GF_LIVE_MAX_CONNECTIONS=0 \
   -e GF_SECURITY_ADMIN_USER=admin \
   -e GF_SECURITY_ADMIN_PASSWORD__FILE=/run/secrets/grafana-admin-password \
   -e GF_USERS_ALLOW_SIGN_UP=false \
@@ -96,11 +108,12 @@ systemctl enable --now hacoap-metrics-backup.timer >/dev/null
 echo "== waiting for them"
 for i in $(seq 1 60); do curl -fs http://127.0.0.1:9090/-/ready >/dev/null && break; sleep 1; done
 curl -fs http://127.0.0.1:9090/-/ready >/dev/null && echo "Prometheus: ready" || echo "Prometheus: NOT ready (docker logs hacoap-prometheus)"
-for i in $(seq 1 90); do curl -fs http://127.0.0.1:3000/api/health >/dev/null && break; sleep 1; done
-curl -fs http://127.0.0.1:3000/api/health >/dev/null && echo "Grafana: ready" || echo "Grafana: NOT ready (docker logs hacoap-grafana)"
+for i in $(seq 1 90); do curl -fs http://127.0.0.1:3000/grafana/api/health >/dev/null && break; sleep 1; done
+curl -fs http://127.0.0.1:3000/grafana/api/health >/dev/null && echo "Grafana: ready" || echo "Grafana: NOT ready (docker logs hacoap-grafana)"
 
 echo
-echo "Grafana: http://<this server>:3000 (on the LAN or over ZeroTier), user admin"
+echo "Grafana: in the fleet manager, its grafana menu item (http://<this server>:8710/grafana/)"
+echo "Its admin user, for when the fleet manager is down (an SSH tunnel to port 3000, then /grafana/): admin"
 if [ "${NEW_PASSWORD:-0}" = 1 ]; then
   echo "Its password, made now (keep it in your password manager): $(cat "$PASSWORD_FILE")"
 else

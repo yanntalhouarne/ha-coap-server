@@ -20,6 +20,7 @@ export const settingLabels = {
   reboot_timeout_s: ['Reboot timeout (s)', 'How long an updated device has to come back'],
   silent_board_wait_minutes: ['Wait for a silent board (min)', 'A board that doesn’t answer when its update starts is tried again every 2 minutes, or as soon as the app hears from it, for this long before its update fails. The boards after it wait meanwhile. 0: it fails at once.'],
   border_router_tx_power: ['Border router transmit power (dBm)', 'Its radio\'s transmit power, -40 to 8, set again by the app after the border router restarts. Raise it (8) when boards hear the border router less well than it hears them: updates stopping mid-upload with "no answer" while their small reads work. Empty: as it is (0 dBm by default on a nRF52840 dongle). Only for a border router in Docker here.'],
+  grafana_url: ['Grafana', 'Where Grafana listens on this computer (monitoring/install.sh): http://127.0.0.1:3000. The app serves it under /grafana/, signed in as you, and shows its links (the menu, each board’s page) while it answers. Empty: none.'],
   border_router_url: ['Border router REST API', 'For the Network page, such as http://192.168.1.20:8081 (the ot-br-posix REST server). Empty: not used.'],
   min_battery_for_update: ['Lowest battery for an update (%)', 'Over the air, a device whose battery is under this is skipped (an update can include it anyway). 0: no check.'],
   water_below_default: ['Needs water below (%)', 'The soil moisture under which a plant needs water, unless its page sets its own. 0: off.'],
@@ -33,7 +34,7 @@ export const settingLabels = {
 export const SETTINGS_ELSEWHERE = new Set(['home_assistant_url']);  // set in their own cards
 export const SETTING_GROUPS = [
   ['Devices and plants', ['online_minutes', 'auto_refresh_minutes', 'water_below_default', 'pump_flow_ml_s', 'min_battery_for_update']],
-  ['Network and timing', ['border_router_url', 'border_router_tx_power', 'ping_every_minutes', 'coap_port', 'smp_port', 'udp_mtu', 'serial_buffer', 'coap_timeout_s',
+  ['Network and timing', ['border_router_url', 'border_router_tx_power', 'grafana_url', 'ping_every_minutes', 'coap_port', 'smp_port', 'udp_mtu', 'serial_buffer', 'coap_timeout_s',
     'mcumgr_timeout_s', 'discovery_timeout_s', 'reboot_timeout_s', 'silent_board_wait_minutes']],
   ['Keeping data', ['keep_readings_days', 'keep_network_readings', 'keep_backups', 'backup_copy_dir']],
   ['App', ['check_app_updates']],

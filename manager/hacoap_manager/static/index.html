@@ -122,6 +122,8 @@
     <li><a href="#network" data-tab="network"><kbd>3</kbd><svg class="icon" aria-hidden="true"><use href="#i-network"/></svg>network</a></li>
     <li><a href="#border-router" data-tab="border-router"><svg class="icon" aria-hidden="true"><use href="#i-router"/></svg>border router</a></li>
     <li><a href="#charts" data-tab="charts"><kbd>4</kbd><svg class="icon" aria-hidden="true"><use href="#i-spline"/></svg>charts</a></li>
+    <li class="d-none" id="grafana-tab"><a href="/grafana/" target="_blank" rel="noopener"
+        title="Grafana: the fleet over months, from Prometheus (a new tab)"><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg>grafana</a></li>
     <li><a href="#updates" data-tab="updates"><kbd>5</kbd><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>updates</a></li>
     <li><a href="#images" data-tab="images"><kbd>6</kbd><svg class="icon" aria-hidden="true"><use href="#i-package"/></svg>images</a></li>
     <li><a href="#builds" data-tab="builds"><kbd>7</kbd><svg class="icon" aria-hidden="true"><use href="#i-hammer"/></svg>builds</a></li>
@@ -242,6 +244,8 @@
       <a href="#devices" class="btn btn-sm btn-outline-secondary text-nowrap" id="device-back">← devices</a>
       <h4 class="mb-0" id="device-title"></h4>
       <span id="device-badges"></span>
+      <a class="btn btn-sm btn-outline-secondary text-nowrap ms-auto d-none" id="device-grafana" target="_blank" rel="noopener"
+         title="This board's charts in Grafana, over months (a new tab)"><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg> grafana</a>
     </div>
     <div class="device-hero mb-3 device-section" id="device-hero"></div>
     <nav class="device-sections" id="device-sections" aria-label="This page's sections">

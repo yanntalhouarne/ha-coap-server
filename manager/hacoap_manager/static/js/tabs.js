@@ -69,7 +69,7 @@ export function showTab(route) {
   if (name === 'settings') { loadSettings(); loadBackups(); loadStorage().catch(() => {}); loadAutostart().catch(() => {}); loadHomeAssistant().catch(() => {}); loadRemoteAccess().catch(() => {}); renderSimulatedCount(); }
 }
 
-for (const link of document.querySelectorAll('#tabs a')) {
+for (const link of document.querySelectorAll('#tabs a[data-tab]')) {
   link.addEventListener('click', (event) => { event.preventDefault(); history.replaceState(null, '', `#${link.dataset.tab}`); showTab(link.dataset.tab); });
 }
 window.addEventListener('hashchange', () => showTab(location.hash.slice(1)));

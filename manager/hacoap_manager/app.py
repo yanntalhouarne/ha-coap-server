@@ -25,7 +25,7 @@ from fastapi.staticfiles import StaticFiles
 import re
 
 from . import (__version__, autostart, backup, coap, config, demo, discovery, feed, fleet, homeassistant, housekeeping,
-               kconfig, keybackup, mcuboot, metrics, naming, otctl, remote, report, serial_ports, signing, summary, swd)
+               grafana, kconfig, keybackup, mcuboot, metrics, naming, otctl, remote, report, serial_ports, signing, summary, swd)
 from .alerts import AlertService
 from .autowater import AutoWatering, RuleError, checked_rule, rule_of
 from .autowater import watch as autowater_watch
@@ -281,6 +281,7 @@ def _link_key(request):
 
 def create_app(services, background_tasks=True, on_quit=None, port=None):
     listener = None
+    grafana_proxy = grafana.GrafanaProxy(services.settings.grafana_url)
 
     async def follow_remote_access():
         """Listens for other devices on this computer's addresses in the chosen networks, as
@@ -307,12 +308,14 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
             task.cancel()
         if listener is not None:
             await listener.stop()
+        await grafana_proxy.close()
         services.inventory.close()
         services.db.close()
 
     app = FastAPI(title="HA-CoAP Fleet Manager", version=__version__, lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
     s = services
+    app.state.grafana = grafana_proxy  # the tests swap its client for a fake Grafana
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -342,8 +345,13 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
             return Response(status_code=303, headers={"Location": "/login"})
         if access != "local" and any(request.method in methods and path == p for methods, p in LOCAL_ONLY):
             return JSONResponse({"detail": "Only on the computer the app runs on"}, status_code=403)
-        if request.method not in ("GET", "HEAD") and request.headers.get(CHANGE_HEADER) != "1":
-            return JSONResponse({"detail": f"Missing {CHANGE_HEADER} header"}, status_code=403)
+        if request.method not in ("GET", "HEAD"):
+            if path == grafana.PREFIX or path.startswith(grafana.PREFIX + "/"):
+                # Grafana's page doesn't send the app's header: a change must come from the page itself
+                if not grafana.same_origin(request):
+                    return JSONResponse({"detail": "A change to Grafana from another site"}, status_code=403)
+            elif request.headers.get(CHANGE_HEADER) != "1":
+                return JSONResponse({"detail": f"Missing {CHANGE_HEADER} header"}, status_code=403)
         request.state.access = access
         request.state.view_only = view_only
         token = current_actor.set(_actor(s, access, request, link))  # what it does is noted with who did it
@@ -377,7 +385,28 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
             "discovery_available": discovery.discovery_available(),
             "update_running": s.updates.running_job() is not None,
             "settings": s.settings.as_dict(),
+            # Grafana on this computer, under /grafana/ (its Charts links show then)
+            "grafana": request.state.access in ("local", "remote") and await _grafana().available(),
         }
+
+    def _grafana():
+        grafana_proxy.url = (s.settings.grafana_url or "").rstrip("/")
+        return grafana_proxy
+
+    GRAFANA_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+
+    @app.api_route(grafana.PREFIX, methods=GRAFANA_METHODS)
+    async def grafana_root():
+        return Response(status_code=307, headers={"Location": f"{grafana.PREFIX}/"})
+
+    @app.api_route(grafana.PREFIX + "/{rest:path}", methods=GRAFANA_METHODS)
+    async def grafana_pass(request: Request, rest: str):
+        """Grafana (grafana.py), for this computer and signed-in devices: not for dashboard links."""
+        if request.state.access not in ("local", "remote"):
+            return JSONResponse({"detail": "Grafana is for this computer and signed-in devices"}, status_code=403)
+        if not _grafana().url:
+            return JSONResponse({"detail": "No Grafana set up (Settings: Grafana)"}, status_code=404)
+        return await _grafana().forward(request, rest)
 
     @app.put("/api/settings")
     async def put_settings(values: dict):

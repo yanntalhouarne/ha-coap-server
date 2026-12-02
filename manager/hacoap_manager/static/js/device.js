@@ -119,6 +119,10 @@ function lastKnownLink(device) {
 export function renderDeviceStatus(device) {
   if (device.device_id !== devicePage.id) return;
   const forecast = devicePage.details && devicePage.details.health.battery_forecast;
+  // Its charts in Grafana: the fleet dashboard showing this board only (its 'name' label is this name)
+  const grafana = document.getElementById('device-grafana');
+  grafana.classList.toggle('d-none', !(state.status && state.status.grafana));
+  grafana.href = `/grafana/d/hacoap-fleet/ha-coap-fleet?var-board=${encodeURIComponent(deviceName(device))}`;
   document.getElementById('device-title').replaceChildren(deviceName(device),
     otherName(device) ? h('small', { class: 'device-title-board' }, otherName(device)) : '');
   document.getElementById('device-badges').replaceChildren(
