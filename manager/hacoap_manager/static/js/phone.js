@@ -178,7 +178,7 @@ export async function loadPush() {
 // ------------------------------------------------------------------ installing it on a phone
 
 function steps(items) {
-  return h('ol', { class: 'mb-2 ps-3' }, items.map((item) => h('li', { class: 'mb-1' }, item)));
+  return h('ol', { class: 'mb-2 ps-4' }, items.map((item) => h('li', { class: 'mb-1' }, item)));
 }
 
 const code = (text) => h('span', { class: 'access-address' }, text);
@@ -211,7 +211,7 @@ export function renderInstall(st) {
     'The menu (⋮), Add to home screen, Install. Open the app, then Settings, Notifications: Get notifications on this device.',
   ]);
   const first = ANDROID ? ['Android', android, 'iPhone', iphone] : ['iPhone', iphone, 'Android', android];
-  box.replaceChildren(
+  box.replaceChildren(...[
     h('div', { class: 'form-label mb-1' }, 'Install it on a phone'),
     h('p', { class: 'small text-body-secondary mb-2' }, 'A phone installs the app, and gets its notifications, from its ',
       'secure address. That address uses a certificate the app made for itself: each phone trusts it once. It only ',
@@ -219,5 +219,5 @@ export function renderInstall(st) {
     here ? h('p', { class: 'small text-success mb-2' }, 'This device is on the secure address already.') : null,
     h('div', { class: 'small mb-2' }, 'The certificate\'s SHA-256 fingerprint (the phone shows it in the certificate\'s details): ',
       h('div', { class: 'font-monospace text-break' }, st.certificate.fingerprint)),
-    h('div', { class: 'small' }, h('b', {}, first[0]), first[1], h('b', {}, first[2]), first[3]));
+    h('div', { class: 'small' }, h('b', {}, first[0]), first[1], h('b', {}, first[2]), first[3])].filter(Boolean));
 }

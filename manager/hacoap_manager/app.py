@@ -1945,7 +1945,8 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         state = await asyncio.to_thread(s.remote.describe, port)
         secure = {"secure_addresses": [], "certificate": None}
         if listener is not None and listener.secure:
-            secure["secure_addresses"] = [f"https://{a}:{listener.https_port}/" for a in listener.secure]
+            secure["secure_addresses"] = [f"https://{a}:{listener.https_port}/"  # in the plain addresses' order
+                                          for a in s.remote.addresses() if a in listener.secure]
         if s.certificates is not None and state["enabled"]:
             with contextlib.suppress(Exception):
                 secure["certificate"] = await asyncio.to_thread(s.certificates.describe)
