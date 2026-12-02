@@ -205,7 +205,7 @@ export function renderInstall(st) {
   ]);
   const android = steps([
     ['In Chrome, open ', ...plain.flatMap((url, i) => [i ? ' or ' : '', code(url)]), ' to download the certificate. ',
-      'Don't open the file it downloads: Android refuses that ("Can't install CA certificates").'],
+      'Don’t open the file it downloads: Android refuses that (“Can’t install CA certificates”).'],
     'Instead, in Settings, search for "CA certificate" (Pixel: Security and privacy, More security and privacy, Encryption '
       + 'and credentials, Install a certificate, CA certificate; Samsung: Security and privacy, More security settings, '
       + 'Install from device storage, CA certificate), tap Install anyway, and choose ha-coap-fleet-manager.crt in Downloads.',
