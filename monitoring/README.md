@@ -33,6 +33,20 @@ an SSH tunnel to the server's port 3000, then `http://localhost:3000/grafana/`. 
 containers and keeps the data and the password, for example after changing an image version in
 it.
 
+## The history from before Prometheus
+
+`sudo bash monitoring/backfill.sh`, once after installing, imports the fleet manager's history
+into Prometheus (`backfill.py` reads its database, `promtool` makes Prometheus blocks of it). The
+charts then go back to the fleet manager's first readings:
+- soil, air humidity, temperature and battery
+- USB power
+- each board's link margin as its router hears it
+- the pings, the restarts and the router changes
+
+Each reading is repeated every 4 minutes until the next one, as Prometheus would have read it. The
+board's own signal and the radio counters start with Prometheus, because the fleet manager keeps
+only their latest values. A second run is refused, so nothing is imported twice.
+
 ## The dashboard
 
 `grafana/dashboards/hacoap-fleet.json` is made by `make_dashboard.py`: change the script, run
