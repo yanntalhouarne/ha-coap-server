@@ -9,6 +9,7 @@ from .naming import display_name, names
 DAY = 86400
 FORECAST_WINDOW_DAYS = 14   # battery readings used for the forecast
 FORECAST_MIN_DAYS = 1       # on its battery for at least this long (all its stretches together) before a forecast
+FORECAST_MIN_DROP = 2       # ...and down at least this many % in them: a single 1 % step, a day after a charge, reads as 1 %/day (3 months)
 LOW_BATTERY = 20            # %
 WEAK_MARGIN_DB = 10         # a link margin under this is weak (link quality 1 or less)
 NOISE_FLOOR_DBM = -100      # the nRF52840's: a board's RSSI of its parent less this is its link margin
@@ -84,6 +85,8 @@ def battery_forecast(readings, empty_at=0):
         return None
     if rate["days"] < FORECAST_MIN_DAYS:
         return None  # a few hours: one 1 % step in them can say anything (a month left, or a year)
+    if rate["drop"] < FORECAST_MIN_DROP:
+        return None  # one 1 % step (the reading is whole %): the rate is the step's timing, not the drain
     per_day = -rate["per_day"]
     latest = points[-1]["battery"]
     return {"days_left": max(0.0, (latest - empty_at) / -per_day), "per_day": per_day}
@@ -99,7 +102,8 @@ def _slope(points):
 
 
 def drain_rate(readings):
-    """Battery % lost per day over these readings: {per_day, days, readings}, or None without
+    """Battery % lost per day over these readings: {per_day, days, readings, drop (the % lost in
+    the runs counted, all together)}, or None without
     enough of them. A jump between two readings splits them into runs: a rise of more than 2 %
     (charging), or a fall faster than 5 %/day plus 2 % (the reading drops when the charger is
     unplugged). Readings on USB power (newer firmware says) end a run, and don't count. Each run
@@ -119,7 +123,7 @@ def drain_rate(readings):
             run = []
         run.append(point)
     runs.append(run)
-    weighted, span_total, used = 0.0, 0.0, 0
+    weighted, span_total, used, drop = 0.0, 0.0, 0, 0.0
     for run in runs:
         span = run[-1][0] - run[0][0] if run else 0
         slope = _slope(run) if len(run) >= 3 and span >= 6 * 3600 else None
@@ -127,9 +131,10 @@ def drain_rate(readings):
             weighted += -slope * DAY * span
             span_total += span
             used += len(run)
+            drop += max(r[1] for r in run) - min(r[1] for r in run)
     if not span_total:
         return None
-    return {"per_day": weighted / span_total, "days": span_total / DAY, "readings": used}
+    return {"per_day": weighted / span_total, "days": span_total / DAY, "readings": used, "drop": drop}
 
 
 UPDATE_SETTLE_S = 2 * 3600  # readings this soon after an update are left out (the update itself draws power)

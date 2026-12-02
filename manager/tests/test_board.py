@@ -177,6 +177,18 @@ def test_no_forecast_from_a_few_hours():
     assert fleet.drain_rate(readings) is not None   # the health view still shows what it has
 
 
+def test_no_forecast_from_a_single_step():
+    # A day and a bit after a charge (ha-coap-2 and 5, 2026-12-02): 93 % for a day, then 92 %. The
+    # one step reads as 1.1 %/day, 3 months: no forecast (the lens shows its %) until it's dropped 2 %.
+    now, hour = time.time(), 3600
+    start = now - 31 * hour
+    readings = [{"time": start + q * 900, "battery": 93 if q < 4 * 24 else 92, "power": "battery"} for q in range(4 * 31)]
+    assert fleet.drain_rate(readings)["drop"] == 1
+    assert fleet.battery_forecast(readings) is None
+    later = readings + [{"time": now + q * 900, "battery": 91, "power": "battery"} for q in range(1, 40)]
+    assert fleet.battery_forecast(later) is not None
+
+
 def test_the_drop_after_a_charge_is_not_the_drain():
     # Off the charger at 94 %: 94 to 89 % in two hours as the battery settles (a reading every 15
     # minutes), then 0.5 % a day for 6 days. Months left, not a month.
