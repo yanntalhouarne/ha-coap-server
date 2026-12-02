@@ -379,6 +379,7 @@ Older versions of this repository had a Thread network key and network name in `
 | `application/tests/unit/` | Unit tests of the firmware's logic, run on a PC |
 | `scripts/` | Setup, key generation, build, SWD flashing and firmware update scripts, and the fleet manager's server setup (`install-server.sh`, `connect-to-server`; see its README) |
 | `manager/` | The fleet manager app (inventory, updates, builds, network map, plants; see its README) |
+| `monitoring/` | Prometheus and Grafana for the fleet manager's numbers: install script, dashboard, nightly backup (see its README) |
 | `docs/` | Schematic, code and power reviews (PDF), the fleet manager plan, and where things stand (`NEXT-STEPS.md`) |
 | `external/` | The SDK, fetched by the setup script (not in git) |
 

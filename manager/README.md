@@ -349,6 +349,8 @@ An always-on Linux machine (a Proxmox VM, a NAS, a mini PC, a Raspberry Pi) keep
 4. **Start it with the machine:** a systemd service running `<checkout>/manager/.venv/bin/python -m hacoap_manager --no-browser --workdir <checkout>` as that user (`Restart=on-failure`), then `sudo systemctl enable --now <service>`. Its data folder is `~/.local/share/hacoap-manager`: restore a backup there from the page.
 5. **Open it:** from your PC through an SSH tunnel (`ssh -N -L 8710:127.0.0.1:8710 hacoap@<server>`, then `http://localhost:8710`; see [Reaching the server](#reaching-the-server-ssh-and-vs-code) to set up SSH from any PC), which counts as the computer itself; or allow other devices (Settings → **Other devices**, set up through the tunnel) and open `http://<server>:8710` from the network chosen, ZeroTier included.
 
+**Charts over months (Prometheus and Grafana):** `sudo bash monitoring/install.sh` from the checkout runs both beside the app, with the **ha-coap fleet** dashboard (port 3000, signing in required) and a nightly backup of their data to the share the app copies its backups to. The app gives its numbers for Prometheus at `/metrics` (`hacoap_manager/metrics.py`): each board's readings, battery, link and radio counters, and the open alerts, read on the server itself or by a signed-in device. See [monitoring/README.md](../monitoring/README.md).
+
 ## Reaching the server: SSH and VS Code
 From any PC on your ZeroTier network, at home or away, you can open a shell on the server, open its page, and edit its code in VS Code.
 

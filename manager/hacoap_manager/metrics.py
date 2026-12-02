@@ -118,8 +118,12 @@ def collect(db, inventory, alerts, version, now=None):
         add("hacoap_board_parent_rssi_dbm", device.get("parent_rssi"))
         add("hacoap_board_link_quality", device.get("link_quality"))
         add("hacoap_board_link_quality_out", device.get("link_quality_out"))
-        margins = [s["link_margin"] for s in db.link_samples(device_id, now - RECENT_S) if s["link_margin"] is not None]
-        add("hacoap_board_link_margin_db", margins[-1] if margins else None)
+        # Its router's margin to it; a border router read through its command line gives the RSSI
+        # only: the margin over the noise floor then, as the network map shows it
+        margins = [s["link_margin"] if s["link_margin"] is not None else s["average_rssi"] - fleet.NOISE_FLOOR_DBM
+                   for s in db.link_samples(device_id, now - RECENT_S)
+                   if s["link_margin"] is not None or s["average_rssi"] is not None]
+        add("hacoap_board_link_margin_db", max(0, margins[-1]) if margins else None)
         add("hacoap_board_parent_changes_total", device.get("parent_changes"))
         ping = pings.get(device_id)
         add("hacoap_board_round_trip_seconds", ping["ms"] / 1000 if ping and ping["ms"] is not None else None)

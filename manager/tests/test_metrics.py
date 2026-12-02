@@ -60,6 +60,8 @@ async def test_metrics_for_prometheus(client, services):
                      fw_version="22cf1ef", radio=json.dumps({"tx": 5210, "retry": 96, "tx_fail": 4, "cca": 0, "attach": 1}))
     db.upsert_device("5e6f7a8b", name="ha-coap-5e6f7a8b", address="fd11::2", last_seen=now - 86400)  # offline, little known
     db.add_link_sample("1a2b3c4d", "0x4000", link_margin=33, average_rssi=-67, link_quality=3, when=now - 60)
+    # A border router read through its command line: the RSSI only, the margin over the noise floor then
+    db.add_link_sample("5e6f7a8b", "0x4000", link_margin=None, average_rssi=-71, link_quality=3, when=now - 60)
     db.add_round_trip("1a2b3c4d", 1450, when=now - 120)
     db.add_alert("dry:1a2b3c4d", "dry", "1a2b3c4d", "basil needs water")
 
@@ -73,6 +75,7 @@ async def test_metrics_for_prometheus(client, services):
     assert board(samples, "hacoap_board_temperature_celsius", "1a2b3c4d") == 21.25
     assert board(samples, "hacoap_board_on_usb", "1a2b3c4d") == 0
     assert board(samples, "hacoap_board_link_margin_db", "1a2b3c4d") == 33
+    assert board(samples, "hacoap_board_link_margin_db", "5e6f7a8b") == 29
     assert board(samples, "hacoap_board_round_trip_seconds", "1a2b3c4d") == 1.45
     assert board(samples, "hacoap_board_radio_retries_total", "1a2b3c4d") == 96
     assert board(samples, "hacoap_board_radio_failed_total", "1a2b3c4d") == 4

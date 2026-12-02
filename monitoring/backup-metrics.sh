@@ -4,6 +4,7 @@
 # manager copies its backups to, the last KEEP kept. TrueNAS's Cloud Sync task copies that share's
 # folders to Google Drive, this one ('metrics') included. Run nightly by monitoring/install.sh's timer.
 set -euo pipefail
+umask 077   # the archive holds Grafana's password hash
 
 SHARE="${SHARE:-/mnt/nas/hacoap-backups}"
 DEST="$SHARE/metrics"
