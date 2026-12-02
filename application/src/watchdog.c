@@ -7,9 +7,9 @@
  *
  * The nRF52 watchdog keeps running across soft resets: after an update, it's still counting
  * down from the previous image's last feed, through the bootloader's swap. So it's fed before
- * the kernel starts, and set up before main's boot delay. That isn't enough on the boards:
- * an image started while the watchdog runs gets stuck before main (HACOAP_BOOT_PROBE), and only
- * starts cleanly after the watchdog reset; see 'permanent' updates in the fleet manager.
+ * the kernel starts, and set up before main's boot delay. An image started while the watchdog
+ * runs is slow to start (its 32 kHz clock can't restart from the crystal): the watchdog's
+ * timeout (HACOAP_WDT_TIMEOUT_MS) leaves it the time.
  */
 
 #include <zephyr/drivers/watchdog.h>
@@ -46,17 +46,9 @@ static void on_wdt_timeout(const struct device *dev, int channel)
 
 /* The first thing after a reset: a watchdog still running from before gets a full timeout
  * again (every reload register: whichever channels the previous image enabled). */
-static bool running_at_boot;
-
-bool watchdog_was_running_at_boot(void)
-{
-	return running_at_boot;
-}
-
 static int watchdog_early_feed(void)
 {
-	running_at_boot = nrf_wdt_started(NRF_WDT);
-	if (running_at_boot)
+	if (nrf_wdt_started(NRF_WDT))
 	{
 		for (uint32_t i = 0U; i < NRF_WDT_CHANNEL_NUMBER; i++)
 		{

@@ -97,6 +97,11 @@ target_sources_ifdef(CONFIG_HACOAP_REMOTE_LOG app PRIVATE src/log_buffer.c src/r
 target_include_directories(app PRIVATE include)
 # NORDIC SDK APP END
 
+# The debug variant: our own code at -Og (after Zephyr's -Os: the last one counts), the rest for size
+if(CONFIG_HACOAP_DEBUG_APP)
+    target_compile_options(app PRIVATE -Og)
+endif()
+
 # Generate include/version.h (the git commit, reported in the 'info' resource) at every build
 add_custom_target(
     generate_version_header

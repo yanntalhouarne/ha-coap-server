@@ -16,7 +16,7 @@ export async function loadBuildsTab() {
   builds.variants = schema.variants;
   builds.profiles = profiles;
   const select = document.getElementById('profile-select');
-  // The one chosen before; at first Production (the list is alphabetical: not Boot probe, a diagnostic)
+  // The one chosen before; at first Production (not the first in the alphabetical list)
   const production = profiles.find((p) => p.name.toLowerCase() === 'production');
   const keep = builds.profile ? builds.profile.name : (production || profiles[0] || {}).name;
   select.replaceChildren(...profiles.map((p) => h('option', { value: p.name }, p.name)));
