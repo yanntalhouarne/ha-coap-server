@@ -25,7 +25,8 @@ from fastapi.staticfiles import StaticFiles
 import re
 
 from . import (__version__, autostart, backup, coap, config, demo, discovery, feed, fleet, homeassistant, housekeeping,
-               grafana, kconfig, keybackup, mcuboot, metrics, naming, otctl, remote, report, serial_ports, signing, summary, swd)
+               grafana, kconfig, keybackup, mcuboot, metrics, naming, otctl, push, remote, report, serial_ports, signing, summary,
+               swd, tls, weather)
 from .alerts import AlertService
 from .autowater import AutoWatering, RuleError, checked_rule, rule_of
 from .autowater import watch as autowater_watch
@@ -50,7 +51,8 @@ log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 CHANGE_HEADER = "x-hacoap"
-SIGNED_OUT_PATHS = ("/login", "/api/login", "/static/", "/v/")  # the sign-in page and what it loads
+SIGNED_OUT_PATHS = ("/login", "/api/login", "/static/", "/v/", "/ca.crt")  # the sign-in page and what it loads, the
+# HTTPS certificate authority (a phone installs it before it opens the secure address)
 # What a revoked dashboard link shows instead of the password page (inside a dashboard, no one would sign in there)
 LINK_REVOKED_PAGE = ("<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">"
                      "<title>HA-CoAP</title><body style=\"font-family:sans-serif;padding:1.5rem;color:#888\">"
@@ -90,6 +92,9 @@ class Services:
     border_router: BorderRouterService = None  # the border router in Docker here
     autowater: AutoWatering = None  # the automatic watering rules
     backup_copy: dict = None  # the last copy of a backup to settings.backup_copy_dir: {time, ok, message, name}
+    push: "push.PushService" = None  # phone notifications (Web Push)
+    certificates: "tls.Certificates" = None  # HTTPS for other devices
+    weather: "weather.WeatherService" = None  # the weather where the plants are
 
 
 def create_services(data_dir, discover=discovery.discover):
@@ -126,7 +131,9 @@ def create_services(data_dir, discover=discovery.discover):
                     SerialConsole(events), setup, alerts, signing_check,
                     PhotoStore(data_dir), UpdateCheck(), Doctor(db, settings, discover),
                     homeassistant.TokenStore(data_dir), remote=remote.RemoteAccess(data_dir),
-                    border_router=border_router, autowater=AutoWatering(db, inventory, events, alerts, updates))
+                    border_router=border_router, autowater=AutoWatering(db, inventory, events, alerts, updates),
+                    push=push.PushService(data_dir), certificates=tls.Certificates(data_dir),
+                    weather=weather.WeatherService(db, settings))
 
 
 class NO_JOB:  # noqa: N801 (no update running: no targets)
@@ -244,6 +251,7 @@ LINK_ALLOWED = [
     (("GET", "HEAD"), re.compile(r"^/api/network/history/[^/]+$")),
     (("POST",), re.compile(r"^/api/devices/[^/]+/(pump|ping|tank/refilled)$")),
     (("GET", "HEAD"), re.compile(r"^/api/devices/[^/]+/care$")),
+    (("GET", "HEAD"), re.compile(r"^/api/(weather|devices/[^/]+/weather)$")),  # (where the plants are left out)
     (("POST",), re.compile(r"^/api/care/\d+/done$")),  # a care task done (adding or removing them: the full app)
     (("POST",), re.compile(r"^/api/network/refresh$")),  # reading the network again (it changes nothing)
     (("POST",), re.compile(r"^/api/alerts/(dismiss|\d+/dismiss)$")),
@@ -300,8 +308,12 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
                      asyncio.create_task(_auto_alerts(services)), asyncio.create_task(_watch_border_router(services)),
                      asyncio.create_task(_auto_ping(services)),
                      asyncio.create_task(autowater_watch(services.autowater))]
+            if services.push is not None:
+                tasks.append(asyncio.create_task(push.watch(services.push, services.events)))
+            if services.weather is not None:
+                tasks.append(asyncio.create_task(weather.watch(services.weather)))
             if port and services.remote is not None:
-                listener = remote.RemoteListener(app, port)
+                listener = remote.RemoteListener(app, port, services.certificates)
                 tasks.append(asyncio.create_task(follow_remote_access()))
         yield
         for task in tasks:
@@ -309,6 +321,10 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         if listener is not None:
             await listener.stop()
         await grafana_proxy.close()
+        if services.push is not None:
+            await services.push.close()
+        if services.weather is not None:
+            await services.weather.close()
         services.inventory.close()
         services.db.close()
 
@@ -719,7 +735,7 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         effect_since = time.time() - 90 * 86400
         described = s.inventory.describe(device)
         return {"device": described, "autowater": s.autowater.explain(described),
-                "health": {**fleet.device_health(s.db, device, s.db.release_image(), target=target),
+                "health": {**fleet.device_health(s.db, device, s.db.release_image(), target=target, weather=s.weather),
                            "pump_effect": fleet.pump_effect(s.db.readings(device_id, effect_since),
                                                             s.db.activity(device_id, effect_since))},
                 "readings": s.db.readings(device_id, since), "links": s.db.link_samples(device_id, since),
@@ -763,11 +779,48 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
 
     @app.get("/api/dashboard")
     async def dashboard():
-        return fleet.dashboard(s.db, s.inventory, s.network.last())
+        return await asyncio.to_thread(fleet.dashboard, s.db, s.inventory, s.network.last(), s.weather)
 
     @app.get("/api/wall")
     async def wall():
-        return await asyncio.to_thread(fleet.wall, s.db, s.inventory)
+        return await asyncio.to_thread(fleet.wall, s.db, s.inventory, None, s.weather)
+
+    # ------------------------------------------------------------ the weather (weather.py)
+
+    @app.get("/api/weather")
+    async def weather_state(request: Request, since: float = None, until: float = None):
+        """The weather's hours (the last 7 days, or since/until), now and the coming days; where
+        the plants are only for this computer and signed-in devices (not a dashboard link)."""
+        if s.weather is None:
+            return {"enabled": False}
+        return await asyncio.to_thread(s.weather.describe, since, until, request.state.access in ("local", "remote"))
+
+    @app.get("/api/weather/places")
+    async def weather_places(q: str = ""):
+        try:
+            return await s.weather.places(q)
+        except weather.WeatherError as exc:
+            raise HTTPException(502, str(exc))
+
+    @app.put("/api/weather")
+    async def put_weather(request: Request, body: dict):
+        """Where the plants are ({place, latitude, longitude}, from the places found), or {place: ''}: none."""
+        try:
+            await s.weather.set_place(body.get("place"), body.get("latitude"), body.get("longitude"))
+        except ValueError as exc:
+            raise _bad_request(exc)
+        except weather.WeatherError as exc:
+            config.save_settings(s.data_dir, s.settings)  # the place is kept: the next hourly try fetches it
+            raise HTTPException(502, str(exc))
+        config.save_settings(s.data_dir, s.settings)
+        return await weather_state(request)
+
+    @app.get("/api/devices/{device_id}/weather")
+    async def device_weather(device_id: str):
+        """Its drying day by day with each day's weather, and how they go together."""
+        if s.db.device(device_id) is None:
+            raise HTTPException(404, "Unknown device")
+        return await asyncio.to_thread(s.weather.board, device_id)
 
     # ------------------------------------------------------------ care tasks: fertilize, repot...
 
@@ -1890,7 +1943,85 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
     @app.get("/api/remote-access")
     async def remote_access(request: Request):
         state = await asyncio.to_thread(s.remote.describe, port)
-        return {**state, "here": request.state.access}  # "remote": only links and sign-outs, with the password
+        secure = {"secure_addresses": [], "certificate": None}
+        if listener is not None and listener.secure:
+            secure["secure_addresses"] = [f"https://{a}:{listener.https_port}/" for a in listener.secure]
+        if s.certificates is not None and state["enabled"]:
+            with contextlib.suppress(Exception):
+                secure["certificate"] = await asyncio.to_thread(s.certificates.describe)
+        # "here": "remote" for another device (only links and sign-outs, with the password)
+        return {**state, **secure, "here": request.state.access}
+
+    @app.get("/ca.crt")
+    async def certificate_authority():
+        """The app's certificate authority, for a phone to trust its HTTPS address (tls.py)."""
+        if s.certificates is None or not s.remote.enabled:
+            raise HTTPException(404, "Other devices aren't on")
+        der = await asyncio.to_thread(s.certificates.authority_der)
+        return Response(der, media_type="application/x-x509-ca-cert",
+                        headers={"Content-Disposition": 'attachment; filename="ha-coap-fleet-manager.crt"'})
+
+    # ------------------------------------------------------------ phone notifications
+
+    def _push_service():
+        if s.push is None:
+            raise HTTPException(404, "No phone notifications in this app")
+        return s.push
+
+    def _full_app(request):
+        if request.state.access not in ("local", "remote"):
+            raise HTTPException(403, "Phone notifications are for this computer and signed-in devices")
+
+    @app.get("/api/push")
+    async def push_state(request: Request):
+        _full_app(request)
+        return _push_service().describe()
+
+    @app.post("/api/push/subscriptions")
+    async def push_subscribe(body: dict, request: Request):
+        """This device's subscription (PushManager.subscribe()), and the kinds of alerts it gets."""
+        _full_app(request)
+        groups = body.get("groups")
+        try:
+            sub_id = await asyncio.to_thread(_push_service().subscribe, body.get("subscription"), groups,
+                                             remote.browser_name(request.headers.get("user-agent", "")))
+        except push.PushError as exc:
+            raise _bad_request(exc)
+        return {**_push_service().describe(), "id": sub_id}
+
+    @app.put("/api/push/subscriptions/{sub_id}")
+    async def push_choose(sub_id: str, body: dict, request: Request):
+        _full_app(request)
+        try:
+            await asyncio.to_thread(_push_service().choose, sub_id, body.get("groups"))
+        except KeyError:
+            raise HTTPException(404, "No such device getting notifications") from None
+        except push.PushError as exc:
+            raise _bad_request(exc)
+        return _push_service().describe()
+
+    @app.delete("/api/push/subscriptions/{sub_id}")
+    async def push_remove(sub_id: str, request: Request):
+        _full_app(request)
+        try:
+            await asyncio.to_thread(_push_service().remove, sub_id)
+        except KeyError:
+            raise HTTPException(404, "No such device getting notifications") from None
+        return _push_service().describe()
+
+    @app.post("/api/push/subscriptions/{sub_id}/test")
+    async def push_test(sub_id: str, request: Request):
+        _full_app(request)
+        service = _push_service()
+        if sub_id not in {sub["id"] for sub in service.describe()["subscriptions"]}:
+            raise HTTPException(404, "No such device getting notifications")
+        ok = await service.send(sub_id, {"title": "ha-coap", "body": "Notifications work: alerts will show up here.",
+                                         "url": "/#settings", "tag": "hacoap-test"})
+        state = service.describe()
+        if not ok:
+            error = next((sub["last_error"] for sub in state["subscriptions"] if sub["id"] == sub_id), "")
+            raise HTTPException(502, f"The push service didn't take it{f': {error}' if error else ' (the device was removed)'}")
+        return state
 
     async def _confirm(request):
         """From another device (signed in), a change here needs the password typed again."""
@@ -1988,6 +2119,12 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         page = (STATIC / "index.html").read_text(encoding="utf-8")
         page = page.replace('="/static/', f'="/v/{static_version()}/')
         return Response(page, media_type="text/html", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/sw.js")
+    async def service_worker():
+        """The service worker (static/sw.js), from the top so it serves the whole app: phone
+        notifications, and a page that says so when the app can't be reached."""
+        return FileResponse(STATIC / "sw.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"})
 
     app.mount("/v/{version}", StaticFiles(directory=STATIC), name="versioned")
     app.mount("/static", StaticFiles(directory=STATIC), name="static")

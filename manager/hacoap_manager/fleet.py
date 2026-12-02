@@ -413,14 +413,19 @@ def image_status(device, release):
     return "current" if device["image_hash"] == release["hash"] else "outdated"
 
 
-def device_health(db, device, release, now=None, target=None):
+def device_health(db, device, release, now=None, target=None, weather=None):
     """The image status, the battery forecast and the watering forecast ('target': the device's
-    watering target; its water_target when it's described)."""
+    watering target; its water_target when it's described), with the coming days' weather when
+    'weather' (weather.WeatherService) finds the plant's drying goes with it."""
     now = now or time.time()
     readings = db.readings(device["device_id"], since=now - FORECAST_WINDOW_DAYS * DAY)
     target = target if target is not None else device.get("water_target")
     return {"image_status": image_status(device, release), "battery_forecast": battery_forecast(readings),
-            "water_forecast": water_forecast(readings, target, now)}
+            "water_forecast": with_weather(weather, device["device_id"], readings, water_forecast(readings, target, now), now)}
+
+
+def with_weather(weather, device_id, readings, forecast, now):
+    return weather.adjust(device_id, readings, forecast, now) if weather is not None else forecast
 
 
 def weak_links(topology):
@@ -470,7 +475,7 @@ def trends(db, inventory, days=7, now=None):
     return {"online": count(reported), "needs_water": count(dry), "low_battery": count(low), "weak_links": count(weak)}
 
 
-def wall(db, inventory, now=None):
+def wall(db, inventory, now=None, weather=None):
     """The wall display: every plant with its photo, soil, target, forecasts and battery, and its
     care tasks; the ones that need water first, then the soonest to."""
     now = now or time.time()
@@ -487,7 +492,8 @@ def wall(db, inventory, now=None):
                        "last_seen": device["last_seen"], "tank": device.get("tank"),
                        "watering_missed": device.get("watering_missed", False),
                        "waters_itself": waters_itself(device), "care": care.get(device["device_id"], []),
-                       "water_forecast": water_forecast(readings, device["water_target"], now),
+                       "water_forecast": with_weather(weather, device["device_id"], readings,
+                                                      water_forecast(readings, device["water_target"], now), now),
                        "battery_forecast": battery_forecast(readings)})
     soon = lambda p: (p["water_forecast"] or {}).get("days")  # noqa: E731
     plants.sort(key=lambda p: (not p["needs_water"], soon(p) is None, soon(p) or 0, p["name"].lower()))
@@ -560,7 +566,7 @@ def restarts(db, names, days=7):
     return sorted(by_device.values(), key=lambda e: (-e["bad"], -e["count"]))
 
 
-def dashboard(db, inventory, topology):
+def dashboard(db, inventory, topology, weather=None):
     devices = inventory.devices()
     release = db.release_image()
     images = {i["hash"]: i for i in db.images()}
@@ -568,7 +574,7 @@ def dashboard(db, inventory, topology):
     outdated, unknown, low, offline, dry, soon = [], [], [], [], [], []
     names_of = {d["device_id"]: display_name(d) for d in devices}
     for device in devices:
-        health = device_health(db, device, release)
+        health = device_health(db, device, release, weather=weather)
         entry = {"device_id": device["device_id"], **names(device),
                  "battery": device["battery"], "last_seen": device["last_seen"], "online": device["online"],
                  "image_version": device["image_version"], "image_hash": device["image_hash"],

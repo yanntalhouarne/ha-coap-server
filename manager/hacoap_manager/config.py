@@ -49,6 +49,10 @@ class Settings:
     backup_copy_dir: str = ""       # a folder each daily backup is also copied to (a NAS share, a USB disk), or ''
     home_assistant_url: str = ""    # such as http://homeassistant.local:8123, to import its history
     away_until: float = 0.0         # away until then (a time): the plants are checked for it (0: not away)
+    # Where the plants are, for the weather (weather.py, Open-Meteo): '' for no weather
+    weather_place: str = ""
+    weather_latitude: float = 0.0   # rounded to 2 decimals (about 1 km): all that's sent
+    weather_longitude: float = 0.0
 
     def link_settings(self):
         return LinkSettings(udp_port=self.smp_port, udp_mtu=self.udp_mtu, serial_buffer=self.serial_buffer,

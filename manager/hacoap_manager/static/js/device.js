@@ -1,6 +1,6 @@
 // A device's page: status, firmware, controls, form, charts, plant photos and presets.
 
-import { ago, api, busy, h, notify, onUsb, pct, photoUrl, powerText, shortHash, state, svg, when } from './core.js';
+import { ago, api, busy, h, notify, onUsb, pct, photoUrl, powerText, shortHash, state, svg, when, withKey } from './core.js';
 import { daysText, renderDeviceDrain } from './dashboard.js';
 import { detailsTable, waterIn } from './network.js';
 import { bootKeyBadge, deviceName, devicePath, deviceTags, otherName, pingDevice, refreshDevice, removeDevice, runDoctor, showSlots, soilGauge } from './devices.js';
@@ -11,6 +11,7 @@ import { loadDeviceTimeline } from './timeline.js';
 import { countTo, pumping, showPumping, startPumping, waitForBoard } from './motion.js';
 import { renderWatering } from './watering.js';
 import { renderGrafanaCard } from './grafana.js';
+import { dryingAndWeather } from './weather.js';
 
 // ------------------------------------------------------------------ one device
 
@@ -43,7 +44,7 @@ if ('IntersectionObserver' in window) {
 }
 
 // range: the period the charts zoom into (null: all of it); compare: other devices drawn on them
-export const devicePage = { id: null, details: null, range: null, compare: [] };
+export const devicePage = { id: null, details: null, range: null, compare: [], weather: null, drying: null };
 const COMPARE_COLORS = ['var(--t-magenta)', 'var(--t-yellow)', 'var(--t-text-secondary)'];
 const compareDays = () => document.getElementById('device-days').value;
 
@@ -62,6 +63,12 @@ export async function loadDevicePage(id) {
     return;
   }
   devicePage.details = details;
+  // The weather over the same days, and how its drying goes with it (Settings → Weather)
+  const since = Date.now() / 1000 - Number(days) * 86400;
+  devicePage.weather = await api('GET', withKey(`/api/weather?since=${Math.floor(since)}&until=${Math.ceil(Date.now() / 1000)}`),
+    undefined, { quiet: true }).catch(() => null);
+  devicePage.drying = devicePage.weather && devicePage.weather.enabled
+    ? await api('GET', withKey(`/api/devices/${encodeURIComponent(id)}/weather`), undefined, { quiet: true }).catch(() => null) : null;
   // The plants compared, over the same days
   devicePage.compare = await Promise.all(devicePage.compare.map(async (c) => ({ ...c,
     readings: (await api('GET', `/api/devices/${encodeURIComponent(c.device_id)}/details?days=${days}`, undefined, { quiet: true })
@@ -369,11 +376,17 @@ export function renderDeviceCharts(details) {
   // Its silent pings: the answers' round trip, each one it didn't answer a red marker
   const trips = details.round_trips || [];
   const lost = trips.filter((p) => p.ms === null).map((p) => ({ t: p.time, kind: 'lost', text: 'no answer to a silent ping' }));
+  // The weather outside: its temperature next to the board's, the sunshine behind the soil's line
+  const hours = (devicePage.weather && devicePage.weather.enabled && devicePage.weather.hours) || [];
+  const inRange = r.length ? hours.filter(([t]) => t >= r[0].t - 3600 && t <= r[r.length - 1].t) : [];
+  const outside = inRange.filter(([, temp]) => temp !== null).map(([t, temp]) => ({ t, v: Math.round(temp * 10) / 10 }));
+  const sun = inRange.map(([t, , , radiation]) => ({ t0: t, t1: t + 3600, v: (radiation || 0) / 600 }));
+  const outsideLine = outside.length ? [{ name: 'Outside', color: 'var(--t-text-muted)', points: outside }] : [];
   const charts = [
     lineChart('Battery', pick('battery'), { unit: ' %', min: 0, max: 100, color: 'var(--t-green)', events: [...updates, ...restarts], overlays: others('battery'), name, ...zoom }),
-    lineChart('Soil moisture', pick('soil_moisture'), { unit: ' %', min: 0, max: 100, color: 'var(--t-cyan)', events: pumps, overlays: others('soil_moisture'), name, ...zoom }),
+    lineChart('Soil moisture', pick('soil_moisture'), { unit: ' %', min: 0, max: 100, color: 'var(--t-cyan)', events: pumps, overlays: others('soil_moisture'), name, shade: sun, ...zoom }),
     lineChart('Air humidity', pick('air_humidity'), { unit: ' %', min: 0, max: 100, color: 'var(--t-blue)', overlays: others('air_humidity'), name, ...zoom }),
-    lineChart('Temperature', pick('temperature'), { unit: ' °C', color: 'var(--t-orange)', overlays: others('temperature'), name, ...zoom }),
+    lineChart('Temperature', pick('temperature'), { unit: ' °C', color: 'var(--t-orange)', overlays: [...others('temperature'), ...outsideLine], name, ...zoom }),
     margins.length
       ? lineChart('Link to its parent', margins.map((l) => ({ t: l.time, v: l.link_margin })), { unit: ' dB', min: 0, color: 'var(--t-magenta)', step: true, events: [...moves, ...updates], name, ...zoom })
       : lineChart('Link quality to its parent', links.map((l) => ({ t: l.time, v: l.link_quality })), { min: 0, max: 3, color: 'var(--t-magenta)', step: true, events: [...moves, ...updates], name, ...zoom }),
@@ -388,13 +401,16 @@ export function renderDeviceCharts(details) {
     h('span', { class: 'legend-event event-update' }), 'update ', h('span', { class: 'legend-event event-failed' }), 'failed update ',
     h('span', { class: 'legend-event event-pump' }), 'pump run (from the app) ', h('span', { class: 'legend-event event-parent' }),
     'parent change ', h('span', { class: 'legend-event event-restart' }), 'restart',
-    trips.length ? [' ', h('span', { class: 'legend-event event-lost' }), 'no answer to a ping'] : null, '. Point at one for details.');
+    trips.length ? [' ', h('span', { class: 'legend-event event-lost' }), 'no answer to a ping'] : null, '. Point at one for details.',
+    sun.length ? [' Weather: ', h('span', { class: 'legend-sun' }), 'sunshine (behind the soil), ',
+      h('span', { class: 'legend-line dashed', style: '--line: var(--t-text-muted)' }), 'temperature outside.'] : null);
   const compared = devicePage.compare.length ? h('div', { class: 'chart-legend small text-body-secondary mt-1' }, 'Compared: ',
     h('span', { class: 'legend-line' }), `${name} (solid) `, ...devicePage.compare.flatMap((c, i) =>
       [h('span', { class: 'legend-line dashed', style: `--line: ${COMPARE_COLORS[i]}` }), `${c.name} `])) : null;
   const help = h('div', { class: 'small text-body-secondary mt-1' }, 'Point at a chart to read its values; drag across one to zoom into a period.');
   document.getElementById('device-charts').replaceChildren(...[h('div', { class: 'charts' }, charts), legend, compared, help,
-    parents.length ? h('div', { class: 'small text-body-secondary mt-1' }, `Parents in this period: ${parents.join(', ')}`) : null].filter(Boolean));
+    parents.length ? h('div', { class: 'small text-body-secondary mt-1' }, `Parents in this period: ${parents.join(', ')}`) : null,
+    dryingAndWeather(devicePage.drying)].filter(Boolean));
   renderDeviceDrain(details.drain || []);
 }
 
@@ -521,7 +537,10 @@ export function renderDevicePhoto(device) {
     device.plant ? h('div', { class: 'fw-bold' }, device.plant) : null,
     h('div', { class: `small mt-1 ${device.needs_water ? 'text-warning' : 'text-body-secondary'}` }, water),
     forecast && !device.needs_water && forecast.days !== null ? h('div', { class: 'small text-body-secondary' },
-      `It dries about ${forecast.per_day.toFixed(1)} % a day: it will need water ${waterIn(forecast)}.`) : null,
+      forecast.weather
+        ? `It dries about ${forecast.per_day.toFixed(1)} % a day, faster ${forecast.weather.words}: with the coming days' weather, `
+          + `it will need water ${waterIn(forecast)} (${waterIn({ days: forecast.plain_days })} at its recent rate).`
+        : `It dries about ${forecast.per_day.toFixed(1)} % a day: it will need water ${waterIn(forecast)}.`) : null,
     effect ? h('div', { class: 'small text-body-secondary' }, `A pump run${effect.seconds ? ` of ${effect.seconds} s` : ''} ` +
       `raises its soil by about ${Math.round(effect.rise)} % (from ${effect.runs} run${effect.runs > 1 ? 's' : ''} started here).`) : null,
     h('div', { class: 'd-flex flex-wrap gap-2 mt-2' }, choose,

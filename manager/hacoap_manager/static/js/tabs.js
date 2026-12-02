@@ -6,6 +6,8 @@ import { loadBuildsTab } from './builds.js';
 import { loadCoapTab } from './coap.js';
 import { loadBorderRouter } from './borderrouter.js';
 import { loadConsole } from './console.js';
+import { loadPush } from './phone.js';
+import { loadWeather } from './weather.js';
 import { loadDashboard } from './dashboard.js';
 import { loadDevicePage } from './device.js';
 import { loadGraph } from './graphs.js';
@@ -66,7 +68,7 @@ export function showTab(route) {
   if (tab === 'network') {
     loadNetwork().then(() => setNetworkView(['mesh', 'tree', 'floorplan'].includes(rest[0]) ? rest[0] : net.view || 'mesh'), () => {});
   }
-  if (name === 'settings') { loadSettings(); loadBackups(); loadStorage().catch(() => {}); loadAutostart().catch(() => {}); loadHomeAssistant().catch(() => {}); loadRemoteAccess().catch(() => {}); renderSimulatedCount(); }
+  if (name === 'settings') { loadSettings(); loadBackups(); loadStorage().catch(() => {}); loadAutostart().catch(() => {}); loadHomeAssistant().catch(() => {}); loadRemoteAccess().catch(() => {}); loadPush().catch(() => {}); loadWeather().catch(() => {}); renderSimulatedCount(); }
 }
 
 for (const link of document.querySelectorAll('#tabs a[data-tab]')) {

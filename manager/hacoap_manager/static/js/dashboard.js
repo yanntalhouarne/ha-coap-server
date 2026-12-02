@@ -8,6 +8,7 @@ import { runOnTab } from './palette.js';
 import { waterIn } from './network.js';
 import { countTo, startPumping, waitForBoard } from './motion.js';
 import { byWhom } from './timeline.js';
+import { pushOnHere } from './phone.js';
 
 // ------------------------------------------------------------------ dashboard
 
@@ -283,7 +284,7 @@ export function onAlert(alert) {
     const text = batch.length === 1 ? batch[0].message
       : `${batch.length} new alerts: ${batch.slice(0, 3).map((a) => a.message).join('; ')}${batch.length > 3 ? '…' : ''}`;
     notify(text, 'warning', 10000);
-    if (notificationsOn()) {
+    if (notificationsOn() && !pushOnHere()) {  // a phone that gets the app's pushes: those show it
       try {
         new Notification('ha-coap', { body: text, icon: '/static/icon.svg', tag: batch.length === 1 ? batch[0].key : 'hacoap-alerts' });
       } catch (error) { /* not shown */ }

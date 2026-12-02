@@ -307,57 +307,85 @@ class RemoteAccess:
 
 class RemoteListener:
     """Serves the app on the addresses RemoteAccess gives (the main server keeps 127.0.0.1),
-    started, changed and stopped while the app runs."""
+    started, changed and stopped while the app runs: plain HTTP on the app's port, and HTTPS on
+    the next one when 'certificates' (tls.Certificates) is given (a phone installs the app from
+    there)."""
 
-    def __init__(self, app, port):
+    def __init__(self, app, port, certificates=None):
         self.app = app
         self.port = port
+        self.certificates = certificates
+        self.https_port = port + 1 if certificates is not None else None
         self.listening = []
-        self._server = None
-        self._task = None
-        self._sockets = []
+        self.secure = []  # the addresses HTTPS listens on
+        self._servers = []  # (server, task, sockets)
 
-    async def apply(self, addresses):
-        addresses = sorted(set(addresses))
-        if addresses == self.listening:
-            return
-        await self.stop()
+    @staticmethod
+    def _bind(addresses, port):
         sockets = []
         for address in addresses:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             try:
                 if os.name != "nt":
                     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                sock.bind((address, self.port))
+                sock.bind((address, port))
                 sock.listen(100)
                 sock.setblocking(False)
             except OSError as exc:
-                log.warning("can't listen on %s:%d: %s", address, self.port, exc)
+                log.warning("can't listen on %s:%d: %s", address, port, exc)
                 sock.close()
                 continue
             sockets.append(sock)
-        if not sockets:
-            return
+        return sockets
+
+    async def _serve(self, sockets, **tls):
         import uvicorn
 
-        config = uvicorn.Config(self.app, lifespan="off", log_level="warning", timeout_graceful_shutdown=2)
+        config = uvicorn.Config(self.app, lifespan="off", log_level="warning", timeout_graceful_shutdown=2, **tls)
         config.load()
         server = uvicorn.Server(config)
         server.lifespan = config.lifespan_class(config)
         await server.startup(sockets=sockets)
-        self._server, self._sockets = server, sockets
-        self._task = asyncio.create_task(server.main_loop())
+        self._servers.append((server, asyncio.create_task(server.main_loop()), sockets))
+
+    async def apply(self, addresses):
+        addresses = sorted(set(addresses))
+        renewed = False
+        if self.certificates is not None and addresses:
+            try:
+                renewed = await asyncio.to_thread(self.certificates.ensure, addresses)
+            except Exception:  # noqa: BLE001 - plain HTTP still works
+                log.exception("the HTTPS certificate")
+        if addresses == self.listening and not renewed:
+            return
+        await self.stop()
+        sockets = self._bind(addresses, self.port)
+        if not sockets:
+            return
+        await self._serve(sockets)
         self.listening = [s.getsockname()[0] for s in sockets]
-        log.info("other devices can open the app at %s", ", ".join(f"http://{a}:{self.port}/" for a in self.listening))
+        urls = [f"http://{a}:{self.port}/" for a in self.listening]
+        if self.certificates is not None and self.certificates.cert_file.exists():
+            secure = self._bind(self.listening, self.https_port)
+            if secure:
+                try:
+                    await self._serve(secure, ssl_certfile=str(self.certificates.cert_file),
+                                      ssl_keyfile=str(self.certificates.key_file))
+                    self.secure = [s.getsockname()[0] for s in secure]
+                    urls += [f"https://{a}:{self.https_port}/" for a in self.secure]
+                except Exception:  # noqa: BLE001 - a broken certificate file: plain HTTP only
+                    log.exception("can't serve HTTPS")
+                    for sock in secure:
+                        sock.close()
+        log.info("other devices can open the app at %s", ", ".join(urls))
 
     async def stop(self):
-        if self._server is None:
-            return
-        self._server.should_exit = True
-        with contextlib.suppress(Exception):
-            await self._task
-        with contextlib.suppress(Exception):
-            await self._server.shutdown(sockets=self._sockets)
-        for sock in self._sockets:
-            sock.close()
-        self._server, self._task, self._sockets, self.listening = None, None, [], []
+        for server, task, sockets in self._servers:
+            server.should_exit = True
+            with contextlib.suppress(Exception):
+                await task
+            with contextlib.suppress(Exception):
+                await server.shutdown(sockets=sockets)
+            for sock in sockets:
+                sock.close()
+        self._servers, self.listening, self.secure = [], [], []
