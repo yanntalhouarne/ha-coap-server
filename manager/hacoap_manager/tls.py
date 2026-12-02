@@ -49,7 +49,13 @@ def _write_private(path, data):
 def _host_label():
     """This computer's name as one label ("hacoap"), or '' when it isn't a usable DNS name."""
     name = socket.gethostname().split(".")[0].lower()
-    return name if name and all(c.isalnum() or c == "-" for c in name) and not name.startswith("-") else ""
+    valid = name and len(name) <= 63 and all(c.isalnum() or c == "-" for c in name) and not name.startswith("-")
+    return name if valid else ""
+
+
+def _common_name(text, fallback):
+    """A certificate's common name: at most 64 characters (a long computer name: the fallback)."""
+    return text if len(text) <= 64 else fallback
 
 
 class Certificates:
@@ -83,7 +89,7 @@ class Certificates:
         self.folder.mkdir(parents=True, exist_ok=True)
         key = ec.generate_private_key(ec.SECP256R1())
         host = _host_label()
-        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"{CA_NAME}{f' ({host})' if host else ''}"),
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, _common_name(f"{CA_NAME}{f' ({host})' if host else ''}", CA_NAME)),
                           x509.NameAttribute(NameOID.ORGANIZATION_NAME, CA_NAME)])
         now = self._now()
         domains = list(PERMITTED_DOMAINS) + ([host] if host and host not in PERMITTED_DOMAINS else [])
@@ -162,7 +168,7 @@ class Certificates:
         unique_ips = list({str(ip.value): ip for ip in ips}.values())
         now = self._now()
         cert = (x509.CertificateBuilder()
-                .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"{host or 'ha-coap'} fleet manager")]))
+                .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, _common_name(f"{host or 'ha-coap'} fleet manager", "ha-coap fleet manager"))]))
                 .issuer_name(ca_cert.subject).public_key(key.public_key()).serial_number(x509.random_serial_number())
                 .not_valid_before(now - datetime.timedelta(hours=1)).not_valid_after(now + datetime.timedelta(days=SERVER_DAYS))
                 .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)

@@ -66,6 +66,15 @@ def test_the_server_certificate_is_renewed_before_it_expires(tmp_path):
     assert certs.ensure(["192.168.50.178"]) is True
 
 
+@pytest.mark.parametrize("host", ["Mac-1764706532917.local", "a" * 70, "my_pc"])
+def test_any_computer_name(tmp_path, monkeypatch, host):
+    """A long computer name (a CI runner's) or one that isn't a DNS name: certificates all the same."""
+    monkeypatch.setattr(tls.socket, "gethostname", lambda: host)
+    certs = tls.Certificates(tmp_path)
+    assert certs.ensure(["192.168.50.178"]) is True
+    assert len(certs.describe()["name"]) <= 64
+
+
 def test_a_python_client_trusting_the_authority_accepts_the_certificate(tmp_path):
     """A real TLS handshake: a client that trusts only the authority, to the server's address."""
     certs = tls.Certificates(tmp_path)
