@@ -102,8 +102,19 @@ async def test_boards_are_named_and_parent_changes_logged(service, border):
     state = await service.refresh()
     assert by_rloc(state["topology"])["0x7c05"]["name"] == "basil"
     assert state["events"][0]["message"] == "basil: parent changed from 0x5000 to 0x7c00"
+    assert state["events"][0]["why"] is None   # its link: no update, restart or router gone before
     # It's kept for the next start
     assert service.last()["nodes"]
+
+    # Its router goes away (unplugged): basil's change is put down to that
+    net["routers"] = [r for r in net["routers"] if r["rloc16"] != 0x7c00]
+    net["router_links"] = [l for l in net["router_links"] if 0x7c00 not in l[:2]] if net.get("router_links") else []
+    child.update(parent=0x5000, rloc16=0x5009)
+    state = await service.refresh()
+    change = next(e for e in state["events"] if "parent changed" in e["message"])
+    assert change["message"] == "basil: parent changed from 0x7c00 to 0x5000 (its router went away)"
+    assert change["why"] == "router"
+    assert any(e["message"] == "hub went away (it was the router of basil)" for e in state["events"])
 
 
 async def test_refresh_needs_an_address(service):

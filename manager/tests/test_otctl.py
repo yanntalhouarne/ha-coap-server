@@ -160,6 +160,20 @@ def test_topology():
     assert len(queries) == 1 and queries[0][2] == "ff03::2" and "9" in queries[0]
 
 
+def test_the_border_routers_own_row_with_a_blank_address():
+    # Newer OpenThread (Dec 2026) lists the border router in its own router table with a blank
+    # address: still one node for it, with its links, not a second "router 0x4000" on its own
+    outputs = dict(OUTPUTS)
+    outputs[("router", "table")] = ROUTER_TABLE.replace(
+        "|   0 | 523194ec3f32d36f |    0 |", "|   0 | 0000000000000000 |    0 |")
+    assert "0000000000000000" in outputs[("router", "table")]
+    topology = CliBorderRouter("otbr", run=fake_ot_ctl(outputs)).topology().as_dict()
+    at_4000 = [n for n in topology["nodes"] if n["rloc16_hex"] == "0x4000"]
+    assert len(at_4000) == 1 and at_4000[0]["border_router"] and at_4000[0]["id"] == "523194ec3f32d36f"
+    assert all(n["id"] != "0000000000000000" for n in topology["nodes"])
+    assert len([l for l in topology["links"] if l["kind"] == "mesh"]) == 1
+
+
 def test_a_router_that_does_not_answer():
     outputs = dict(OUTPUTS)
     outputs[("networkdiagnostic", "get", "ff03::2", "0", "1", "2", "5", "8", "9", "16")] = \
@@ -273,3 +287,16 @@ def test_signal_history_is_hourly_per_board():
     assert set(history) == {"aa", "cc"}
     assert [value for _, value in history["aa"]] == [25.0, 15]
     assert [value for _, value in history["cc"]] == [28]
+
+
+def test_a_link_reported_by_both_routers_keeps_both_sides():
+    """Each router says how well it hears the other: the second one's view is kept apart (the
+    map's two-way view), not mixed into the first one's."""
+    from hacoap_manager.otbr import Topology
+    topology = Topology("test")
+    topology.add_link("r1", "r2", "mesh", link_margin=30, average_rssi=-70)
+    topology.add_link("r2", "r1", "mesh", link_margin=12, average_rssi=-88, link_quality_in=1, link_quality_out=3)
+    [link] = topology.links
+    assert (link["link_margin"], link["link_margin_back"]) == (30, 12)
+    assert (link["average_rssi"], link["average_rssi_back"]) == (-70, -88)
+    assert (link["link_quality_in"], link["link_quality_out"]) == (3, 1)  # r2's in (r2 hears r1) is r1's out

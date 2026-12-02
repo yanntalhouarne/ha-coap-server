@@ -27,6 +27,17 @@ def test_parse_data_reads_a_signed_temperature():
         coap.parse_data(b"\x01")
 
 
+def test_readings_not_taken_are_unknown_not_zero():
+    """Newer firmware sends 255 for a percentage it couldn't read, -128 for the temperature."""
+    assert coap.parse_data(bytes([42, 255, 255, 128])) == coap.SensorData(42, None, None, None)
+    assert coap.parse_data(bytes([0, 0, 0, 0])) == coap.SensorData(0, 0, 0, 0)  # older firmware: 0 is 0
+    header = coap.HISTORY_HEADER.pack(1, 2, coap.HISTORY_ENTRY.size, 3, 100, 7, 9)
+    payload = header + coap.HISTORY_ENTRY.pack(40, 255, 87, 55, -128, 0) + coap.HISTORY_ENTRY.pack(50, 41, 255, 56, 21, 0)
+    first, second = coap.parse_history(payload).samples
+    assert (first.soil_moisture, first.battery, first.temperature) == (None, 87, None)
+    assert (second.soil_moisture, second.battery, second.temperature) == (41, None, 21)
+
+
 def test_parse_info():
     assert coap.parse_info(b"abc1234,v2.0,1a2b3c4d\0") == coap.DeviceInfo("abc1234", "v2.0", "1a2b3c4d")
     with pytest.raises(coap.CoapError):

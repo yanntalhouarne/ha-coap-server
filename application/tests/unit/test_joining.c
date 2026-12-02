@@ -20,10 +20,36 @@ bool srp_unregister(otInstance *instance)
 	return fake_registered;
 }
 
+/* ---------------------------------------------------------------- fake buzzer and settings */
+
+static int not_joined_sounds;
+static enum device_forgot noted_reason;
+static int notes;
+
+bool buzzer_play(enum buzzer_sound sound)
+{
+	if (sound == BUZZER_NOT_JOINED)
+	{
+		not_joined_sounds++;
+	}
+	return true;
+}
+
+int device_settings_note_forgot(enum device_forgot reason)
+{
+	noted_reason = reason;
+	notes++;
+	return 0;
+}
+
 static void reset_module(void)
 {
 	attempts = 0;
 	unregistering = false;
+	told = false;
+	not_joined_sounds = 0;
+	noted_reason = FORGOT_NONE;
+	notes = 0;
 	fake_registered = false;
 	unregisters = 0;
 	retry_work.scheduled = false;
@@ -84,6 +110,24 @@ static void test_tries_slow_down_after_a_while(void)
 	fake_uptime_ms = (int64_t)CONFIG_HACOAP_JOIN_RETRY_FAST_FOR_S * 1000 + 1;
 	fake_dwork_run(&retry_work);
 	CHECK_EQ(retry_work.delay_ms, (int64_t)CONFIG_HACOAP_JOIN_RETRY_SLOW_S * 1000);
+	/* Still none after an hour: seldom, to spare the battery */
+	fake_uptime_ms = (int64_t)CONFIG_HACOAP_JOIN_RETRY_SLOWEST_AFTER_S * 1000 + 1;
+	fake_dwork_run(&retry_work);
+	CHECK_EQ(retry_work.delay_ms, (int64_t)CONFIG_HACOAP_JOIN_RETRY_SLOWEST_S * 1000);
+	fake_uptime_ms = 0;
+}
+
+static void test_no_network_after_the_first_tries_beeps_once(void)
+{
+	reset_module();
+	joining_start();
+	fake_dwork_run(&retry_work);
+	CHECK_EQ(not_joined_sounds, 0); // still the first, frequent tries
+	fake_uptime_ms = (int64_t)CONFIG_HACOAP_JOIN_RETRY_FAST_FOR_S * 1000 + 1;
+	fake_dwork_run(&retry_work);
+	fake_dwork_run(&retry_work);
+	CHECK_EQ(not_joined_sounds, 1); // once
+	fake_uptime_ms = 0;
 }
 
 static void test_a_joiner_that_cant_start_is_tried_again(void)
@@ -105,7 +149,9 @@ static void test_forgetting_erases_the_network_but_not_the_srp_key(void)
 					    OT_SETTINGS_KEY_SRP_CLIENT_INFO};
 
 	reset_module();
-	joining_forget(1000);
+	joining_forget(1000, FORGOT_REQUEST);
+	CHECK_EQ(notes, 1); // why, noted first: reported once it joined again
+	CHECK_EQ(noted_reason, FORGOT_REQUEST);
 	CHECK(forget_work.scheduled);
 	CHECK_EQ(forget_work.delay_ms, 1000);
 	CHECK_EQ(fake_reboots, 0); // not before the answer went out
@@ -127,7 +173,7 @@ static void test_a_registered_board_unregisters_first(void)
 {
 	reset_module();
 	fake_registered = true;
-	joining_forget(1000);
+	joining_forget(1000, FORGOT_BUTTON);
 	fake_dwork_run(&forget_work);
 	CHECK_EQ(unregisters, 1);
 	CHECK_EQ(fake_reboots, 0); // the removal goes out first
@@ -146,6 +192,7 @@ int main(void)
 	RUN_TEST(test_a_device_with_a_network_doesnt_join);
 	RUN_TEST(test_it_tries_again_until_it_joins);
 	RUN_TEST(test_tries_slow_down_after_a_while);
+	RUN_TEST(test_no_network_after_the_first_tries_beeps_once);
 	RUN_TEST(test_a_joiner_that_cant_start_is_tried_again);
 	RUN_TEST(test_forgetting_erases_the_network_but_not_the_srp_key);
 	RUN_TEST(test_a_registered_board_unregisters_first);

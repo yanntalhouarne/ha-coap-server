@@ -1,7 +1,8 @@
 """Alerts: a device that stopped answering, a low battery, a plant that needs water, a failed
 update, a board that crashed (or was restarted by its watchdog), the border router down (or its
 radio unplugged, or off the Thread network), every board silent at once, a board whose link
-stays weak for hours, one that keeps changing routers, one that answers but stopped sampling, and a router
+stays weak for hours, one that keeps changing routers, one that answers but stopped sampling, a sensor
+that doesn't measure (its battery at 0 % while it runs, its soil stuck at 0 or 100 %), and a router
 boards went through that went away (unplugged, or its PC asleep). They're raised when
 the condition starts and cleared when it ends (or dismissed), and each new one is sent to the
 page, which can show it as a browser notification.
@@ -11,13 +12,15 @@ an alert follows a rename."""
 
 import time
 
-from . import fleet
+from . import coap, fleet
 from .naming import display_name
 from .inventory import reset_text
+from .network import change_reasons
 
 NAME = "{name}"
 
-# Alerts about something that happened, rather than a state: they stay until dismissed.
+# Alerts about something that happened, rather than a state: they stay until dismissed (a failed
+# update also until a later one of that board succeeds, or it's flashed over SWD).
 EVENTS = ("update", "restart")
 
 WEAK_HOURS = 3        # a board's link weak in every network reading of the last this many hours: an alert...
@@ -25,6 +28,39 @@ WEAK_READINGS = 3     # ...from this many readings
 SWITCHES = 3          # a board that changed routers this many times in the last day: an alert
 SWITCH_HOURS = 24
 NOT_SAMPLING_S = 2 * 3600  # a board that answers but took no sample for this long: an alert
+FLASH_QUIET_S = 30 * 60  # a board's restarts this soon after it was flashed over SWD aren't alerts
+STUCK_HOURS = 12      # a sensor whose readings sat at the end of its scale this long...
+STUCK_READINGS = 12   # ...in this many readings or more: it isn't measuring
+
+# The sensors a board says it couldn't read ('diag' failed, newer firmware): what that leaves unknown
+FAILED_SENSORS = ((coap.SENSOR_FUEL_GAUGE, "fuel gauge", "battery level"), (coap.SENSOR_SOIL, "soil sensor", "soil moisture"),
+                  (coap.SENSOR_AIR, "air sensor", "air humidity and temperature"))
+
+
+def failed_sensors(device):
+    """[(sensor, what it leaves unknown)] the board couldn't read at its last sample, while it answers."""
+    failed = device.get("sensors_failed") or 0
+    return [(name, what) for bit, name, what in FAILED_SENSORS if failed & bit] if device.get("online") else []
+
+
+def _and(words):
+    return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
+
+
+def stuck_sensors(readings):
+    """Which of a board's sensors don't measure, from its readings of the last STUCK_HOURS (STUCK_READINGS
+    or more): {"battery": True} when its battery read 0 % in every one while it ran on its battery (a
+    flat battery stops the board long before that), {"soil": value} when its soil read the same 0 or
+    100 % in every one (a sensor unplugged, or out of the soil: real soil moves a little)."""
+    if len(readings) < STUCK_READINGS:
+        return {}
+    found = {}
+    if all(r["battery"] == 0 and r.get("power", "battery") in ("battery", "") for r in readings):
+        found["battery"] = True
+    soils = {r["soil_moisture"] for r in readings}
+    if len(soils) == 1 and soils <= {0, 100}:
+        found["soil"] = soils.pop()
+    return found
 
 
 def _nth(n):
@@ -77,12 +113,30 @@ class AlertService:
             self.border_router = confirmed
             self.scan()
 
+    def forget_border_router(self, prefix):
+        """Drops the border router's problems whose key starts with 'prefix' (fixed just now), its
+        others kept."""
+        self.border_router = {k: v for k, v in self.border_router.items() if not k.startswith(prefix)}
+        self._seen_once = {k: v for k, v in self._seen_once.items() if not k.startswith(prefix)}
+        self.scan()
+
     def conditions(self):
         """What's wrong now: {key: (kind, device_id, message)}."""
         found = {}
         devices = self.inventory.devices()
+        ids = {d["device_id"] for d in devices}
         for key, message in self.border_router.items():
-            found[key] = ("border-router", "", message)
+            host = key[len("srp-dup:"):] if key.startswith("srp-dup:") else None
+            device_id = host[len("ha-coap-"):] if host and host.startswith("ha-coap-") else ""
+            if host and device_id in ids:
+                # About one board: on its page, by its name
+                found[key] = ("network", device_id, f"{NAME} can't register its name ({host}): the border router holds it "
+                                                    f"for the key the board had before (its settings were erased). It "
+                                                    f"answers at its address meanwhile, but can't be found by name. "
+                                                    f"Restart the border router's name registry (the button): every "
+                                                    f"board registers its name again within a minute")
+            else:
+                found[key] = ("border-router", "", message)
         for key, (kind, message) in self.problems.items():
             found[key] = (kind, "", message)
         # Every board silent together: the network, not the boards (a single board's is its own alert)
@@ -98,8 +152,10 @@ class AlertService:
                                                               f"through it. Is it unplugged, or is its computer asleep?{often}")
         now = time.time()
         switches = {}
-        for event in self.db.network_events_between(now - SWITCH_HOURS * 3600, now + 1):
-            if "parent changed" in event["message"]:
+        events = self.db.network_events_between(now - SWITCH_HOURS * 3600, now + 1)
+        explained = change_reasons(self.db, events)   # after an update, a restart, a router gone: not the board's link
+        for event in events:
+            if "parent changed" in event["message"] and event["id"] not in explained:
                 switches[event["device_id"]] = switches.get(event["device_id"], 0) + 1
         for device in devices:
             device_id = device["device_id"]
@@ -107,6 +163,9 @@ class AlertService:
                 found[f"weak-link:{device_id}"] = ("network", device_id,
                                                    f"{NAME}'s link to its router has been weak for {WEAK_HOURS} hours: "
                                                    f"move it closer to a router, or add a router between them")
+            one_sided = device.get("one_sided")
+            if one_sided and device["online"]:
+                found[f"one-sided:{device_id}"] = ("network", device_id, self._one_sided_text(one_sided))
             last_sample = device.get("last_sample")
             if device["online"] and last_sample and now - last_sample > NOT_SAMPLING_S:
                 # Its readings are its last sample's, over and over (the Boot probe firmware of Nov 2026
@@ -122,7 +181,29 @@ class AlertService:
             # Only once the app has asked every device: at start, the last answers are old.
             if self.inventory.refreshed and not device["online"] and device["last_seen"] is not None:
                 found[f"offline:{device_id}"] = ("offline", device_id, f"{NAME} stopped answering")
-            if device["battery"] is not None and device["battery"] <= fleet.LOW_BATTERY and not fleet.on_usb(device):
+            stuck = stuck_sensors(self.db.readings(device_id, now - STUCK_HOURS * 3600))
+            if stuck.get("battery"):
+                # Instead of a low battery: it isn't low, it isn't measured
+                found[f"gauge:{device_id}"] = ("sensor", device_id,
+                                               f"{NAME}'s battery has read 0 % for {STUCK_HOURS} hours while it kept "
+                                               f"running: its battery level isn't measured, so nothing can warn "
+                                               f"you before it runs flat. Is its battery wire loose?")
+            failed = failed_sensors(device)
+            if failed:
+                # Said by the board itself (newer firmware): no need to wait for readings that don't move
+                found[f"sensor-failed:{device_id}"] = ("sensor", device_id,
+                                                       f"{NAME} couldn't read its {_and([n for n, _ in failed])}: its "
+                                                       f"{_and([w for _, w in failed])} {'is' if len(failed) == 1 else 'are'} unknown. A loose "
+                                                       f"wire, or a sensor not fitted?")
+            if "soil" in stuck:
+                mv = f" (its sensor gives {device['soil_mv']} mV)" if device.get("soil_mv") is not None else ""
+                found[f"soil-stuck:{device_id}"] = ("sensor", device_id,
+                                                    f"{NAME}'s soil has read exactly {stuck['soil']} % for "
+                                                    f"{STUCK_HOURS} hours{mv}: is its sensor unplugged, or out "
+                                                    f"of the soil? If it is in, calibrate it (its page, Settings "
+                                                    f"on the board)")
+            if (device["battery"] is not None and device["battery"] <= fleet.LOW_BATTERY and not fleet.on_usb(device)
+                    and not stuck.get("battery")):
                 found[f"battery:{device_id}"] = ("battery", device_id,
                                                  f"{NAME}'s battery is low (under {fleet.LOW_BATTERY + 1} %)")
             if device["needs_water"]:
@@ -137,6 +218,25 @@ class AlertService:
                                                 f"{NAME}'s soil didn't rise after its last {fleet.NO_RISE_RUNS} waterings: "
                                                 f"its tank may be empty, or the tube out of the pot")
         return found
+
+    def _one_sided_text(self, link):
+        """The one-sided link alert: how each end hears the other, and what to do about it."""
+        topology = self.network.last() if self.network else None
+        border_router = ((topology or {}).get("border_router") or {}).get("rloc16", "")
+        ways = (f"{link['hears_db']} dB of margin one way, {link['heard_db']} dB the other" if "hears_db" in link
+                else f"link quality {link['hears_lq']} of 3 one way, {link['heard_lq']} the other")
+        if link["parent"] == border_router:
+            power = fleet.tx_power_text(getattr(self.settings, "border_router_tx_power", ""))
+            fix = (f"The border router is already at {power}: move it, or put a router closer" if power == "+8 dBm" else
+                   f"Raise the border router's transmit power to 8 (Settings, Border router transmit power; now {power}), "
+                   f"or put a router closer")
+            who = "the border router"
+        else:
+            fix = ("Raise that router's transmit power (a Thread CLI dongle: txpower 8 on its console), or put a "
+                   "router closer")
+            who = f"its router ({link['parent']})"
+        return (f"{NAME} hears {who} much less well than it's heard: {ways}. Messages to it get lost (updates stall, "
+                f"reads time out) while its own go through. {fix}")
 
     def _named(self, alert):
         """The alert with its device's current name in the message."""
@@ -159,6 +259,8 @@ class AlertService:
         for key in quiet - now.keys():
             self.db.end_quiet_alert(key)  # it ended: the next time, it's raised again
         cleared = [a for a in open_alerts if a["kind"] not in EVENTS and a["key"] not in now]
+        cleared += self._updated_since(open_alerts)
+        cleared += [a for a in self._older_update_alerts(open_alerts) if a not in cleared]
         for alert in cleared:
             self.db.clear_alert(alert["id"])
         for alert in new:
@@ -168,14 +270,62 @@ class AlertService:
         return new
 
     def update_failed(self, job_id, device_id, label, message):
+        """One alert per board: a board that fails again has its earlier alert replaced by one that
+        counts the tries (a success in between would have closed it: they're in a row)."""
         who = NAME if device_id else label  # a board on USB that isn't in the list has only its port
-        alert = self._named(self.db.add_alert(f"update:{job_id}:{device_id or label}", "update", device_id,
-                                              f"Update of {who} failed: {message}"))
+        earlier = [a for a in self.db.open_alerts() if device_id and a["kind"] == "update" and a["device_id"] == device_id]
+        text = f"Update of {who} failed: {message}"
+        if earlier:
+            since = min(a["raised"] for a in earlier)
+            tries = sum(1 for u in self.db.updates(device_id, limit=100)
+                        if u["result"] == "failed" and (u["finished"] or 0) >= since - 1)
+            tries = max(tries, len(earlier) + 1)
+            text = f"Update of {who} failed for the {_nth(tries)} time in a row: {message}"
+        alert = self._named(self.db.add_alert(f"update:{job_id}:{device_id or label}", "update", device_id, text))
+        for old in earlier:
+            self.db.clear_alert(old["id"])
         self.events.publish("alert", alert=alert)
         self.events.publish("alerts")
 
+    @staticmethod
+    def _older_update_alerts(open_alerts):
+        """A board's failed-update alerts but its newest (from before they were one per board)."""
+        newest = {}
+        for alert in open_alerts:
+            if alert["kind"] == "update" and alert["device_id"]:
+                kept = newest.get(alert["device_id"])
+                if kept is None or alert["raised"] > kept["raised"]:
+                    newest[alert["device_id"]] = alert
+        kept_ids = {a["id"] for a in newest.values()}
+        return [a for a in open_alerts if a["kind"] == "update" and a["device_id"] and a["id"] not in kept_ids]
+
+    def _updated_since(self, open_alerts):
+        """The failed-update alerts of boards updated since (a later update succeeded, or found the
+        board already running its image)."""
+        settled = []
+        for alert in open_alerts:
+            if alert["kind"] != "update" or not alert["device_id"]:
+                continue
+            if any(u["result"] in ("updated", "already-current") and (u["finished"] or 0) > alert["raised"]
+                   for u in self.db.updates(alert["device_id"], limit=20)):
+                settled.append(alert)
+        return settled
+
+    def update_succeeded(self, device_id):
+        """A board's update succeeded (or it was flashed over SWD): its failed updates are behind it."""
+        settled = [a for a in self.db.open_alerts() if a["kind"] == "update" and a["device_id"] == device_id]
+        for alert in settled:
+            self.db.clear_alert(alert["id"])
+        if settled:
+            self.events.publish("alerts")
+        return len(settled)
+
     def restarted(self, device, cause, fault):
-        """A board restarted for a bad reason: a crash, its watchdog, a CPU lockup."""
+        """A board restarted for a bad reason: a crash, its watchdog, a CPU lockup. Not just after it
+        was flashed over SWD (FLASH_QUIET_S): the probe's reads halt its CPU, and its watchdog fires."""
+        flashed = self.db.activity_kind_since(device["device_id"], "update", time.time() - FLASH_QUIET_S)
+        if any(entry["message"].startswith("Flashed over SWD") for entry in flashed):
+            return
         alert = self._named(self.db.add_alert(f"restart:{device['device_id']}:{time.time():.0f}", "restart",
                                               device["device_id"], f"{NAME} restarted: {reset_text(cause, fault)}"))
         self.events.publish("alert", alert=alert)

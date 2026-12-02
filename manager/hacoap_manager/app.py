@@ -25,12 +25,12 @@ from fastapi.staticfiles import StaticFiles
 import re
 
 from . import (__version__, autostart, backup, coap, config, demo, discovery, feed, fleet, homeassistant, housekeeping,
-               kconfig, keybackup, mcuboot, naming, otctl, remote, report, serial_ports, signing, summary, swd)
+               kconfig, keybackup, mcuboot, metrics, naming, otctl, remote, report, serial_ports, signing, summary, swd)
 from .alerts import AlertService
 from .autowater import AutoWatering, RuleError, checked_rule, rule_of
 from .autowater import watch as autowater_watch
 from .appupdate import UpdateCheck
-from .borderrouter import BorderRouterService, BorderRouterSetupError
+from .borderrouter import BorderRouterService, BorderRouterSetupError, describe_registry
 from .builds import VARIANTS, AlreadyBuilt, BuildError, BuildRunner
 from .console import ConsoleError, SerialConsole
 from .db import Database, current_actor
@@ -39,7 +39,7 @@ from .events import EventBus
 from .images import ImageLibrary, build_commit, build_images, changes, find_repository
 from .inventory import Inventory, InventoryError
 from .network import NetworkError, NetworkService
-from .network import round_trip_history
+from .network import changes_with_reasons, round_trip_history
 from .network import signal_history as network_signal_history_of
 from .pictures import PhotoStore, PictureError
 from .setup_tools import SetupError, SetupRunner
@@ -114,15 +114,40 @@ def create_services(data_dir, discover=discovery.discover):
     alerts = AlertService(db, inventory, settings, events)
     alerts.network = network
     updates.on_failure = lambda job, target: alerts.update_failed(job.id, target.device_id, target.label, target.message)
+    updates.on_success = lambda job, target: alerts.update_succeeded(target.device_id)
     inventory.on_restart = alerts.restarted
     inventory.on_pushed = lambda device: alerts.scan()  # a plant that needs water, a board unplugged: at once
     border_router = BorderRouterService(data_dir, settings, events)
     border_router.on_board_joined = inventory.discover  # a board that joined over the air: in the list
+    signing_check = signing.SigningCheck(repository, data_dir)
+    inventory.boot_key = boot_key_of(db, images, signing_check)
+    inventory.updating = lambda device_id: any(t.device_id == device_id for t in (updates.running_job() or NO_JOB).targets)
     return Services(data_dir, settings, db, events, inventory, images, updates, repository, builds, network,
-                    SerialConsole(events), setup, alerts, signing.SigningCheck(repository, data_dir),
+                    SerialConsole(events), setup, alerts, signing_check,
                     PhotoStore(data_dir), UpdateCheck(), Doctor(db, settings, discover),
                     homeassistant.TokenStore(data_dir), remote=remote.RemoteAccess(data_dir),
                     border_router=border_router, autowater=AutoWatering(db, inventory, events, alerts, updates))
+
+
+class NO_JOB:  # noqa: N801 (no update running: no targets)
+    targets = ()
+
+
+def boot_key_of(db, images, signing_check):
+    """(image_hash) -> the key a board's bootloader takes: MCUboot only starts an image signed with
+    its key, so it's the one that signed the image the board runs. 'yours', 'development', or None
+    when not known (an image not in the library, or a key this computer can't check). Remembered
+    per image: it doesn't change."""
+    known = {}
+
+    def boot_key(image_hash):
+        if image_hash not in known:
+            if db.image(image_hash) is None:
+                return None  # not remembered: it may be added to the library later
+            signer = signing_check.check(image_hash, lambda: images.data(image_hash))["signer"]
+            known[image_hash] = signer if signer in ("yours", "development") else None
+        return known[image_hash]
+    return boot_key
 
 
 def _host_name(host_header):
@@ -334,6 +359,12 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
 
     # ------------------------------------------------------------ status and settings
 
+    @app.get("/metrics")
+    async def prometheus_metrics():
+        """The fleet's numbers for Prometheus (metrics.py): read on this computer, or by a signed-in device."""
+        samples = await asyncio.to_thread(metrics.collect, s.db, s.inventory, s.db.open_alerts(), __version__)
+        return Response(metrics.render(samples), media_type="text/plain; version=0.0.4; charset=utf-8")
+
     @app.get("/api/status")
     async def status(request: Request):
         return {
@@ -529,6 +560,35 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         s.alerts.scan()
         return devices
 
+    @app.post("/api/devices/{device_id}/flashed")
+    async def device_flashed(device_id: str, body: dict):
+        """A board flashed over SWD from another computer (scripts/flash-swd.ps1): the image it runs
+        now, so its firmware and bootloader key show before the app can read it (a board that has to
+        join first, say), and the flash in its timeline. Its next read confirms it."""
+        if s.db.device(device_id) is None:
+            raise HTTPException(404, "Unknown device")
+        image_hash = str(body.get("image_hash", "")).strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", image_hash):
+            raise _bad_request("image_hash: the image's SHA-256 (64 hex digits), as imgtool's 'Image digest' gives it")
+        image = s.db.image(image_hash)
+        fields = {"image_hash": image_hash}
+        if image is not None:
+            fields["image_version"] = image["version"]
+        commit = str(body.get("git_commit") or (image or {}).get("git_commit") or "").strip()
+        if re.fullmatch(r"[0-9a-f]{7,40}", commit):
+            fields["fw_version"] = commit
+        device = s.db.upsert_device(device_id, **fields)
+        key = s.inventory.boot_key(image_hash) if s.inventory.boot_key else None
+        by = str(body.get("by", "")).strip()[:60]
+        s.db.add_activity(device_id, "update", "Flashed over SWD" + (f" from {by}" if by else "") +
+                          f": {'v' + image['version'] + ' · ' if image else ''}{image_hash[:8]}" +
+                          (f" ({commit})" if "fw_version" in fields else "") +
+                          {"yours": ", its bootloader with your key", "development": ", its bootloader with the development key"}.get(key, ""))
+        s.alerts.update_succeeded(device_id)  # its failed updates are behind it
+        described = s.inventory.describe(device)
+        s.events.publish("device", device=described)
+        return described
+
     @app.post("/api/devices/{device_id}/slots")
     async def slots(device_id: str, body: dict = None):
         body = body or {}
@@ -634,6 +694,7 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
                     s.db.readings(device_id, time.time() - fleet.REPORT_DAYS * 86400),
                     s.db.activity_kind_since(device_id, "pump", time.time() - fleet.REPORT_DAYS * 86400)),
                 "restarts": s.db.recent_activity(device_id, "restart", 20),
+                "round_trips": s.db.round_trips_for(device_id, since),
                 "drain": await asyncio.to_thread(fleet.battery_drain, s.db, device)}
 
     @app.post("/api/devices/{device_id}/tank/refilled")
@@ -1115,6 +1176,12 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         now = time.time()
         result = []
         round_trips = s.db.last_round_trips()
+        # The open alerts (not dismissed): each board's with it, the rest (the network's, the border router's) apart
+        shown = lambda a: {"key": a["key"], "kind": a["kind"], "message": a["message"], "raised": a["raised"]}
+        open_alerts = s.alerts.state()["open"]
+        for_device = {}
+        for alert in open_alerts:
+            for_device.setdefault(alert["device_id"], []).append(shown(alert))
         for device in s.inventory.devices():
             on_usb = device["power"] in fleet.ON_USB
             readings = s.db.readings(device["device_id"], since=now - fleet.FORECAST_WINDOW_DAYS * DAY_S)
@@ -1130,14 +1197,20 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
                 "photo": device["photo"],  # when its newest photo was added (/api/devices/<id>/photo), or None
                 # Its last silent ping (Ping all, or the timed ones): {time, ms (None: no answer)}, or None
                 "round_trip": round_trips.get(device["device_id"]),
+                "alerts": for_device.get(device["device_id"], []),
+                # The sensors it couldn't read at its last sample (1 air, 2 fuel gauge, 4 soil; None: firmware
+                # that doesn't say), and its battery's voltage (mV, None when not read)
+                "sensors_failed": device["sensors_failed"] if device["online"] else None,
+                "battery_mv": device["battery_mv"],
             })
-        return {"devices": result}
+        return {"devices": result, "alerts": for_device.get("", [])}
 
     @app.get("/api/ha/plants")
     async def ha_plants():
         """Each plant's water tank (None: not tracked), its battery's days left (None: on USB, or
-        no clear trend yet), its care tasks, when its photo was added (None: none), and its last
-        silent ping's round trip (None: never pinged)."""
+        no clear trend yet), its care tasks, when its photo was added (None: none), its last
+        silent ping's round trip (None: never pinged), its open alerts, the sensors it couldn't read
+        and its battery's voltage; and the open alerts about no board (the network, the border router)."""
         return await asyncio.to_thread(_ha_plants)
 
     @app.post("/api/ha/update")
@@ -1218,6 +1291,15 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         days = max(1, min(30, days))
         rows = await asyncio.to_thread(s.db.round_trips, time.time() - days * 86400)
         return round_trip_history(rows, days=days)
+
+    @app.get("/api/network/changes")
+    async def network_changes(days: int = 14):
+        """The network events of the last days, each parent change with why (after an update, a
+        restart, its router gone, the network changing: 'why'; None: its link), for the chart of
+        changes per day: [{id, time, device_id, message, why}]."""
+        days = max(1, min(60, days))
+        now = time.time()
+        return await asyncio.to_thread(changes_with_reasons, s.db, now - days * 86400, now + 1)
 
     @app.get("/api/network/history/{snapshot_id}")
     async def network_snapshot(snapshot_id: int):
@@ -1542,6 +1624,26 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
                                               str(body.get("eui64", "") or "*"))
         except (BorderRouterSetupError, ValueError) as exc:
             raise _border_router_error(exc)
+
+    @app.get("/api/border-router/names")
+    async def border_router_names():
+        """The border router's name registry (SRP): each name with its board, and the boards without one."""
+        try:
+            registry = await asyncio.to_thread(s.border_router.name_registry)
+        except BorderRouterSetupError as exc:
+            raise _border_router_error(exc)
+        devices = await asyncio.to_thread(s.inventory.devices)
+        return describe_registry(registry, devices)
+
+    @app.post("/api/border-router/names/restart")
+    async def border_router_restart_names():
+        """Restarts the border router's name registry (SRP server): for a board whose name it refuses."""
+        try:
+            result = await asyncio.to_thread(s.border_router.restart_name_registry)
+        except BorderRouterSetupError as exc:
+            raise _border_router_error(exc)
+        s.alerts.forget_border_router("srp-dup:")  # its name alerts go at once
+        return result
 
     @app.post("/api/border-router/commission/stop")
     async def border_router_commission_stop():

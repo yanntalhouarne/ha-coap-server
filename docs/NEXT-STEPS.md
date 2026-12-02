@@ -1,4 +1,4 @@
-# Next steps (updated 2026-11-13)
+# Next steps (updated 2026-12-01)
 
 Start here when you come back. To pick up with Claude, say: *"Resume from docs/NEXT-STEPS.md"*.
 
@@ -6,25 +6,26 @@ Start here when you come back. To pick up with Claude, say: *"Resume from docs/N
 
 | What | State |
 |---|---|
-| Boards | Five in use (ha-coap-3, -7, -9, -10, -11) on the `fleet-manager` firmware (66a5646, image 3774d590, Production profile). Boards 4 and 5 are off. Their bootloaders still have **MCUboot's development key**: updates must be signed with it (the Builds tab chooses it) |
-| Server | The VM `hacoap` (LAN 192.168.50.178, ZeroTier 10.243.120.130) runs the fleet manager (always on, deployed from `fleet-manager`) and the Thread border router (Docker container `otbr`, its radio dongle passed through from the Proxmox host). See `manager/README.md` → Running it on a server, and Reaching the server |
-| Home Assistant | The [HA CoAP integration](https://github.com/yanntalhouarne/ha-coap-integration) v2.3.0: the boards, their pushes, the fleet manager's firmware updates, tanks, battery forecasts, care tasks, and the plant card |
-| `main` | Everything, merged from `fleet-manager` on 2026-11-13 ([PR #7](https://github.com/yanntalhouarne/ha-coap-server/pull/7)); PR #6 closed |
-| `fleet-manager` | Where the work goes on (the server deploys from it), merged into `main` by pull request now and then |
+| Boards | Nine in use: ha-coap-1, 2, 3, 4, 5, 7, 9, 10 and 11. **Every bootloader has your own key** (flashed over SWD on 2026-11-30): updates are signed with your key. All run **1.0.306** (22cf1ef: a beep after 30 min without a network, how the parent heard it in `diag`); ha-coap-9 took five tries on Dec 1 (four "no answer": the weakest link in the fleet, -79 dBm). ha-coap-1 is a Rev 1 board; ha-coap-2 has all its LEDs fitted, ha-coap 4 only the USR one (both drain faster). **Every board's soil reads 100 %**: sensors not in soil, unplugged, or uncalibrated |
+| Network | The border router is the Docker container `otbr` on the server, its transmit power kept at +8 dBm by the fleet manager. ha-coap-9 and -10 are in the bedroom, with a router dongle there. **Router changes jumped on Nov 30 and Dec 1** (17 and 23 a day, against 0 to 3 before; 26 to 30 dropouts a day), the days of the updates, the transmit power change and the name registry restart: the Network tab's changes now show per day whether it settles |
+| Server | The VM `hacoap` (LAN 192.168.50.178, ZeroTier 10.243.120.130) runs the fleet manager (always on, deployed from `fleet-manager`) and the border router. See `manager/README.md` → Running it on a server, and Reaching the server |
+| Home Assistant | The [HA CoAP integration](https://github.com/yanntalhouarne/ha-coap-integration): v2.6.0 is tagged (Needs attention, the fleet manager's alerts as Repairs, unknown readings, Battery voltage) |
+| `main` | Merged from `fleet-manager` on 2026-11-13 (4b6a857); `fleet-manager` has moved on a long way since: a pull request merges it (Fleet manager 0.2.0) |
 
 ## Next, in order
 
-1. **Update the boards to the newest firmware** (46cb4b3 or later: the push at the end of each pump run). Builds tab → Production, **sign with: the development key** (preselected) → Build, then Updates.
-2. In the integration's repository, close [PR #10](https://github.com/yanntalhouarne/ha-coap-integration/pull/10): version 2 reads negative temperatures already.
-3. **Set the plants up**: each plant's tank size (its page → Watering) and care tasks, so they show in the fleet manager and in Home Assistant.
-4. **At a board visit, with a J-Link**: flash each board's bootloader made with your own key (Builds tab → Flash a board over SWD, a build signed with your key). From then on, its updates are signed with your key, and anyone with MCUboot's public development key can no longer update it.
+1. **Watch the network settle** for a day without updates: the Network tab → **changes** → Per day. Changes with a cause (after an update or a restart, a router gone, several boards at once) are grey and no longer count toward the "changed routers" alert. If changes down to the link stay over about 10 a day, try the border router's transmit power back at its default (Settings → Network and timing → empty) for a day, and compare.
+2. **The firmware of Dec 1** (Builds → Production → Build, then Updates, when you choose): what the watchdog caught (ha-coap-7 and -11 restarted by the watchdog on Nov 30, with no clue why) and each board's radio counters (frames sent again, lost, a busy channel, attach attempts), on its page. Needs no Home Assistant change. A board that doesn't answer when its update starts is now waited for, up to 30 minutes (Settings → **Wait for a silent board**).
+3. **The soil sensors:** put them in the soil (or plug them in), then calibrate each (its page → Settings on the board → **Calibrate the soil sensor…**). Until then the **stuck sensor** alerts say which ones still read 100 %.
+4. **Set the plants up** (Devices → More → **Set up the plants…**: names, rooms, targets and tanks on one form; care tasks on each plant's page).
+5. **Dismiss** the old watchdog alerts of ha-coap-7 and -11 once read; mark the image the fleet runs as the **release** (Images).
 
 ## Not tried on the real hardware yet
 
-- Flashing over SWD with a J-Link (no J-Link has been attached).
 - Adding boards over the air, and moving the network to another channel (Border router tab): tested only against a simulated border router.
 - An update over USB.
 - The console over the air (a **Log over the air** build).
+- The watchdog's record (`wdt` in `diag`): whether the nRF52840's RAM keeps it through a watchdog reset is only known once a board on the Dec 1 firmware has one.
 
 ## Still to decide
 
@@ -34,12 +35,11 @@ Start here when you come back. To pick up with Claude, say: *"Resume from docs/N
 
 ## Housekeeping left
 
-- Old branches, all merged into `main` (or abandoned): `build-issue`, `mcu-boot-usb-dual-slots`, `mcu-mgr-udp-ota`, `pwm_integration`, `claude`, `updatehub` and `updatehub-2` (never merged). In the integration's repository: `branch`, `hacs-repo`, `main`, `new-setup`, `signed-temperature`, `v2`, `v2.1`, `zeroconf_discovery`.
+- This repository's old branches were deleted on 2026-12-01; the two never merged (`updatehub`, `updatehub-2`) are kept on the main PC as `archive/updatehub` and `archive/updatehub-2`. The integration's repository still has old ones: `branch`, `hacs-repo`, `main`, `new-setup`, `signed-temperature`, `v2`, `v2.1`, `zeroconf_discovery`.
 - The integration's tag `v2.1.2` was pushed by mistake (it's v2.1.1's commit): never publish it; delete it on GitHub (Tags).
-- The macOS run of the fleet manager's tests fails now and then (since 2026-11-10, also on commits that change no code): a flaky test, not found yet. Rerunning the job passes. Since 2026-11-13 CI shows a failing test as an annotation (its name and why), readable without the job's log: the next failure names it.
 
 ## Where the details are
 
-- The firmware: `README.md` (building, flashing, joining, the CoAP API, pushes, settings, updates).
+- The firmware: `README.md` (building, flashing, joining, the CoAP API, pushes, settings, updates, restarts and crashes).
 - The fleet manager: `manager/README.md`, its changes in `manager/CHANGELOG.md`, and how it was planned in `docs/FLEET-MANAGER-PLAN.md`.
 - The reviews: `docs/hardware/` and `docs/firmware/` (PDF).

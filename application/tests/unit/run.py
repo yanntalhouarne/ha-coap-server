@@ -117,7 +117,7 @@ def main():
             sys.exit("No such test: " + ", ".join(args.tests))
 
     compiler = find_compiler()
-    flags = ["-std=gnu11", "-g", "-Wall", "-Werror", "-Wno-unused-function"]
+    flags = ["-std=gnu11", "-g", "-Wall", "-Werror", "-Wno-unused-function", "-DHACOAP_UNIT_TEST"]
     if args.sanitize:
         flags += ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
 

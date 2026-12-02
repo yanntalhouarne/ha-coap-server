@@ -32,7 +32,8 @@ from pathlib import Path
 
 from . import config as app_config
 from .otbr import BorderRouter, BorderRouterError, _get
-from .otctl import CliBorderRouter, parse_table
+from .naming import display_name
+from .otctl import CliBorderRouter, parse_srp_records, parse_table
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +51,10 @@ DATA_VOLUME = "otbr-data"  # the border router's own state (/data/thread): kept 
 READY_ROLES = ("router", "leader")
 READY_TIMEOUT_S = 240
 NOT_INTERFACES = ("lo", "docker", "veth", "br-", "wpan", "zt", "virbr", "tun", "tap")
+# The border router refusing a board's name: it holds it for another key (the board's before its
+# settings were erased), until its key lease ends (about 8 days)
+NAME_CONFLICT = re.compile(r"Name conflict: host name (\S+?)\.default\.service\.arpa")
+NAME_CONFLICT_KEEP_S = 30 * 60   # a name refused this recently is still in conflict (the board retries less and less often)
 WARNING_LINE = re.compile(r"\[(W|E|C)\]|\bWARN|\bERROR|\bCRIT|\bfail", re.IGNORECASE)
 
 # The dataset's TLVs (Thread specification, MeshCoP)
@@ -65,6 +70,15 @@ EUI64 = re.compile(r"^[0-9a-f]{16}$")
 JOIN_MINUTES = (5, 10, 30)
 CHANNELS = range(11, 27)
 CHANGE_DELAYS_S = (120, 300, 600)
+
+
+def tx_power_setting(text):
+    """The transmit power to keep (dBm, an int from -40 to 8: the nRF52840's range), or None ('' or not one)."""
+    try:
+        value = int(str(text).strip())
+    except ValueError:
+        return None
+    return value if -40 <= value <= 8 else None
 
 
 def dataset_tlvs(hex_text):
@@ -98,6 +112,64 @@ def pending_dataset(active_hex, channel, delay_s, now=None):
     changed.append((TLV_PENDING_TIMESTAMP, now.to_bytes(6, "big") + b"\x00\x00"))
     changed.append((TLV_DELAY_TIMER, (delay_s * 1000).to_bytes(4, "big")))
     return encode_tlvs(changed)
+
+
+def _int_or_none(text):
+    try:
+        return int(str(text).strip())
+    except ValueError:
+        return None
+
+
+BOARD_PREFIX = "ha-coap-"
+
+
+def describe_registry(registry, devices):
+    """The name registry with the boards: each name (its board and plant, its address, its service's
+    port and firmware version, when it renews, how long the name stays held for its key) with its
+    problems ('unknown': a board's name, ha-coap-..., of no board of the app's; 'address': not the board's
+    address; 'refused';
+    'removed': its registration gone, the name only held for its key), and the boards that have no
+    name in it ('unregistered': Home Assistant can't find them by name)."""
+    by_id = {d["device_id"]: d for d in devices}
+    services = {}
+    for service in registry["services"]:
+        host = (service.get("host") or "").split(".")[0]
+        if host and not service.get("deleted"):
+            services[host] = service
+    names, registered = [], set()
+    for host in registry["hosts"]:
+        short = host["name"].split(".")[0]
+        device_id = short[len(BOARD_PREFIX):] if short.startswith(BOARD_PREFIX) else None
+        device = by_id.get(device_id)
+        service = services.get(short, {})
+        txt = service.get("TXT") or {}
+        addresses = host.get("addresses") or []
+        problems = []
+        if host.get("deleted"):
+            problems.append("removed")
+        other = device_id is None   # not a board's name: a router dongle, another Thread device
+        if device is None and not other:
+            problems.append("unknown")
+        elif device is not None and device["address"] and addresses and device["address"] not in addresses and not host.get("deleted"):
+            problems.append("address")
+        if short in registry["refused"]:
+            problems.append("refused")
+        if device is not None and not host.get("deleted"):
+            registered.add(device["device_id"])
+        names.append({"name": short, "other": other, "device_id": device["device_id"] if device else None,
+                      "board": display_name(device) if device else "", "online": bool(device and device["online"]),
+                      "addresses": addresses, "board_address": device["address"] if device else "",
+                      "deleted": bool(host.get("deleted")), "lease_s": host.get("lease"),
+                      "renews_in_s": host.get("remaining_lease"), "key_lease_s": host.get("key_lease"),
+                      "kept_for_s": host.get("remaining_key_lease"), "port": service.get("port"),
+                      "version": txt.get("ver", ""), "hw": txt.get("hw", ""), "problems": problems})
+    names.sort(key=lambda n: (not n["problems"], n["other"], n["board"] or n["name"]))
+    unregistered = [{"device_id": d["device_id"], "board": display_name(d), "online": bool(d["online"]),
+                     "refused": f"{BOARD_PREFIX}{d['device_id']}" in registry["refused"]}
+                    for d in devices if d["address"] and d["device_id"] not in registered]
+    return {key: registry[key] for key in ("state", "domain", "address_mode", "leases", "refused", "read")} | {
+        "names": names, "unregistered": sorted(unregistered, key=lambda u: u["board"])}
 
 
 class BorderRouterSetupError(Exception):
@@ -162,6 +234,8 @@ class BorderRouterService:
         self.settings = settings
         self.events = events
         self._run = run or self._subprocess
+        self._name_conflicts = {}      # names the border router refused lately: {host name: when last}
+        self._logs_read_until = None   # the time its log was last read up to, for those
         self.config = self._load()
         self.job = None
         self._task = None
@@ -246,6 +320,8 @@ class BorderRouterService:
             raise BorderRouterSetupError("Docker isn't installed here: run scripts/install-server.sh") from exc
         except subprocess.TimeoutExpired as exc:
             raise BorderRouterSetupError(f"docker {args[0]}: no answer in {timeout} s") from exc
+        if done.returncode == 0 and args[0] == "logs":
+            return done.stdout + done.stderr  # a container's log is both (OpenThread's goes to stderr)
         if done.returncode != 0:
             lines = (done.stderr or done.stdout).strip().splitlines()
             reason = lines[-1] if lines else f"exit code {done.returncode}"
@@ -342,7 +418,80 @@ class BorderRouterService:
             return {"br-cli": f"The border router ({container}) doesn't answer: {exc}"}
         if role not in READY_ROLES + ("child",):
             return {"br-thread": f"The border router isn't on the Thread network (it says: {role or 'nothing'})"}
-        return {}
+        self._keep_tx_power(cli)
+        return self._refused_names(container)
+
+    def _refused_names(self, container):
+        """The names the border router refused lately ('Name conflict' in its log since the last
+        check, kept NAME_CONFLICT_KEEP_S): {"srp-dup:<host name>": message}. A board whose name is
+        refused answers at its address, but can't be found by name."""
+        now = time.time()
+        since = self._logs_read_until if self._logs_read_until is not None else now - 120
+        try:
+            text = self.docker("logs", "--since", str(int(since)), container, timeout=30)
+            self._logs_read_until = now
+            for match in NAME_CONFLICT.finditer(text):
+                self._name_conflicts[match.group(1)] = now
+        except BorderRouterSetupError:
+            pass  # read next time
+        self._name_conflicts = {host: when for host, when in self._name_conflicts.items() if now - when < NAME_CONFLICT_KEEP_S}
+        return {f"srp-dup:{host}": f"The border router refuses the name {host}: it holds it for the key that board had "
+                                   f"before. Restart its name registry (the button): every board registers its name again"
+                for host in sorted(self._name_conflicts)}
+
+    def name_registry(self):
+        """The border router's name registry (its SRP server), read with ot-ctl: {state, domain,
+        address_mode, leases, hosts, services, refused (names refused lately), read}."""
+        try:
+            cli = self.cli()
+            state = cli._value("srp", "server", "state")
+            hosts = parse_srp_records(cli.run("srp", "server", "host"))
+            services = parse_srp_records(cli.run("srp", "server", "service"))
+            leases = {}
+            for line in cli.run("srp", "server", "lease"):
+                key, _, value = line.partition(":")
+                leases[key.strip().replace(" ", "_").replace("-", "_")] = _int_or_none(value)
+            domain = cli._value("srp", "server", "domain").rstrip(".")
+            mode = cli._value("srp", "server", "addrmode")
+        except BorderRouterError as exc:
+            raise BorderRouterSetupError(f"The border router's name registry can't be read: {exc}") from exc
+        now = time.time()
+        refused = sorted(h for h, when in self._name_conflicts.items() if now - when < NAME_CONFLICT_KEEP_S)
+        return {"state": state, "domain": domain, "address_mode": mode, "leases": leases, "hosts": hosts,
+                "services": services, "refused": refused, "read": now}
+
+    def restart_name_registry(self):
+        """Restarts the border router's SRP server (its name registry): it forgets every name and its
+        key, and each board registers its own again within a minute or so (they notice it came back).
+        For a board whose name it refuses (it holds it for the board's key before its settings were
+        erased), rather than waiting out the key lease (about 8 days)."""
+        if self.job is not None and self.job.get("state") == "running":
+            raise BorderRouterSetupError("The border router is busy (an update, a restart, boards joining): try again after")
+        cli = self.cli()
+        try:
+            cli.run("srp", "server", "disable")
+            time.sleep(3)
+            cli.run("srp", "server", "auto", "enable")  # back as the border router runs it (auto: with its routing)
+        except BorderRouterError as exc:
+            raise BorderRouterSetupError(f"The border router didn't restart its name registry: {exc}") from exc
+        log.info("Border router: name registry restarted (names refused: %s)", ", ".join(sorted(self._name_conflicts)) or "none")
+        self._name_conflicts = {}
+        return {"restarted": True}
+
+    def _keep_tx_power(self, cli):
+        """Its radio's transmit power as set (border_router_tx_power): set again when it differs, after
+        the border router restarted (ot-ctl's setting doesn't last). Its default (0 dBm on a nRF52840
+        dongle) can be too weak for boards that hear it less well than it hears them."""
+        wanted = tx_power_setting(getattr(self.settings, "border_router_tx_power", ""))
+        if wanted is None:
+            return
+        try:
+            now = cli._value("txpower")  # "8 dBm"
+            if int(now.split()[0]) != wanted:
+                cli.run("txpower", str(wanted))
+                log.info("Border router transmit power: %s, set back to %d dBm", now, wanted)
+        except (BorderRouterError, BorderRouterSetupError, ValueError, IndexError):
+            pass  # checked again in a minute
 
     @staticmethod
     def _rest_health(url):

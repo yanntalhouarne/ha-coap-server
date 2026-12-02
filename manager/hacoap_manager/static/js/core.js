@@ -94,7 +94,11 @@ export function powerIcon(device) {
 export function notify(message, kind = 'info', timeout = 6000) {
   const alert = h('div', { class: `alert alert-${kind} alert-dismissible fade show`, role: 'alert' },
     message, h('button', { type: 'button', class: 'btn-close', 'data-bs-dismiss': 'alert' }));
-  document.getElementById('alerts').append(alert);
+  const box = document.getElementById('alerts');
+  // In full screen (the map, the wall), only what's inside the full screen element shows
+  const host = document.fullscreenElement || document.body;
+  if (box.parentElement !== host) host.append(box);
+  box.append(alert);
   if (timeout) setTimeout(() => alert.remove(), timeout);
 }
 

@@ -23,6 +23,7 @@ static void reset_module(void)
 	memset(changes, 0, sizeof(changes));
 	memset(changed_to, 0, sizeof(changed_to));
 	boots = 0U;
+	forgot = (struct device_forgot_record){0};
 	dirty = 0U;
 	store_work.pending = false;
 	fake_settings_handler = fake_settings_set_hacoap;
@@ -151,6 +152,22 @@ static void test_find_by_name(void)
 	CHECK_EQ(device_setting_find("nope", 4), -1);
 }
 
+static void test_why_it_forgot_is_kept(void)
+{
+	struct device_forgot_record stored = {.reason = FORGOT_BUTTON, .boot = 7};
+
+	reset_module();
+	CHECK_EQ(device_settings_forgot().reason, FORGOT_NONE);
+	fake_setting_store("hacoap/forgot", &stored, sizeof(stored)); // from before the reset
+	CHECK_EQ(device_settings_init(NULL), 0);
+	CHECK_EQ(device_settings_forgot().reason, FORGOT_BUTTON);
+	CHECK_EQ(device_settings_forgot().boot, 7);
+	boots = 12U;
+	CHECK_EQ(device_settings_note_forgot(FORGOT_REQUEST), 0);
+	CHECK_EQ(device_settings_forgot().reason, FORGOT_REQUEST);
+	CHECK_EQ(device_settings_forgot().boot, 12);
+}
+
 static void test_boots_are_counted_and_kept(void)
 {
 	uint32_t stored = 41;
@@ -175,5 +192,6 @@ int main(void)
 	RUN_TEST(test_the_calibration_is_checked_as_a_whole);
 	RUN_TEST(test_find_by_name);
 	RUN_TEST(test_boots_are_counted_and_kept);
+	RUN_TEST(test_why_it_forgot_is_kept);
 	return TEST_RESULT();
 }

@@ -1,9 +1,10 @@
 // The Network tab's floor plan, switching between the views, and the channel scan.
 
 import { ago, api, busy, h, linkMode, photoUrl, state, svg, withKey } from './core.js';
-import { applyFocus, boardAvatar, enableZoom, heatmapLayer, linkKey, linkPath, linkStrength, meshTree, nameChip, net, nodeEvents,
+import { applyFocus, boardAvatar, enableZoom, heatmapLayer, lensRing, linkKey, linkPath, linkStrength, meshTree, nameChip, net, nodeEvents,
   nodeLabel, nodeShape, qualityColors, renderHeatmapNote, renderNetwork, selectNode, shownName, shownTopology, wayLink } from './network.js';
 import { drawWhatIf, whatIfSamples } from './netplus.js';
+import { roomsLayer } from './netextra.js';
 import { showMore } from './netframe.js';
 import { renderTree } from './tree.js';
 
@@ -139,12 +140,15 @@ export function drawFloorplanNodes(stage, img) {
   const box = [0, 0, W, H];
   const dark = document.documentElement.getAttribute('data-bs-theme') === 'dark';
   const invert = (pictureLightness(img) > 0.5) === dark;
+  // Each room's boards in a soft zone, on their spots
+  const rooms = net.rooms ? roomsLayer(topology, (id) => points.get(id) || null, 34) : null;
+  if (net.tilt) return drawTilted(stage, img, topology, points, size, invert, rooms);
   const drawing = svg('svg', { viewBox: (net.zoom.floorplan || box).join(' '), width: W, height: H,
     preserveAspectRatio: 'xMidYMid meet', class: `plan${invert ? ' invert' : ''}${net.allLinks ? ' all-links' : ''}${net.allNames ? ' all-names' : ''}` },
     svg('image', { href: img.src, x: 0, y: 0, width: W, height: H, preserveAspectRatio: 'none', class: 'floorplan-picture' }),
     svg('rect', { x: 0, y: 0, width: W, height: H, class: 'plan-dim' }),
     net.heatmap ? heatmapLayer(topology, points, [0, 0, W, H], Math.max(W, H) * 0.3, false, whatIfSamples('floorplan')) : null,
-    svg('g', { class: 'links' }, links));
+    rooms, svg('g', { class: 'links' }, links));
   const toMap = (clientX, clientY) => {
     const point = drawing.createSVGPoint();
     point.x = clientX; point.y = clientY;
@@ -202,6 +206,64 @@ export function drawFloorplanNodes(stage, img) {
     if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return;
     save(node, toMap(x, y));
   };
+  applyFocus();
+}
+
+// The floor plan in 3D: the picture tilted (turned and flattened, as seen from above at an angle),
+// the links and rooms on the floor, and each node standing on its spot as a pillar: a board's as tall
+// as its lens says (battery life, signal, soil...: its ring's share), with its photo on top. To look
+// at: nodes are placed (dragged) in the flat view.
+const TILT = { turn: -35, flatten: 0.5, tallest: 130 };
+
+function drawTilted(stage, img, topology, points, { W, H }, invert, rooms) {
+  const tree = meshTree(topology);
+  const matrix = new DOMMatrix().translate(W / 2, H / 2).scale(1, TILT.flatten).rotate(TILT.turn).translate(-W / 2, -H / 2);
+  const project = (p) => { const q = matrix.transformPoint(new DOMPoint(p.x, p.y)); return { x: q.x, y: q.y }; };
+  const corners = [[0, 0], [W, 0], [W, H], [0, H]].map(([x, y]) => project({ x, y }));
+  const xs = corners.map((c) => c.x), ys = corners.map((c) => c.y);
+  const box = [Math.min(...xs) - 30, Math.min(...ys) - TILT.tallest - 70, Math.max(...xs) - Math.min(...xs) + 60,
+    Math.max(...ys) - Math.min(...ys) + TILT.tallest + 110];
+  const links = topology.links.filter((l) => points.has(String(l.a)) && points.has(String(l.b))).map((link) => {
+    const a = String(link.a), b = String(link.b);
+    const strength = linkStrength(link);
+    const key = linkKey(a, b);
+    return svg('g', { class: `link-group ${tree.primary.has(key) ? 'primary' : 'spare'}`, 'data-key': key, 'data-a': a, 'data-b': b },
+      svg('path', { class: 'link plan-link', d: linkPath(points.get(a), points.get(b), 0.12), 'stroke-width': Math.max(2, strength.width),
+        style: `stroke: ${strength.quality === null ? 'var(--t-text-muted)' : qualityColors[strength.quality]}` }, svg('title', {}, strength.text)));
+  });
+  const ground = svg('g', { class: 'ground', transform: `matrix(${[matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f].join(' ')})` },
+    svg('image', { href: img.src, x: 0, y: 0, width: W, height: H, preserveAspectRatio: 'none', class: 'floorplan-picture' }),
+    svg('rect', { x: 0, y: 0, width: W, height: H, class: 'plan-dim' }),
+    svg('rect', { x: 0, y: 0, width: W, height: H, class: 'plan-edge' }),
+    net.heatmap ? heatmapLayer(topology, points, [0, 0, W, H], Math.max(W, H) * 0.3, false) : null,
+    rooms, svg('g', { class: 'links' }, links));
+  // Back to front, so nearer pillars stand in front of farther ones
+  const placed = topology.nodes.filter((n) => points.has(String(n.id)))
+    .map((node) => ({ node, at: project(points.get(String(node.id))) })).sort((a, b) => a.at.y - b.at.y);
+  const pillars = placed.map(({ node, at }) => {
+    const id = String(node.id);
+    const device = node.device_id ? state.devices.get(node.device_id) : null;
+    const lens = device ? lensRing(node, device) : null;
+    const height = device ? 24 + (lens.fraction ?? 0.25) * TILT.tallest : node.border_router ? 70 : 44;
+    const top = -height - (device ? 11 : 0);
+    const way = wayLink(tree, id);
+    const group = svg('g', { class: `node pillar${device ? ' board' : ''}${shownName(node) ? ' named' : ''}`, transform: `translate(${at.x},${at.y})`,
+      'data-device': node.device_id || null, 'data-node': id, tabindex: 0, role: 'button', 'aria-label': nodeLabel(node) },
+    svg('ellipse', { rx: 15, ry: 15 * TILT.flatten, class: 'pillar-shadow' }),
+    svg('rect', { x: -5, y: -height, width: 10, height, rx: 3, class: `pillar-bar${lens && lens.tone ? ` lens-${lens.tone}` : ''}` },
+      svg('title', {}, lens && lens.text ? `${nodeLabel(node)}: ${lens.text}` : nodeLabel(node))),
+    svg('circle', { r: 17, cy: top, class: 'select-ring' }),
+    svg('g', { transform: `translate(0,${top})` }, device ? boardAvatar(node, 10) : nodeShape(node, node.border_router ? 0.6 : 0.7,
+      way ? linkStrength(way).quality : undefined).el),
+    nameChip(nodeLabel(node), 7, device ? 'board' : ''));
+    nodeEvents(group, id);
+    group.addEventListener('click', () => selectNode(id, true));
+    return group;
+  });
+  const drawing = svg('svg', { viewBox: (net.zoom.floorplan3d || box).join(' '), width: W, height: H, preserveAspectRatio: 'xMidYMid meet',
+    class: `plan tilted${invert ? ' invert' : ''}${net.allLinks ? ' all-links' : ''}${net.allNames ? ' all-names' : ''}` }, ground, ...pillars);
+  stage.append(drawing);
+  enableZoom(stage, drawing, box, 'floorplan3d', { maxIn: 4, maxOut: 1.5 });
   applyFocus();
 }
 

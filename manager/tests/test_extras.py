@@ -4,6 +4,7 @@ photos, the readings export, the problem report, network history and the app upd
 import asyncio
 import hashlib
 import io
+import json
 import logging
 import struct
 import time
@@ -189,6 +190,83 @@ async def test_needs_water_and_alerts(client, services):
     assert all(a["kind"] != "update" for a in response.json()["open"])
 
 
+def test_a_failed_update_alert_closes_when_a_later_one_succeeds(services):
+    services.db.upsert_device("aa", name="basil", soil_moisture=50, battery=80, last_seen=time.time())
+    services.db.upsert_device("bb", name="mint", soil_moisture=50, battery=80, last_seen=time.time())
+    now = time.time()
+    services.db.add_update("job1", "aa", "udp", "a" * 64, "1.0.1", now - 60, now - 50, "failed", "no answer")
+    services.alerts.update_failed("job1", "aa", "basil", "no answer")
+    services.alerts.update_failed("job1", "bb", "mint", "no answer")
+    services.alerts.update_failed("job0", "aa", "basil", "refused")
+    services.alerts.scan()
+    # Failed is failed, one alert per board: basil's second failure replaced its first, counting
+    failed = {a["device_id"]: a["message"] for a in services.db.open_alerts() if a["kind"] == "update"}
+    assert set(failed) == {"aa", "bb"}
+    assert failed["aa"].endswith("failed for the 2nd time in a row: refused")
+    assert failed["bb"].endswith("failed: no answer") and "time in a row" not in failed["bb"]
+    # A later job updated basil: its alert closes at the next scan (as the ones from before this
+    # change do), and mint's stays
+    services.db.add_update("job2", "aa", "udp", "a" * 64, "1.0.1", now + 1, now + 2, "updated", "")
+    services.alerts.scan()
+    assert [a["device_id"] for a in services.db.open_alerts() if a["kind"] == "update"] == ["bb"]
+    # Closed, not dismissed: a failure next time is raised again
+    assert all(not a["dismissed"] for a in services.db.recent_alerts() if a["device_id"] == "aa")
+    # At once, when the update manager says so
+    assert services.alerts.update_succeeded("bb") == 1
+    assert services.db.open_alerts() == []
+
+
+def test_older_failed_update_alerts_fold_into_the_newest(services):
+    # From before they were one per board: four of one board's, open together. A scan keeps the newest
+    services.db.upsert_device("aa", name="basil", soil_moisture=50, battery=80, last_seen=time.time())
+    for job in ("j1", "j2", "j3", "j4"):
+        services.db.add_alert(f"update:{job}:aa", "update", "aa", f"Update of basil failed: no answer ({job})")
+        time.sleep(0.01)
+    services.alerts.scan()
+    assert [a["message"] for a in services.db.open_alerts() if a["kind"] == "update"] == ["Update of basil failed: no answer (j4)"]
+
+
+def test_parent_changes_with_a_cause_dont_make_a_board_switching(services):
+    from hacoap_manager.network import change_reasons
+    now = time.time()
+    for device_id in ("aa", "bb", "cc"):
+        services.db.upsert_device(device_id, name=f"ha-coap-{device_id}", soil_moisture=50, battery=80, last_seen=now)
+    # aa: updated (it restarted with its new image) and attached to another router; restarted on
+    # its own; its router went away; and with bb and cc at once (the network changed): no alert
+    services.db.add_update("job", "aa", "udp", "a" * 64, "1.0.1", now - 600, now - 500, "updated", "")
+    services.db.add_network_event("aa", "ha-coap-aa: parent changed from 0x4000 to 0xf800")
+    services.db.add_activity("aa", "restart", "Restarted: the watchdog", when=now - 60, actor="")
+    services.db.add_network_event("aa", "ha-coap-aa: parent changed from 0xf800 to 0x4000")
+    services.db.add_network_event("aa", "ha-coap-aa: parent changed from 0x4000 to 0xf800 (its router went away)")
+    for device_id in ("aa", "bb", "cc"):
+        services.db.add_network_event(device_id, f"ha-coap-{device_id}: parent changed from 0xf800 to 0x4000")
+    events = services.db.network_events_between(now - 3600, time.time() + 1)
+    why = change_reasons(services.db, events)
+    by_device = {}
+    for e in events:
+        by_device.setdefault(e["device_id"], []).append(why.get(e["id"]))
+    assert by_device["aa"] == ["update", "update", "update", "update"]   # all within its update's half hour
+    assert by_device["bb"] == ["together"] and by_device["cc"] == ["together"]
+    # aa changed routers 4 times in a day, each with a cause: not on the edge between two
+    assert not [a for a in services.alerts.scan() if a["key"].startswith("switching:")]
+
+
+def test_why_a_parent_changed(services):
+    from hacoap_manager.network import change_reasons
+    now = time.time()
+    events = [
+        {"id": 1, "time": now - 7200, "device_id": "aa", "message": "x: parent changed from 0x4000 to 0xf800"},
+        {"id": 2, "time": now - 3600, "device_id": "aa", "message": "x: parent changed from 0xf800 to 0x4000 (its router went away)"},
+        {"id": 3, "time": now - 1800, "device_id": "aa", "message": "x: parent changed from 0x4000 to 0xf800"},
+        {"id": 4, "time": now - 600, "device_id": "bb", "message": "y: parent changed from 0x4000 to 0xf800"},
+        {"id": 5, "time": now - 598, "device_id": "cc", "message": "z: parent changed from 0x4000 to 0xf800"},
+        {"id": 6, "time": now - 597, "device_id": "dd", "message": "w: parent changed from 0x4000 to 0xf800"},
+        {"id": 7, "time": now - 100, "device_id": "ee", "message": "ee: not in the network any more"},
+    ]
+    services.db.add_activity("aa", "restart", "Restarted", when=now - 1900, actor="")
+    assert change_reasons(services.db, events) == {2: "router", 3: "restart", 4: "together", 5: "together", 6: "together"}
+
+
 async def test_a_dismissed_alert_stays_quiet_while_it_lasts(client, services):
     services.db.upsert_device("aa", name="basil", soil_moisture=18, battery=80, last_seen=time.time())
     dry = services.alerts.scan()[0]
@@ -321,6 +399,29 @@ def test_a_board_that_stopped_sampling(services):
     services.db.upsert_device("1a2b3c4d", last_sample=now)
     services.alerts.scan()
     assert services.db.open_alerts() == []
+
+
+def test_a_sensor_that_doesnt_measure(services):
+    """A battery at 0 % while the board runs, a soil stuck at 100 %: alerts (the gauge's instead of a low
+    battery). A soil that moves, or too few readings, doesn't raise one."""
+    now = time.time()
+    for device_id, plant in (("1a2b3c4d", "basil"), ("5e6f7a8b", "mint"), ("9c0d1e2f", "fern")):
+        services.db.upsert_device(device_id, name=f"ha-coap-{device_id}", plant=plant, address=f"fd11::{plant}",
+                                  last_seen=now, battery=0 if plant == "basil" else 80, soil_moisture=100, soil_mv=70)
+    for i in range(16):
+        when = now - 11 * 3600 + i * 2400
+        services.db.add_reading("1a2b3c4d", 0, 100, 40, 21, when=when, power="battery")
+        services.db.add_reading("5e6f7a8b", 80, 40 + i % 3, 40, 21, when=when, power="battery")
+    for i in range(5):
+        services.db.add_reading("9c0d1e2f", 80, 100, 40, 21, when=now - i * 900, power="battery")
+    raised = {a["key"]: a["message"] for a in services.alerts.scan()}
+    assert set(raised) == {"gauge:1a2b3c4d", "soil-stuck:1a2b3c4d"}
+    assert raised["gauge:1a2b3c4d"].startswith("basil's battery has read 0 % for 12 hours while it kept running")
+    assert raised["soil-stuck:1a2b3c4d"].startswith("basil's soil has read exactly 100 % for 12 hours (its sensor gives 70 mV)")
+    # The soil moves again: that one clears
+    services.db.add_reading("1a2b3c4d", 0, 62, 40, 21, when=now + 1, power="battery")
+    services.alerts.scan()
+    assert {a["key"] for a in services.db.open_alerts()} == {"gauge:1a2b3c4d"}
 
 
 def test_alerts_dismissed_before_the_upgrade_dont_stay_quiet(tmp_path):
@@ -457,3 +558,73 @@ async def test_builds_are_signed_with_the_key_the_boards_take(client, services, 
     assert key["why"].startswith("2 of the boards run an image signed with the development key")
     services.db.upsert_device("bb", image_hash=NEW_HASH)  # half and half: your key
     assert (await client.get("/api/firmware-builds/key")).json()["sign_with"] == "yours"
+
+
+
+# ---------------------------------------------------------------- one-sided links, refused names, SWD flashes
+
+def test_one_sided_link():
+    from hacoap_manager import fleet
+    now = time.time()
+    board = {"parent_rloc16": "0xe400", "parent_rssi": -81, "link_quality": 2, "diag_time": now - 60}
+    heard = [{"parent": "0xe400", "link_margin": m, "link_quality": 3} for m in (29, 31, 30)]
+    found = fleet.one_sided_link(board, heard, now)
+    assert found == {"parent": "0xe400", "hears_db": 19, "heard_db": 30, "rssi": -81}
+    # Both ways alike, or it hears well enough: not one-sided
+    assert fleet.one_sided_link(board, [{**h, "link_margin": 22} for h in heard], now) is None
+    assert fleet.one_sided_link({**board, "parent_rssi": -70}, heard, now) is None
+    # Another parent's readings, or old ones from the board: not known
+    assert fleet.one_sided_link({**board, "parent_rloc16": "0x4000"}, heard, now) is None
+    assert fleet.one_sided_link({**board, "diag_time": now - 3 * 3600}, heard, now) is None
+    # Without its parent's readings: from link qualities (its parent's from when it attached, 'lq_out')
+    assert fleet.one_sided_link({**board, "link_quality": 1, "link_quality_out": 3}, [], now) == \
+        {"parent": "0xe400", "hears_lq": 1, "heard_lq": 3, "rssi": -81}
+    assert fleet.one_sided_link({**board, "link_quality": 2, "link_quality_out": 3}, [], now) is None
+
+
+def test_a_one_sided_link_is_an_alert(services):
+    now = time.time()
+    services.db.upsert_device("aa", name="basil", last_seen=now, parent_rloc16="0x4000", parent_rssi=-82,
+                              link_quality=1, diag_time=now)
+    for minutes in (50, 20):
+        services.db.add_link_sample("aa", "0x4000", 31, -69, 3, when=now - minutes * 60)
+    services.network.cache.write_text(json.dumps({"border_router": {"rloc16": "0x4000"}, "nodes": [], "links": []}))
+    device = services.inventory.describe(services.db.device("aa"))
+    assert device["one_sided"]["heard_db"] == 31
+    services.inventory.refreshed = True
+    [alert] = [a for a in services.alerts.scan() if a["kind"] == "network"]
+    assert alert["key"] == "one-sided:aa" and alert["device_id"] == "aa"
+    assert "basil hears the border router much less well" in alert["message"]
+    assert "18 dB of margin one way, 31 dB the other" in alert["message"]
+    assert "Raise the border router's transmit power to 8" in alert["message"]
+    services.settings.border_router_tx_power = "8"
+    services.db.clear_alert(alert["id"])
+    [alert] = [a for a in services.alerts.scan() if a["kind"] == "network"]
+    assert "already at +8 dBm" in alert["message"]
+
+
+async def test_a_refused_name_is_an_alert_with_its_fix(client, services, monkeypatch):
+    services.db.upsert_device("73065f3a", name="ha-coap-73065f3a", plant="ha-coap-1", last_seen=time.time())
+    problem = {"srp-dup:ha-coap-73065f3a": "The border router refuses the name ha-coap-73065f3a: ..."}
+    services.alerts.check_border_router(problem)
+    services.alerts.check_border_router(problem)                  # seen twice in a row: an alert
+    [alert] = (await client.get("/api/alerts")).json()["open"]
+    assert alert["device_id"] == "73065f3a" and alert["key"] == "srp-dup:ha-coap-73065f3a"
+    assert alert["message"].startswith("ha-coap-1 can't register its name (ha-coap-73065f3a)")
+    restarted = []
+    monkeypatch.setattr(services.border_router, "restart_name_registry", lambda: restarted.append(1) or {"restarted": True})
+    answer = await client.post("/api/border-router/names/restart", headers=CHANGE)
+    assert answer.status_code == 200 and restarted == [1]
+    assert (await client.get("/api/alerts")).json()["open"] == []   # gone at once
+
+
+async def test_no_restart_alert_just_after_an_swd_flash(client, services):
+    services.db.upsert_device("aa", name="basil", address="fd11::1", last_seen=time.time())
+    device = services.db.device("aa")
+    services.alerts.restarted(device, "watchdog", "")
+    assert len(services.alerts.state()["open"]) == 1                # a watchdog restart: an alert
+    services.db.clear_alert(services.alerts.state()["open"][0]["id"])
+    answer = await client.post("/api/devices/aa/flashed", json={"image_hash": "a" * 64}, headers=CHANGE)
+    assert answer.status_code == 200
+    services.alerts.restarted(device, "watchdog", "")
+    assert services.alerts.state()["open"] == []                    # the probe halted it: not one

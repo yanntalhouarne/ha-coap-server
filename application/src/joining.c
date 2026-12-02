@@ -26,6 +26,8 @@
 #include <zephyr/sys/reboot.h>
 #include <version.h>
 
+#include "diag.h"
+#include "buzzer.h"
 #include "joining.h"
 #include "srp.h"
 
@@ -33,11 +35,16 @@ LOG_MODULE_DECLARE(coap_server, CONFIG_COAP_SERVER_LOG_LEVEL);
 
 BUILD_ASSERT(CONFIG_HACOAP_JOIN_RETRY_S <= CONFIG_HACOAP_JOIN_RETRY_SLOW_S,
 	     "Joining retries can only slow down");
+BUILD_ASSERT(CONFIG_HACOAP_JOIN_RETRY_SLOW_S <= CONFIG_HACOAP_JOIN_RETRY_SLOWEST_S,
+	     "Joining retries can only slow down");
+BUILD_ASSERT(CONFIG_HACOAP_JOIN_RETRY_FAST_FOR_S <= CONFIG_HACOAP_JOIN_RETRY_SLOWEST_AFTER_S,
+	     "The slowest retries come last");
 
 #define UNREGISTER_WAIT_MS 3000 // for the SRP removal to reach the server, before the reset
 
 static int attempts;       // since boot, after the SDK's own first one
 static bool unregistering; // forgetting: the SRP removal was sent
+static bool told;          // the "not joined yet" sound was played
 
 /* The joiner's result, in the OpenThread thread (its lock is held) */
 static void on_join_result(otError error, void *context)
@@ -55,11 +62,21 @@ static void on_join_result(otError error, void *context)
 	}
 }
 
+/* Often at first (a commissioner opened around power-on), then less, then seldom: a board left
+ * without a network for hours spares its battery (a 30 min window still gets it). */
 static k_timeout_t next_try(void)
 {
-	bool early = k_uptime_get() < (int64_t)CONFIG_HACOAP_JOIN_RETRY_FAST_FOR_S * MSEC_PER_SEC;
+	int64_t up_s = k_uptime_get() / MSEC_PER_SEC;
 
-	return K_SECONDS(early ? CONFIG_HACOAP_JOIN_RETRY_S : CONFIG_HACOAP_JOIN_RETRY_SLOW_S);
+	if (up_s < CONFIG_HACOAP_JOIN_RETRY_FAST_FOR_S)
+	{
+		return K_SECONDS(CONFIG_HACOAP_JOIN_RETRY_S);
+	}
+	if (up_s < CONFIG_HACOAP_JOIN_RETRY_SLOWEST_AFTER_S)
+	{
+		return K_SECONDS(CONFIG_HACOAP_JOIN_RETRY_SLOW_S);
+	}
+	return K_SECONDS(CONFIG_HACOAP_JOIN_RETRY_SLOWEST_S);
 }
 
 static void on_retry_work(struct k_work *work)
@@ -84,13 +101,19 @@ static void on_retry_work(struct k_work *work)
 	{
 		LOG_ERR("Could not start the joiner (error %d)", error);
 	}
+	/* Still no network after the first retries: one long low beep (open a joining window) */
+	if (!joined && !told && (k_uptime_get() >= (int64_t)CONFIG_HACOAP_JOIN_RETRY_FAST_FOR_S * MSEC_PER_SEC))
+	{
+		told = buzzer_play(BUZZER_NOT_JOINED);
+	}
 	if (!joined)
 	{
 		k_work_schedule(k_work_delayable_from_work(work), next_try());
 	}
 }
 
-static K_WORK_DELAYABLE_DEFINE(retry_work, on_retry_work);
+DIAG_TRACKED_WORK(on_retry_work_tracked, on_retry_work, "join_retry")
+static K_WORK_DELAYABLE_DEFINE(retry_work, on_retry_work_tracked);
 
 /* Erases what makes the device part of its network, OpenThread stopped first (it saves its
  * network info as it stops). */
@@ -130,7 +153,8 @@ static void on_forget_work(struct k_work *work)
 	sys_reboot(SYS_REBOOT_COLD);
 }
 
-static K_WORK_DELAYABLE_DEFINE(forget_work, on_forget_work);
+DIAG_TRACKED_WORK(on_forget_work_tracked, on_forget_work, "forget")
+static K_WORK_DELAYABLE_DEFINE(forget_work, on_forget_work_tracked);
 
 bool joining_has_network(void)
 {
@@ -153,7 +177,9 @@ void joining_start(void)
 	}
 }
 
-void joining_forget(int delay_ms)
+void joining_forget(int delay_ms, enum device_forgot reason)
 {
+	/* Noted first: reported once it joined again, so its timeline says why it lost its network */
+	(void)device_settings_note_forgot(reason);
 	k_work_schedule(&forget_work, K_MSEC(delay_ms));
 }

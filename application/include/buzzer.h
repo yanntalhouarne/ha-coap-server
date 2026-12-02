@@ -18,6 +18,10 @@ enum buzzer_sound
 	BUZZER_CONNECTED, // first successful SRP registration
 	BUZZER_PING,      // 'ping' PUT with payload '1'
 	BUZZER_FORGET,    // S1 held at boot: the network is forgotten
+	BUZZER_POWER_ON,  // the board just started: two short beeps, at once
+	BUZZER_NOT_JOINED, // no network yet after the first retries: open a joining window
+	BUZZER_LOST_NETWORK, // it had its network, and has heard no parent for a while (out of range?)
+	BUZZER_COUNT
 };
 
 /* Plays 'sound' in the background. Returns false if another sound is already playing. */

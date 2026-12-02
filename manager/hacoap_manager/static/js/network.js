@@ -13,6 +13,7 @@ import { initTree, renderTree } from './tree.js';
 import { initNetLive, markWeakPoints, radioDetails, renderRadio, renderWeakPoints } from './netlive.js';
 import { drawTrails, drawWhatIf, flyTo, initNetPlus, linkHistory, loadRoundTrips, loadSignalHistory, noteMoves, roundTripDetails,
   whatIfSamples } from './netplus.js';
+import { afterPlace, decorateMesh, initNetExtra, markRoute, routePick, twoWayDetails } from './netextra.js';
 
 // ------------------------------------------------------------------ network
 
@@ -21,6 +22,7 @@ export const net = { state: null, positions: new Map(), dragged: new Set(), sele
   viewing: null, history: [], heatmap: false, allNames: false, allLinks: false, view: 'mesh', lens: 'battery', weakPoints: false,
   batteryLife: new Map(),  // device_id → days its battery lasts (its trend over two weeks), for the battery lens
   showLog: true, whatIf: null, signalHistory: {}, lastParents: null, lastMoved: [],
+  rooms: true, twoWay: false, busyLinks: true, radar: false, radarWall: false, tilt: false, route: null,  // netextra.js
   treeFolded: new Set(), treeSideways: false, treePositions: null };
 // The reading on screen: the latest, or an earlier one picked on the history slider.
 export const shownTopology = () => (net.viewing ? net.viewing.topology : net.state && net.state.topology);
@@ -48,8 +50,10 @@ export const AVATAR_R = 20;
 export let clipIds = 0;
 
 // What a board's ring shows (Lens on the map's toolbar): how long its battery lasts (the default),
-// its soil, its firmware against the release, its signal to its parent, or how long ago it was heard from.
-export const LENSES = [['battery', 'battery life'], ['soil', 'soil'], ['firmware', 'firmware'], ['signal', 'signal'], ['heard', 'last heard']];
+// its soil, its firmware against the release, its signal to its parent, how long ago it was heard from,
+// or its soil as water in a jar (its photo filled up to its soil moisture, with a gentle wave).
+export const LENSES = [['battery', 'battery life'], ['soil', 'soil'], ['firmware', 'firmware'], ['signal', 'signal'], ['heard', 'last heard'],
+  ['jar', 'water jars']];
 const FULL_LIFE_DAYS = 180;  // the battery lens's ring is full from six months left
 const POLL_S = { battery: 3, usb: 0.5 };  // how often a board checks in with its parent: the default poll period, or on USB
 
@@ -102,7 +106,7 @@ export function boardAvatar(node, r) {
   const state_ = !device ? '' : !device.online ? ' offline' : '';
   // Its heartbeat: a ripple at the rhythm it checks in with its parent (none while it's offline)
   const beat = device && device.online && !calmMotion() ? (onUsb(device) ? POLL_S.usb : POLL_S.battery) : null;
-  return svg('g', { class: `avatar${state_}` },
+  return svg('g', { class: `avatar${state_}${net.lens === 'jar' ? ' jar-lens' : ''}` },
     beat ? svg('circle', { r: ring, class: 'heartbeat', style: `--beat:${beat}s; animation-delay:-${(Math.random() * beat).toFixed(2)}s` }) : null,
     svg('circle', { r: ring, class: 'gauge-track' }),
     lens.fraction !== null ? svg('circle', { r: ring, class: `gauge ${lens.tone ? `lens-${lens.tone}` : ''}`, transform: 'rotate(-90)',
@@ -112,7 +116,27 @@ export function boardAvatar(node, r) {
     device && device.photo
       ? svg('image', { href: photoUrl(device), x: -r, y: -r, width: 2 * r, height: 2 * r, 'clip-path': `url(#${clip})`,
         preserveAspectRatio: 'xMidYMid slice' })
-      : svg('use', { href: '#hacoap-glyph', x: -r * 0.72, y: -r * 0.72, width: r * 1.44, height: r * 1.44, class: 'avatar-glyph' }));
+      : svg('use', { href: '#hacoap-glyph', x: -r * 0.72, y: -r * 0.72, width: r * 1.44, height: r * 1.44, class: 'avatar-glyph' }),
+    net.lens === 'jar' && device ? jarWater(device, r, clip) : null);
+}
+
+// The water jars lens: the avatar filled with water up to its soil moisture, two waves drifting on
+// top (still with "reduce motion"), amber when it needs water
+function jarWater(device, r, clip) {
+  const soil = device.soil_moisture;
+  if (soil === null || soil === undefined) return null;
+  const level = r - (2 * r * Math.max(0, Math.min(100, soil))) / 100;
+  const wave = (amplitude, wavelength) => {
+    let d = `M${-3 * r},${level}`;
+    for (let x = -3 * r; x < 3 * r; x += wavelength) {
+      d += ` q${wavelength / 4},${-amplitude} ${wavelength / 2},0 t${wavelength / 2},0`;
+    }
+    return `${d} L${3 * r},${r + 2} L${-3 * r},${r + 2} Z`;
+  };
+  return svg('g', { class: `jar${device.needs_water ? ' dry' : ''}${device.online ? '' : ' off'}`, 'clip-path': `url(#${clip})` },
+    svg('path', { class: 'jar-wave back', d: wave(r * 0.09, r * 1.1), style: `--wl:${(r * 1.1).toFixed(2)}px` }),
+    svg('path', { class: 'jar-wave', d: wave(r * 0.07, r * 0.8), style: `--wl:${(-r * 0.8).toFixed(2)}px` }),
+    svg('path', { class: 'jar-shine', d: `M${-r * 0.62},${-r * 0.35} A${r * 0.75},${r * 0.75} 0 0 1 ${-r * 0.2},${-r * 0.7}` }));
 }
 
 // The one thing to know about a board at a glance, as a small badge on its circle.
@@ -354,19 +378,44 @@ export function layoutNetwork(topology, aspect = 1.8) {
       });
       continue;
     }
-    const out = Math.atan2(parent.y, parent.x);
-    // Far enough apart that avatars don't touch: about 80 units between neighbours
-    const r0 = kids.length > 5 ? 120 : 110;
-    const spread = Math.min(2.6, (80 / r0) * (kids.length - 1) / (kids.length > 5 ? 2 : 1));
+    // Away from the node it reaches the border router through
+    const via = byId.get(tree.towards.get(parentId)) || center || { x: 0, y: 0, node: {} };
+    const out = Math.atan2(parent.y - via.y, parent.x - via.x);
+    // Strong: close to its parent. Neighbours far enough apart that they don't touch, each step's
+    // angle from the distance there (closer children need a wider angle); when they don't fit around
+    // the router, its way in kept clear (the arc where a child would touch the node it goes through),
+    // all of them farther by the same factor: the order of their distances, the link strengths, stays
+    let radii = kids.map((n) => 75 + 150 * weakness(tree.linkOf(n.id, parentId)));
+    // The angle that puts two neighbours their gap apart, in a straight line
+    const steps = (rs) => rs.slice(1).map((r, i) => {
+      const gap = nodeGap(kids[i].node) + nodeGap(kids[i + 1].node) + 8, mid = (r + rs[i]) / 2;
+      return 2 * Math.asin(Math.min(1, gap / (2 * mid)));
+    });
+    const toVia = Math.hypot(parent.x - via.x, parent.y - via.y);
+    for (let tries = 0; tries < 6; tries++) {
+      const r = radii.reduce((a, b) => a + b, 0) / radii.length;
+      const clear = 34 + nodeGap(via.node || {}) + 6;
+      // Within this angle of the way in, a child would touch the node it goes through
+      const cos = (r * r + toVia * toVia - clear * clear) / (2 * r * toVia || 1);
+      const blocked = Math.max(0.6, Math.min(Math.PI, 2 * Math.acos(Math.max(-1, Math.min(1, cos))) + 0.12));
+      const fits = 2 * Math.PI - blocked;
+      const needed = steps(radii).reduce((a, b) => a + b, 0);
+      if (needed <= fits) break;
+      radii = radii.map((x) => (x * needed * 1.03) / fits);
+    }
+    const angles = steps(radii);
+    let angle = out - angles.reduce((a, b) => a + b, 0) / 2;
     kids.forEach((n, i) => {
-      const angle = kids.length === 1 ? out : out - spread / 2 + (spread * i) / (kids.length - 1);
-      const r = 75 + 150 * weakness(tree.linkOf(n.id, parentId));  // strong: close to its parent
-      n.x = parent.x + Math.cos(angle) * r; n.y = parent.y + Math.sin(angle) * r;
+      if (i > 0) angle += angles[i - 1];
+      n.x = parent.x + Math.cos(angle) * radii[i]; n.y = parent.y + Math.sin(angle) * radii[i];
     });
   }
   for (const n of nodes) {
     const moved = net.dragged.has(n.id) && net.positions.get(n.id);
     if (moved) { n.x = moved.x; n.y = moved.y; }
+  }
+  separateNodes(nodes, byId, center);
+  for (const n of nodes) {
     net.positions.set(n.id, { x: n.x, y: n.y });
     const way = wayLink(tree, n.id);
     n.quality = way ? linkStrength(way).quality : undefined;
@@ -382,6 +431,60 @@ export function layoutNetwork(topology, aspect = 1.8) {
   return { nodes, springs, byId, center };
 }
 
+// How much room a node needs on each side: a board's photo, its ring and its name; a router's circle
+function nodeGap(node) {
+  return node.device_id ? 34 : node.border_router ? 34 : 22;
+}
+
+// Nodes still overlapping (two routers' children meeting, a child on a router) turn apart around
+// what they hang from: a child around its parent, a router around the border router, with its
+// children. A turn keeps every link's length (its strength), only the angle changes. Nodes you
+// dragged stay where you put them.
+export function separateNodes(nodes, byId, center) {
+  const anchorOf = (n) => (n === center ? null : n.node.parent ? byId.get(String(n.node.parent)) : center);
+  const below = new Map();
+  for (const n of nodes) {
+    const parent = n.node.parent ? byId.get(String(n.node.parent)) : null;
+    if (parent) below.set(parent, [...(below.get(parent) || []), n]);
+  }
+  const turn = (n, about, by) => {
+    const group = [n, ...(n.node.parent ? [] : (below.get(n) || []))];  // a router turns with its children
+    const cos = Math.cos(by), sin = Math.sin(by);
+    for (const m of group) {
+      if (net.dragged.has(m.id)) continue;
+      const dx = m.x - about.x, dy = m.y - about.y;
+      m.x = about.x + dx * cos - dy * sin; m.y = about.y + dx * sin + dy * cos;
+    }
+  };
+  for (let round = 0; round < 120; round++) {
+    let overlaps = 0;
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const a = nodes[i], b = nodes[j];
+        if (anchorOf(a) === b || anchorOf(b) === a) continue;  // a child and its parent: their link's length
+        const need = nodeGap(a.node) + nodeGap(b.node) + 6;
+        const d = Math.hypot(b.x - a.x, b.y - a.y);
+        if (d >= need) continue;
+        overlaps++;
+        const push = (need - d) / 2 + 0.5;
+        let first = 0;
+        for (const [n, other] of [[a, b], [b, a]]) {
+          const about = anchorOf(n);
+          if (!about || net.dragged.has(n.id)) continue;
+          const rx = n.x - about.x, ry = n.y - about.y, r = Math.hypot(rx, ry) || 1;
+          // Along the circle around its anchor, away from the other node (two on the same spot
+          // around the same anchor: opposite ways)
+          let away = (-ry * (n.x - other.x) + rx * (n.y - other.y)) >= 0 ? 1 : -1;
+          if (first && anchorOf(a) === anchorOf(b) && away === first) away = -first;
+          first = first || away;
+          turn(n, about, (away * push) / r);
+        }
+      }
+    }
+    if (!overlaps) break;
+  }
+}
+
 export function placeNode(n) {
   n.group.setAttribute('transform', `translate(${n.x},${n.y})`);
 }
@@ -393,6 +496,7 @@ export function placeLinks(springs) {
     s.hit.setAttribute('d', d);
     if (s.flow) s.flow.setAttribute('d', d);
   }
+  afterPlace();  // the rooms, the two-way lines, the radar follow (netextra.js)
 }
 
 // A faint grid of dots behind a drawing, moving with it as it's panned and zoomed.
@@ -468,6 +572,7 @@ export function renderNetwork() {
   const placed = new Map(layout.nodes.map((n) => [n.id, { x: n.x, y: n.y, placed: true }]));
   drawWhatIf(drawing, 'mesh', placed);
   drawTrails(drawing, moved.map((m) => ({ ...m, to: placed.get(m.id) })));
+  decorateMesh(drawing, layout);
 
   // Glide from where the nodes were (after a new reading), else just place them
   const moving = layout.nodes.filter((n) => before.has(n.id) &&
@@ -531,6 +636,7 @@ export function applyFocus() {
     row.classList.toggle('selected', row.dataset.node === net.selected);
     row.classList.toggle('pointed', row.dataset.node === net.hover);
   }
+  markRoute();
 }
 
 // Pointing at a node (in any view or the list): the highlight, and a small card on the map
@@ -568,6 +674,7 @@ export function showTip(id) {
 
 // Selecting a node (a click in any view or the list): its details, and the highlight kept.
 export function selectNode(id, reveal = false, fly = false) {
+  if (net.route) return routePick(String(id));  // finding a route: the click is one of its ends (no details over the map)
   const topology = shownTopology();
   const node = topology && meshTree(topology).byId.get(String(id));
   if (node) showNodeDetails(node, reveal);
@@ -826,7 +933,7 @@ export function showLinkDetails(spring) {
       ['Link quality in / out', spring.link.link_quality_in !== null && spring.link.link_quality_in !== undefined
         ? `${spring.link.link_quality_in} / ${spring.link.link_quality_out ?? '?'} (of 3)` : ''],
       ['Measured by', spring.link.from_board ? 'the board itself (the border router gave no signal for it)' : ''],
-    ]), ...[linkHistory(spring)].filter(Boolean));
+    ]), ...[twoWayDetails(spring), linkHistory(spring)].filter(Boolean));
 }
 
 export function renderNetworkLegend() {
@@ -1072,6 +1179,7 @@ export function pulseBoard(deviceId) {
 
 initNetLive();
 initNetPlus();
+initNetExtra();
 initTree();
 
 // The lens: what the boards' rings show

@@ -15,6 +15,8 @@
 
 #include <stdbool.h>
 
+#include "device_settings.h"
+
 /* Call after openthread_start(). Retries joining until the device has a network. */
 void joining_start(void);
 
@@ -25,6 +27,6 @@ bool joining_has_network(void);
  * can go out first), and after removing its SRP registration when attached. Only the network
  * is erased: the device's settings and its SRP key stay. It then boots without a network, and
  * joins again. Callable from any thread. */
-void joining_forget(int delay_ms);
+void joining_forget(int delay_ms, enum device_forgot reason);
 
 #endif // JOINING_H_

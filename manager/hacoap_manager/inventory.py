@@ -5,6 +5,7 @@ Newer firmware keeps its latest samples ('hist'): each refresh reads the ones th
 changed (a plant watered, a board plugged in) arrives as it's taken (on_history)."""
 
 import asyncio
+import json
 import logging
 import time
 
@@ -59,11 +60,37 @@ POWER_CHANGES = {
 }
 
 
+# What the system work queue was doing when the watchdog fired (firmware's DIAG_TRACKED_WORK names)
+WATCHDOG_WORK = {
+    "sample": "taking a sample", "push": "telling Home Assistant and the app about a change",
+    "store": "saving its settings", "join_retry": "trying to join the network", "forget": "forgetting its network",
+    "lost_beep": "beeping for its lost network", "fast_poll": "changing how often it polls",
+    "normal_poll": "changing how often it polls", "poll_apply": "changing how often it polls",
+    "power": "checking its power", "usr_button": "handling its button",
+}
+
+
+def watchdog_text(record):
+    """The watchdog's record ("<handler>/<thread>", newer firmware) in words: what hung."""
+    work, _, thread = record.partition("/")
+    busy = thread not in ("", "-", "idle", "sysworkq")
+    if work in ("", "-"):
+        return f"{thread} kept the processor, so nothing else ran" if busy else ""
+    task = WATCHDOG_WORK.get(work, f"its {work} task")
+    if thread == "idle":
+        return f"stuck {task}: it waited for something that never came"
+    if busy:
+        return f"stuck {task}, while {thread} kept the processor"
+    return f"stuck {task}"
+
+
 def reset_text(cause, fault=""):
     text = RESET_CAUSES.get(cause, cause or "an unknown reason")
     if cause == "crash" and fault:
         reason, _, address = fault.partition("@")
         text += f" (fatal error {reason} at 0x{address})"
+    elif cause == "watchdog" and fault and watchdog_text(fault):
+        text += f" ({watchdog_text(fault)})"
     return text
 
 
@@ -78,6 +105,9 @@ class Inventory:
         self._last_rediscover = float("-inf")
         self.on_restart = None  # called with (device, cause, fault) after a restart that's a problem
         self.on_pushed = None   # called with the device after it pushed new samples
+        self.boot_key = None    # (image_hash) -> the key its bootloader takes, from the image it runs (app.py)
+        self.updating = lambda device_id: False  # an update talks to it over mcumgr now (app.py): no slots read then
+        self._slot_tasks = {}   # device_id: its image being read after a firmware change
         self.observer = None    # observes the boards' 'hist' (coap.Observer), from the first refresh
         self._push_tasks = set()  # reads after a push without samples (a setting changed, a pump run ended)
         self._pump_started = {}   # device_id: when this app last started its pump (before its activity notes it)
@@ -111,7 +141,11 @@ class Inventory:
                 "needs_water": fleet.needs_water(device, self.settings),
                 "tank": fleet.tank_state(device, runs, self.settings, [r for r in recent if r[0] >= recent_since], now),
                 "watering_missed": missed,
-                "watering_rule": autowater.rule_of(device)}
+                "watering_rule": autowater.rule_of(device),
+                # It hears its parent much less well than its parent hears it (messages to it get lost)
+                "one_sided": fleet.one_sided_link(device, self.db.link_samples(device["device_id"], now - fleet.ONE_SIDED_HOURS * 3600), now),
+                # 'yours', 'development' or None (not known: its image isn't in the library, or not read)
+                "boot_key": self.boot_key(device["image_hash"]) if self.boot_key and device.get("image_hash") else None}
 
     def devices(self):
         return [self.describe(d) for d in self.db.devices()]
@@ -186,6 +220,15 @@ class Inventory:
         if self.observer is not None:
             self.observer.close()
             self.observer = None
+
+    def _firmware_answers(self, fw_version, resource):
+        """Whether a board on this firmware answered 'diag' (or 'hist'): then one that doesn't answer
+        lost the answer on the way (a sleepy board on a weak link does now and then), and isn't
+        older firmware without it."""
+        if not fw_version:
+            return False
+        flag, answered = ("no_diag_fw", "diag_time") if resource == "diag" else ("no_hist_fw", "hist_boot")
+        return any(d["fw_version"] == fw_version and not d[flag] and d[answered] is not None for d in self.db.devices())
 
     async def _observe_history(self, address, from_seq, options):
         """Reads the board's samples from 'from_seq' on, and registers to be sent its new ones."""
@@ -296,9 +339,12 @@ class Inventory:
         if not device["address"]:
             raise InventoryError(f"{device_id} has no network address")
         options = self._coap_options()
-        # Firmware without 'diag' or 'hist' doesn't answer them: once seen, not asked again until an update.
-        ask_diag = not device["no_diag_fw"] or device["no_diag_fw"] != device["fw_version"]
-        ask_hist = not device["no_hist_fw"] or device["no_hist_fw"] != device["fw_version"]
+        # Firmware without 'diag' or 'hist' doesn't answer them: once seen, not asked again until an
+        # update. Unless a board on that firmware answers them: then it was an answer lost on the way.
+        ask_diag = (not device["no_diag_fw"] or device["no_diag_fw"] != device["fw_version"]
+                    or self._firmware_answers(device["fw_version"], "diag"))
+        ask_hist = (not device["no_hist_fw"] or device["no_hist_fw"] != device["fw_version"]
+                    or self._firmware_answers(device["fw_version"], "hist"))
         requests = [coap.get_info(device["address"], **options), coap.get_data(device["address"], **options)]
         if ask_diag:
             requests.append(coap.get_diag(device["address"], **options))
@@ -325,8 +371,8 @@ class Inventory:
             diag = answers[2]
             if isinstance(diag, coap.Diagnostics):
                 fields.update(self._diagnostics(device, diag))
-            elif isinstance(diag, (TimeoutError, coap.CoapError)):
-                fields["no_diag_fw"] = info.fw_version  # older firmware
+            elif isinstance(diag, (TimeoutError, coap.CoapError)) and not self._firmware_answers(info.fw_version, "diag"):
+                fields["no_diag_fw"] = info.fw_version  # older firmware (not an answer lost on a weak link)
             elif isinstance(diag, BaseException) and not isinstance(diag, OSError):
                 raise diag
         history = answers[-1] if ask_hist else None
@@ -334,7 +380,7 @@ class Inventory:
             fields["no_hist_fw"] = ""
             await self._read_more_history(device, history, options)  # its samples are its readings
         else:
-            if ask_hist and isinstance(history, (TimeoutError, coap.CoapError)):
+            if ask_hist and isinstance(history, (TimeoutError, coap.CoapError)) and                     (isinstance(history, coap.NoHistory) or not self._firmware_answers(info.fw_version, "hist")):
                 fields["no_hist_fw"] = info.fw_version  # older firmware
             elif ask_hist and isinstance(history, BaseException) and not isinstance(history, OSError):
                 raise history
@@ -342,7 +388,30 @@ class Inventory:
             self.db.add_reading(device_id, data.battery, data.soil_moisture, data.air_humidity, data.temperature,
                                 power=fields.get("power", ""))
         self._traffic(device_id, "read")
+        # Its image (which key it runs, its hash): only mcumgr says, so it's read when it may have
+        # changed: another commit, a restart (flashed over SWD, updated elsewhere), or never read yet
+        if (info.fw_version != device["fw_version"] or not device["image_hash"]
+                or (fields.get("boots") is not None and device["boots"] is not None and fields["boots"] != device["boots"])):
+            self._read_slots_soon(device_id)
         return self._changed(self.db.upsert_device(device_id, **fields))
+
+    def _read_slots_soon(self, device_id):
+        """Reads its image slots in the background (not during an update to it, once at a time)."""
+        if self.updating(device_id) or device_id in self._slot_tasks:
+            return
+
+        async def read():
+            try:
+                await self.read_slots(device_id)
+            except (InventoryError, OSError, TimeoutError) as exc:
+                log.info("Couldn't read %s's image after a firmware change: %s", device_id, exc)
+            finally:
+                self._slot_tasks.pop(device_id, None)
+
+        try:
+            self._slot_tasks[device_id] = asyncio.get_running_loop().create_task(read())
+        except RuntimeError:
+            pass  # no event loop (a test calling it directly)
 
     def _diagnostics(self, device, diag):
         """The fields 'diag' sets, after recording any restart since the last answer."""
@@ -358,19 +427,40 @@ class Inventory:
         if restarted:
             # Several restarts between two refreshes: only the last one's cause is known.
             count = diag.boots - previous if diag.boots > previous else 1  # a lower count: its flash was erased
-            message = f"Restarted: {reset_text(diag.reset, diag.fault)}"
+            message = f"Restarted: {reset_text(diag.reset, diag.fault or diag.watchdog)}"
             if count > 1:
                 message += f" ({count} restarts since the last check)"
             self.db.add_activity(device["device_id"], "restart", message, when=now - diag.uptime_s, actor="")
             if diag.reset in BAD_RESETS and self.on_restart is not None:
-                self.on_restart(device, diag.reset, diag.fault)
+                self.on_restart(device, diag.reset, diag.fault or diag.watchdog)
+        # Why it forgot its network (newer firmware says, once it joined again): noted once
+        if diag.forgot and diag.forgot != device["forgot"]:
+            how, boot = diag.forgot.split("@")
+            why = {"button": "S1 held for 10 s as it started", "app": "asked to (Forget its network)"}[how]
+            self.db.add_activity(device["device_id"], "network", f"It had forgotten its Thread network (boot {boot}): {why}", actor="")
+        # Its parent changes since boot: each new one in its timeline, with why
+        if diag.parent_changes is not None and not restarted and device["parent_changes"] is not None \
+                and diag.parent_changes > device["parent_changes"]:
+            count = diag.parent_changes - device["parent_changes"]
+            why = {"better": "it found a better one (it heard its parent weakly)",
+                   "lost": "it had lost the one before"}.get(diag.parent_why, "")
+            self.db.add_activity(device["device_id"], "network",
+                                 f"Changed its parent{f' ({count} times)' if count > 1 else ''}{f': {why}' if why else ''}", actor="")
         # Its power now, not as the refresh started: a sample it pushed meanwhile may have told already
         power = device["power"]
         if diag.power and power and diag.power != power and diag.power in POWER_CHANGES:
             self.db.add_activity(device["device_id"], "power", POWER_CHANGES[diag.power], actor="")
-        fields = dict(boots=diag.boots, reset_cause=diag.reset, fault=diag.fault, uptime_s=diag.uptime_s,
+        # 'fault': a crash's record, or the watchdog's (one or the other: the last restart's)
+        fields = dict(boots=diag.boots, reset_cause=diag.reset, fault=diag.fault or diag.watchdog, uptime_s=diag.uptime_s,
                       role=diag.role, srp_state=diag.srp, rloc16=diag.rloc16, parent_rloc16=diag.parent, parent_rssi=diag.rssi,
-                      link_quality=diag.link_quality, soil_mv=diag.soil_mv, diag_time=now, no_diag_fw="", power=diag.power)
+                      link_quality=diag.link_quality, soil_mv=diag.soil_mv, diag_time=now, no_diag_fw="", power=diag.power,
+                      battery_mv=diag.battery_mv, sensors_failed=diag.failed, link_quality_out=diag.link_quality_out)
+        if diag.parent_changes is not None:
+            fields["parent_changes"] = diag.parent_changes
+        if diag.radio is not None:
+            fields["radio"] = json.dumps(diag.radio)
+        if diag.forgot:
+            fields["forgot"] = diag.forgot
         if diag.button_s is not None:
             # Its pump's runs with its button since the last answer (all of them since boot after a
             # restart), for its water tank. Not known before the first answer.

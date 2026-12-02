@@ -219,6 +219,16 @@ function timeLeft(key, progress) {
   return seconds < 90 ? `≈ ${Math.round(seconds)} s left` : `≈ ${Math.round(seconds / 60)} min left`;
 }
 
+// An upload that stopped (the board didn't answer): when it's tried again, from where it got to.
+// At connect: a board that didn't answer at first, waited for until it's heard (or gives up)
+const clock = (time) => new Date(time * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+function waitNote(t) {
+  if (!t.waiting_until) return '';
+  // A time, not a countdown: the page is redrawn only when the update moves
+  if (t.step === 'connecting') return `no answer: trying again at ${clock(t.waiting_until)}, or as soon as it's heard (until ${clock(t.gives_up_at)})`;
+  return `no answer: trying again at ${new Date(t.waiting_until * 1000).toLocaleTimeString()}`;
+}
+
 function ring(progress) {
   const r = 9, around = 2 * Math.PI * r;
   return svg('svg', { class: 'step-ring', viewBox: '-12 -12 24 24', 'aria-hidden': 'true' },
@@ -245,11 +255,13 @@ function targetTimeline(job, t) {
         h('span', { class: 'step-label' }, label));
     }
     const uploading = states[i] === 'active' && step === 'uploading';
+    const waitingToConnect = states[i] === 'active' && step === 'connecting' && t.waiting_until;
     return h('li', { class: `step ${states[i]}` },
       h('span', { class: 'step-mark' }, uploading ? ring(t.progress)
         : svg('svg', { class: 'icon', 'aria-hidden': 'true' }, svg('use', { href: `#i-${stepIcon[states[i]]}` }))),
       h('span', { class: 'step-label' }, uploading ? `${label} ${Math.round(t.progress * 100)} %` : label),
-      uploading ? h('span', { class: 'step-note' }, timeLeft(key, t.progress)) : null);
+      uploading ? h('span', { class: 'step-note' }, waitNote(t) || timeLeft(key, t.progress))
+        : waitingToConnect ? h('span', { class: 'step-note' }, waitNote(t)) : null);
   }));
 }
 
@@ -280,7 +292,42 @@ function jobHeader(job) {
         state.jobs.set(updated.id, updated);
         renderJobs();
         notify('Cancelling: the board being updated finishes, the ones after it won\u2019t start', 'info', 5000);
-      }) }, cancelling ? 'Cancelling\u2026' : 'Cancel the rest') : null);
+      }) }, cancelling ? 'Cancelling\u2026' : 'Cancel the rest') : null,
+    retryButton(job));
+}
+
+// A finished update's boards that weren't updated (failed, skipped after a failure, cancelled):
+// the same image and options again, for them only, without stopping at the first failure
+const NOT_UPDATED = ['failed', 'skipped', 'cancelled'];
+
+function retryButton(job) {
+  if (['running', 'paused'].includes(job.state)) return null;
+  const again = job.targets.filter((t) => NOT_UPDATED.includes(t.status));
+  if (!again.length) return null;
+  const names = again.map((t) => t.label).join(', ');
+  return h('button', { class: 'btn btn-sm btn-outline-primary ms-auto', type: 'button',
+    title: `The same image again for ${names}, without stopping at the first failure`,
+    onclick: (e) => busy(e.currentTarget, async () => {
+      if ([...state.jobs.values()].some((j) => ['running', 'paused'].includes(j.state))) {
+        notify('An update is running: retry once it\u2019s done', 'warning');
+        return;
+      }
+      const targets = again.map((t) => (t.transport === 'serial' ? { transport: 'serial', serial_port: t.address }
+        : { device_id: t.device_id, transport: 'udp' }));
+      const body = { image_hash: job.image_hash, targets, stop_on_failure: false, staged: false,
+        ignore_battery: job.ignore_battery, permanent: job.permanent, allow_unverified: true };
+      let retry;
+      try {
+        retry = await api('POST', '/api/updates', body, { quiet: true });
+      } catch (error) {
+        if (!/signed with the development key/.test(error.message)) { notify(error.message, 'danger'); return; }
+        if (!confirm(`${error.message}\n\nUpdate anyway?`)) return;
+        retry = await api('POST', '/api/updates', { ...body, allow_key_change: true });
+      }
+      state.jobs.set(retry.id, retry);
+      renderJobs();
+      notify(`Updating again: ${names}`, 'info', 4000);
+    }) }, `Retry ${again.length === 1 ? again[0].label : `the ${again.length} not updated`}`);
 }
 
 export function renderJobs() {

@@ -7,6 +7,8 @@
       battery       Production firmware: sleepy end device, updates over USB and over Thread.
                     Output in application\build (where the update scripts look).
       usb-logging   Adds the console and logs on a second USB serial port.
+      rtt-logging   The logs (OpenThread's too) over SEGGER RTT, read through the SWD connector:
+                    for a board whose USB doesn't work.
       uart-console  Adds the console and logs on the J4 UART.
       debug         Adds asserts, -Og and thread info, for a debugger.
     Other variants are built in application\build_<variant>. Every build starts from a clean
@@ -19,7 +21,7 @@
     powershell -ExecutionPolicy Bypass -File scripts\build.ps1 battery -DCONFIG_HACOAP_SENSOR_SAMPLE_PERIOD_S=900
 #>
 param(
-    [ValidateSet("battery", "usb-logging", "uart-console", "debug")]
+    [ValidateSet("battery", "usb-logging", "rtt-logging", "uart-console", "debug")]
     [string]$Variant = "battery",
     [string]$NcsVersion = "v2.4.3",
     [Parameter(ValueFromRemainingArguments = $true)]
@@ -32,6 +34,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 $variants = @{
     "battery"      = @()
     "usb-logging"  = @("-DEXTRA_CONF_FILE=overlay-logging.conf;overlay-usb.conf", "-DEXTRA_DTC_OVERLAY_FILE=boards/usb-console.overlay")
+    "rtt-logging"  = @("-DEXTRA_CONF_FILE=overlay-logging.conf;overlay-rtt.conf")
     "uart-console" = @("-DEXTRA_CONF_FILE=overlay-uart.conf;overlay-logging.conf", "-DEXTRA_DTC_OVERLAY_FILE=boards/uart.overlay")
     "debug"        = @("-DEXTRA_CONF_FILE=overlay-debug.conf")
 }
@@ -56,6 +59,15 @@ $westArgs = @("build", "-p", "always", "-d", $buildDir, "application", "--") + $
 & $nrfutil toolchain-manager launch --ncs-version $NcsVersion --chdir $repo -- west @westArgs
 if ($LASTEXITCODE -ne 0) {
     throw "Build failed (exit code $LASTEXITCODE)"
+}
+
+# MCUboot (swap using move) starts an image only if the slot keeps a free sector and its status
+# area at the end: a bigger one is refused, and the board stays in the bootloader
+$slot = 0x79000; $spare = 0x1000 + 0x1000
+$image = (Get-Item (Join-Path $repo "$buildDir/zephyr/app_update.bin")).Length
+if ($image -gt $slot - $spare) {
+    throw (("The image is too big for MCUboot: {0} bytes, at most {1} (the slot, 0x{2:x}, less a sector and the swap status). " +
+            "A board wouldn't start it. Turn something off (asserts, logs).") -f $image, ($slot - $spare), $slot)
 }
 
 Write-Host ""

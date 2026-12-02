@@ -61,18 +61,13 @@ config HACOAP_POWER_CHECK_S
 	range 1 3600
 	default 10
 
-config HACOAP_BOOT_PROBE
-	bool "Diagnostic build: boot breadcrumbs in the board's settings"
+config HACOAP_DEBUG_APP
+	bool "Debug build: the application's own code at -Og"
 	help
-	  For an image that doesn't start after an update (the bootloader reverts it, and
-	  it's never seen): as it starts, it writes how far it got into two settings, which
-	  the previous firmware reports over mcumgr after the revert. 'sample_s' is the stage
-	  reached times 1000 plus the uptime in seconds (1: main, 2: watchdog set up, 3: after
-	  the boot delay, 4: boot counted, 5: USB, 6: sensors, 7: CoAP, 8: OpenThread
-	  started, 9 and up: every 5 s after). 'soil_wet_mv' is 1 + 100 times the reset cause
-	  (diag.h) + 10 if the watchdog was already running. Once the boot got through
-	  (stage 20), it puts both back as they were: they stay only when it got stuck.
-	  Not for boards in use.
+	  The application's sources (src/) compiled with -Og, for stepping through them in a
+	  debugger, and the rest (Zephyr, OpenThread, the drivers) for size as usual: -Og
+	  everywhere (CONFIG_DEBUG_OPTIMIZATIONS) makes an image too big for MCUboot to start.
+	  Set by overlay-debug.conf.
 
 config HACOAP_REMOTE_LOG
 	bool "Log over the air (the 'log' CoAP resource)"
@@ -173,6 +168,37 @@ config HACOAP_JOIN_RETRY_FAST_FOR_S
 	int "For this long after boot (s)"
 	range 0 86400
 	default 600
+
+config HACOAP_LOST_BEEP_AFTER_S
+	int "Beep when the network is lost for this long (s, 0: never)"
+	range 0 864000
+	default 1800
+	help
+	  A board that had its Thread network and then hears no parent (no
+	  router in range, its router unplugged) beeps three times after this
+	  long, then every HACOAP_LOST_BEEP_AGAIN_S while it stays lost: someone
+	  near it knows to move it, or a router closer. Not for a board that
+	  never joined (HACOAP_JOIN_RETRY_*'s beep) or that forgot its network.
+
+config HACOAP_LOST_BEEP_AGAIN_S
+	int "...and again every (s)"
+	range 60 864000
+	default 21600
+
+config HACOAP_JOIN_RETRY_SLOWEST_AFTER_S
+	int "From this long after boot (s)..."
+	range 0 864000
+	default 3600
+
+config HACOAP_JOIN_RETRY_SLOWEST_S
+	int "...try only every (s)"
+	range 10 86400
+	default 900
+	help
+	  A board without a network an hour after it started tries every 15
+	  minutes: a 30 minute joining window still gets it, and a board left
+	  unjoined doesn't drain its battery. Powering it off and on again makes
+	  it try often again.
 
 config HACOAP_JOIN_RETRY_SLOW_S
 	int "Then try every (s)"

@@ -6,6 +6,7 @@ import { deviceName } from './devices.js';
 import { detailsTable } from './network.js';
 import { countTo, waitForBoard } from './motion.js';
 import { devicePage } from './device.js';
+import { openCalibration } from './setup.js';
 
 // As inventory.py's RESET_CAUSES says them
 export const RESETS = {
@@ -38,13 +39,50 @@ export function srpText(device) {
   }
 }
 
+// What the system work queue was doing when the watchdog fired (newer firmware's record,
+// "<handler>/<thread>"; the same words as inventory.watchdog_text)
+const WATCHDOG_WORK = {
+  sample: 'taking a sample', push: 'telling Home Assistant and the app about a change', store: 'saving its settings',
+  join_retry: 'trying to join the network', forget: 'forgetting its network', lost_beep: 'beeping for its lost network',
+  fast_poll: 'changing how often it polls', normal_poll: 'changing how often it polls', poll_apply: 'changing how often it polls',
+  power: 'checking its power', usr_button: 'handling its button',
+};
+
+function watchdogText(record) {
+  const [work, thread = ''] = record.split('/');
+  const busy = !['', '-', 'idle', 'sysworkq'].includes(thread);
+  if (!work || work === '-') return busy ? `${thread} kept the processor, so nothing else ran` : '';
+  const task = WATCHDOG_WORK[work] || `its ${work} task`;
+  if (thread === 'idle') return `stuck ${task}: it waited for something that never came`;
+  return busy ? `stuck ${task}, while ${thread} kept the processor` : `stuck ${task}`;
+}
+
 export function resetText(cause, fault) {
   let text = RESETS[cause] || cause || 'unknown';
   if (cause === 'crash' && fault) {
     const [reason, address] = fault.split('@');
     text += ` (fatal error ${reason} at 0x${address})`;
+  } else if (cause === 'watchdog' && fault && watchdogText(fault)) {
+    text += ` (${watchdogText(fault)})`;
   }
   return text;
+}
+
+// Its radio since it started (newer firmware): how often its frames needed sending again or were
+// lost (a weak link), or found the channel busy (interference)
+function radioText(device) {
+  let radio = null;
+  try { radio = device.radio ? JSON.parse(device.radio) : null; } catch (error) { radio = null; }
+  if (!radio || !radio.tx) return null;
+  const pct = (n) => `${((100 * n) / radio.tx).toFixed(n && n * 1000 < radio.tx ? 2 : 1)} %`;
+  const parts = [`${radio.tx.toLocaleString()} frames`, `${pct(radio.retry)} sent again`, `${radio.tx_fail} lost (${pct(radio.tx_fail)})`];
+  if (radio.cca) parts.push(`${radio.cca} not sent: channel busy`);
+  if (radio.attach) parts.push(`${radio.attach} attach attempt${radio.attach === 1 ? '' : 's'}`);
+  const weak = radio.tx >= 200 && (radio.tx_fail / radio.tx > 0.02 || radio.retry / radio.tx > 0.25);
+  const busy = radio.tx >= 200 && radio.cca / radio.tx > 0.02;
+  const note = weak ? ': many frames needed sending again or were lost, a weak link'
+    : busy ? ': the channel was often busy (Wi-Fi or interference nearby)' : '';
+  return h('span', { class: weak || busy ? 'text-warning' : '' }, `${parts.join(' · ')} since it started${note}`);
 }
 
 export function duration(seconds) {
@@ -77,6 +115,7 @@ export function renderDeviceHealth(device) {
     ['Its parent', device.parent_rloc16 ? [device.parent_rloc16, has(device.parent_rssi) ? `${device.parent_rssi} dBm` : null,
       has(device.link_quality) ? `quality ${device.link_quality}/3` : null].filter(Boolean).join(' · ') : (device.role || '')],
     ['Its address', device.rloc16 ? `${device.rloc16} (${device.role})` : ''],
+    ['Its radio', radioText(device) || ''],
     ['Its name', srpText(device)],
   ]), h('div', { class: 'small fw-bold mt-3 mb-1' }, 'Restarts'),
   restarts.length ? h('ul', { class: 'list-unstyled small mb-0 restart-list' }, restarts.slice(0, 5).map((r) =>
@@ -108,10 +147,13 @@ export function renderBoardSettings(device) {
         notify('It forgot its network: open a commissioner for it to join again', 'success', 6000);
       });
     } }, 'Forget its network…');
+  const calibrate = h('button', { class: 'btn btn-sm btn-outline-secondary', type: 'button',
+    title: "Its soil sensor's output in dry soil, then in water: what 0 % and 100 % are", onclick: () => openCalibration(device) },
+  'Calibrate the soil sensor…');
   box.replaceChildren(
     h('p', { class: 'small text-body-secondary' }, 'The board keeps these through restarts and updates. Reading or ',
       'changing them makes it poll fast for 30 s, like an update.'),
-    h('div', { class: 'd-flex flex-wrap gap-2 align-items-center' }, read, transport, forget));
+    h('div', { class: 'd-flex flex-wrap gap-2 align-items-center' }, read, transport, calibrate, forget));
 }
 
 function renderSettingsForm(device, result, how) {

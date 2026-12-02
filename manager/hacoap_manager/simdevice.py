@@ -112,6 +112,7 @@ class SimulatedDevice:
     reboot_s: float = 0.3            # unreachable for this long after a reset
     fail_boot: bool = False          # a tested image crashes: MCUboot reverts it
     drop_smp_every: int = 0          # drop every Nth SMP request (0: never)
+    stall_upload_at: int = 0         # drop every SMP request once an upload reached this offset (0: never)
     late_smp_replies: int = 0        # the next N answers come after a copy of the one before (a late answer)
     drop_coap_first: int = 0         # drop the first N CoAP requests
     dynamic: bool = False            # readings change over time (battery drains), for trying the app
@@ -130,10 +131,12 @@ class SimulatedDevice:
     button_s: int = 0                # the pump's run time started with its button since boot ('diag')
     pump_ms: int = 0                 # how long its pump ran since boot, whatever started it ('diag')
     rloc16: int = 0x5001             # its short address on the Thread network, reported in 'diag'
+    parent_rssi: int = -62           # how well it hears its parent (dBm, 'diag')
     parent_rloc16: int = 0x5000
     boots: int = 1
     reset_cause: str = "power"
     fault: str = ""
+    failed: int = 0                  # sensors it can't read (coap.SENSOR_* bits): they read unknown
     samples: int = 1
     settings: dict = field(default_factory=lambda: {name: values[0] for name, values in SETTINGS.items()})
     srp_server: SimulatedSrpServer = None   # SRP_SERVER unless given
@@ -221,12 +224,21 @@ class SimulatedDevice:
         dry, wet = self.settings["soil_dry_mv"], self.settings["soil_wet_mv"]
         soil = round(min(max((dry - self.soil_mv()) / (dry - wet) * 100, 0), 100))
         if not self.dynamic:
-            return bytes([soil]) + self.data[1:]
+            return self._unread(bytes([soil]) + self.data[1:])
         hours = self._hours()
         battery = self._battery(hours)
         humidity = round(55 + 10 * math.sin(hours / 9 + 1 + self.phase))
         temperature = round(18 + 6 * math.sin(hours / 4 + self.phase))
-        return bytes([soil, battery, humidity, temperature & 0xFF])
+        return self._unread(bytes([soil, battery, humidity, temperature & 0xFF]))
+
+    def _unread(self, data):
+        """The readings with the sensors it can't read as unknown, as newer firmware sends them."""
+        soil, battery, air, temperature = data
+        unknown = coap.UNKNOWN
+        return bytes([unknown if self.failed & coap.SENSOR_SOIL else soil,
+                      unknown if self.failed & coap.SENSOR_FUEL_GAUGE else battery,
+                      unknown if self.failed & coap.SENSOR_AIR else air,
+                      0x80 if self.failed & coap.SENSOR_AIR else temperature])
 
     def _battery(self, hours):
         """Draining on its battery, or rising on a charger until it's full (then 'charged')."""
@@ -314,14 +326,23 @@ class SimulatedDevice:
     # ------------------------------------------------------------ diagnostics and settings
 
     def diag_payload(self):
-        text = f"boots={self.boots},up={int(time.time() - self._booted)},reset={self.reset_cause}"
+        up = int(time.time() - self._booted)
+        text = f"boots={self.boots},up={up},reset={self.reset_cause}"
         if self.fault:
-            text += f",fault={self.fault}"
+            # A crash's record, or the watchdog's ("<handler>/<thread>": reset("watchdog", "sample/idle"))
+            text += f",{'wdt' if self.reset_cause == 'watchdog' else 'fault'}={self.fault}"
         text += (f",role=child,srp={self.srp_state},rloc={self.rloc16:04x},parent={self.parent_rloc16:04x},"
-                 f"rssi=-62,last_rssi=-60,lq=3")
-        text += f",soil_mv={self.soil_mv()},power={self.power}"
+                 f"rssi={self.parent_rssi},last_rssi={self.parent_rssi + 2},lq={3 if self.parent_rssi > -80 else 2 if self.parent_rssi > -90 else 1}")
+        text += f",soil_mv={-1 if self.failed & coap.SENSOR_SOIL else self.soil_mv()},power={self.power}"
         if self.history:
             text += f",button_s={self.button_s},pump_ms={self.pump_ms},pump_s={self.pump_duration}"  # with 'hist': the same firmware
+            battery = self.readings()[1]
+            vbat = -1 if self.failed & coap.SENSOR_FUEL_GAUGE else 3300 + battery * 9
+            text += f",vbat={vbat},failed={self.failed}"
+            # Its radio since boot: a data poll every few seconds, a weak link losing more
+            tx = 50 + up // 3
+            weak = self.parent_rssi <= -85
+            text += f",tx={tx},retry={tx // (3 if weak else 40)},tx_fail={tx // (20 if weak else 1000)},cca=0,attach=1"
         return text.encode()
 
     def _settings_response(self):
@@ -474,6 +495,8 @@ class SimulatedDevice:
             return None
         first, flags, length, group, sequence, command = SMP_HEADER.unpack_from(frame)
         request = cbor2.loads(frame[SMP_HEADER.size:SMP_HEADER.size + length]) if length else {}
+        if self.stall_upload_at and isinstance(request, dict) and (request.get("off") or 0) >= self.stall_upload_at:
+            return None  # stopped answering mid-upload (a weak link), at a known point
         response, after = self._dispatch(first & 0x07, group, command, request)
         payload = cbor2.dumps(response)
         # Answers in SMP version 1, like Zephyr 3.3 (version bits cleared)

@@ -24,6 +24,57 @@ class NetworkError(Exception):
     pass
 
 
+# A parent change with a cause: the board restarted or was updated just before (it attaches
+# again, to whichever router answers first), its router went away, or several boards changed in the
+# same reading (the network changed: a router or the border router restarted). Not a board on
+# the edge between two routers.
+EXPECTED_AFTER_S = 30 * 60   # how long after a restart or an update a change is put down to it
+TOGETHER_BOARDS = 3          # boards changing parent in one reading: the network changed
+ROUTER_WENT_AWAY = "its router went away"
+CHANGE_WHY = {"update": "after its update", "restart": "after it restarted", "router": ROUTER_WENT_AWAY,
+              "together": "with other boards at once"}
+
+
+def change_reasons(db, events):
+    """Why each parent change among 'events' (network events, any order) happened, when it had a
+    cause other than the board's link: {event id: 'update' | 'restart' | 'router' | 'together'}."""
+    switches = sorted((e for e in events if "parent changed" in e["message"]), key=lambda e: e["time"])
+    reasons = {}
+    together = set()
+    group = []
+    for event in switches + [None]:
+        if event is not None and group and event["time"] - group[0]["time"] <= 5:
+            group.append(event)    # one reading logs its changes within moments
+            continue
+        if len({e["device_id"] for e in group}) >= TOGETHER_BOARDS:
+            together.update(e["id"] for e in group)
+        group = [event] if event is not None else []
+    since = (switches[0]["time"] - EXPECTED_AFTER_S) if switches else 0
+    restarts, updates = {}, {}
+    for event in switches:
+        device_id, at = event["device_id"], event["time"]
+        if device_id not in restarts:
+            restarts[device_id] = [a["time"] for a in db.activity_kind_since(device_id, "restart", since)]
+            updates[device_id] = [(u["started"], u["finished"]) for u in db.updates(device_id, limit=200)
+                                  if u["result"] == "updated" and (u["finished"] or 0) >= since]
+        if any(started <= at and (finished or at) >= at - EXPECTED_AFTER_S for started, finished in updates[device_id]):
+            reasons[event["id"]] = "update"
+        elif any(at - EXPECTED_AFTER_S <= t <= at for t in restarts[device_id]):
+            reasons[event["id"]] = "restart"
+        elif ROUTER_WENT_AWAY in event["message"]:
+            reasons[event["id"]] = "router"
+        elif event["id"] in together:
+            reasons[event["id"]] = "together"
+    return reasons
+
+
+def changes_with_reasons(db, start, end):
+    """The network events between two times, each parent change with why ('why': a reason key, or None)."""
+    events = db.network_events_between(start, end)
+    reasons = change_reasons(db, events)
+    return [{**e, "why": reasons.get(e["id"])} for e in events]
+
+
 def _pct(part, whole):
     return round(100 * part / whole, 1) if whole > 0 else None
 
@@ -129,7 +180,9 @@ class NetworkService:
             return None
 
     def state(self):
-        return {"topology": self.last(), "events": self.db.network_events(),
+        events = self.db.network_events()
+        reasons = change_reasons(self.db, events)
+        return {"topology": self.last(), "events": [{**e, "why": reasons.get(e["id"])} for e in events],
                 "border_router_url": self.settings.border_router_url,
                 "border_router_container": self.settings.border_router_container, "channel_scan": self._read(self.scan_cache),
                 "floorplan": self.floorplan_info(), "positions": self.db.floorplan_positions()}
@@ -292,14 +345,16 @@ class NetworkService:
 
         old, new = parents(before), parents(after)
         names = {n["device_id"]: n.get("name") for n in after["nodes"] if n.get("device_id")}
+        here = {n["id"] for n in after["nodes"]}
         for device_id, parent in new.items():
             previous = old.get(device_id)
             if previous is None:
                 continue
             if parent.get("id") != previous.get("id"):
                 describe = lambda p: p.get("rloc16_hex") or "no parent"  # noqa: E731
+                gone = f" ({ROUTER_WENT_AWAY})" if previous.get("id") is not None and previous["id"] not in here else ""
                 self.db.add_network_event(device_id, f"{names.get(device_id)}: parent changed from "
-                                                     f"{describe(previous)} to {describe(parent)}")
+                                                     f"{describe(previous)} to {describe(parent)}{gone}")
         for device_id in set(old) - set(new):
             self.db.add_network_event(device_id, f"{device_id}: not in the network any more")
 

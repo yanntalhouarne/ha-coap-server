@@ -32,7 +32,8 @@ static struct
 	void (*pump_run_end)(void);
 	uint32_t missing_sensors;
 	struct sensors_data sensors;
-	int sounds[4];        // plays per enum buzzer_sound
+	int sounds[BUZZER_COUNT]; // plays per enum buzzer_sound
+	enum device_forgot forget_reason;
 	int64_t s1_released_at; // S1 reads pressed until then (uptime, ms); 0: never pressed
 	int joining_starts;
 	int forgets;
@@ -55,6 +56,7 @@ static struct
 	device_settings_changed_cb settings_changed;
 	int settings_init_call;
 	int diag_inits;
+	int thread_changes;
 	const struct coap_resources_handlers *coap;
 	sensors_sampled_cb_t sampled;
 	int samples_now;
@@ -63,6 +65,8 @@ static struct
 	uint32_t pump_ms;
 	uint32_t diag_pump_ms;
 	uint8_t diag_pump_s;
+	int32_t diag_battery_mv;
+	uint32_t diag_failed;
 	bool observed;        // someone observes 'hist' (observer 0)...
 	uint32_t observed_next; // ...and has every sample before this one
 	int notifies;
@@ -265,10 +269,17 @@ void joining_start(void)
 	fake_mod.joining_starts++;
 }
 
-void joining_forget(int delay_ms)
+void joining_forget(int delay_ms, enum device_forgot reason)
 {
 	fake_mod.forgets++;
 	fake_mod.forget_delay_ms = delay_ms;
+	fake_mod.forget_reason = reason;
+}
+
+void diag_thread_changed(otInstance *instance)
+{
+	(void)instance;
+	fake_mod.thread_changes++;
 }
 
 void mcumgr_poll_set_normal_period(uint32_t period_ms)
@@ -326,8 +337,11 @@ void diag_link_read(otInstance *instance, struct diag_link *link)
 }
 
 size_t diag_format(char *payload, size_t size, const struct diag_link *link, const char *srp, int32_t soil_mv,
-		   const char *power, uint32_t button_s, uint32_t pump_ms, uint8_t pump_s)
+		   const char *power, uint32_t button_s, uint32_t pump_ms, uint8_t pump_s, int32_t battery_mv,
+		   uint32_t failed)
 {
+	fake_mod.diag_battery_mv = battery_mv;
+	fake_mod.diag_failed = failed;
 	fake_mod.diag_button_s = button_s;
 	fake_mod.diag_pump_ms = pump_ms;
 	fake_mod.diag_pump_s = pump_s;
@@ -406,10 +420,24 @@ static void test_boot_reaches_openthread(void)
 	CHECK_EQ(fake_mod.hacoap_mgmt_inits, 1);
 	CHECK_EQ(fake_mod.joining_starts, 1); // after OpenThread started
 	CHECK_EQ(fake_mod.forgets, 0);
+	CHECK_EQ(fake_mod.sounds[BUZZER_POWER_ON], 1); // two beeps at power-on: it's on
 	CHECK(fake_ot_state_cb != NULL);
 	CHECK(fake_ot_started);
+	/* mcumgr's UDP port, opened once at boot (not when the network comes up: a board that
+	 * joins later had it closed until its next restart) */
+	CHECK_EQ(fake_smp_udp_opens, 1);
+	CHECK(fake_smp_udp_open_after_ot);
 	CHECK_STR(device_id, "1a2b3c4d");
 	CHECK_EQ(fake_mod.led_errors, 0);
+}
+
+static void test_a_port_that_wont_open_is_an_error_not_a_stop(void)
+{
+	reset_module();
+	fake_smp_udp_open_err = -1;
+	CHECK_EQ(firmware_main(), 0);
+	CHECK_EQ(fake_mod.led_errors, 1);
+	CHECK_EQ(fake_mod.joining_starts, 1); // it still joins and answers CoAP
 }
 
 static void test_boot_continues_with_missing_sensors(void)
@@ -470,6 +498,7 @@ static void test_s1_held_at_boot_forgets_the_network(void)
 	CHECK_EQ(fake_mod.sounds[BUZZER_FORGET], 1);
 	CHECK_EQ(fake_mod.forgets, 1);
 	CHECK_EQ(fake_mod.forget_delay_ms, 0);
+	CHECK_EQ(fake_mod.forget_reason, FORGOT_BUTTON);
 }
 
 static void test_a_short_press_at_boot_forgets_nothing(void)
@@ -527,6 +556,12 @@ static void test_diag_reports_the_link_and_the_soil_voltage(void)
 	fake_mod.pump_duration = 7;
 	(void)on_diag_get(payload, sizeof(payload));
 	CHECK_EQ(fake_mod.diag_pump_s, 7);
+
+	fake_mod.sensors.battery_mv = 3712;        // the battery's voltage, and the sensors the last sample missed
+	fake_mod.sensors.failed = SENSOR_SOIL;
+	(void)on_diag_get(payload, sizeof(payload));
+	CHECK_EQ(fake_mod.diag_battery_mv, 3712);
+	CHECK_EQ(fake_mod.diag_failed, SENSOR_SOIL);
 }
 
 static void sampled(uint8_t soil);
@@ -697,6 +732,15 @@ static void test_data_sends_the_temperature_as_a_signed_byte(void)
 	CHECK_EQ(payload[1], 87);
 	CHECK_EQ(payload[2], 55);
 	CHECK_EQ(payload[3], 251); // -5 as int8_t, which the integration decodes
+
+	/* Sensors not read: sent as unknown (255, and -128 for the temperature), not 0 */
+	fake_mod.sensors = (struct sensors_data){.soil_moisture = SENSOR_UNKNOWN, .battery_soc = SENSOR_UNKNOWN,
+						 .air_humidity = SENSOR_UNKNOWN, .temperature = SENSOR_UNKNOWN_TEMP};
+	on_data_get(payload);
+	CHECK_EQ(payload[0], 255);
+	CHECK_EQ(payload[1], 255);
+	CHECK_EQ(payload[2], 255);
+	CHECK_EQ(payload[3], 128);
 }
 
 static void test_info_reports_versions_and_device_id(void)
@@ -719,6 +763,37 @@ static void test_ping_beeps_only_on_1(void)
 	CHECK_EQ(fake_mod.sounds[BUZZER_PING], 0);
 	on_ping_put(PING_CMD_BUZZER);
 	CHECK_EQ(fake_mod.sounds[BUZZER_PING], 1);
+}
+
+/* A board that had its network and lost it beeps after a while (one test, in order, as below:
+ * main's state is kept from one boot to the next in these tests). */
+static void test_a_lost_network_beeps(void)
+{
+	reset_module();
+	fake_ficr.DEVICEID[0] = 0x1a2b3c4d;
+	(void)firmware_main();
+	(void)k_work_cancel_delayable(&lost_network_work);
+
+	/* It had a parent, then lost it: three beeps after a while, then now and then */
+	role_changes_to(OT_DEVICE_ROLE_CHILD);
+	role_changes_to(OT_DEVICE_ROLE_DETACHED);
+	CHECK(lost_network_work.scheduled);
+	CHECK_EQ(lost_network_work.delay_ms, (int64_t)CONFIG_HACOAP_LOST_BEEP_AFTER_S * 1000);
+	role_changes_to(OT_DEVICE_ROLE_DETACHED); // still lost: the count goes on
+	CHECK_EQ(lost_network_work.delay_ms, (int64_t)CONFIG_HACOAP_LOST_BEEP_AFTER_S * 1000);
+	fake_dwork_run(&lost_network_work);
+	CHECK_EQ(fake_mod.sounds[BUZZER_LOST_NETWORK], 1);
+	CHECK(lost_network_work.scheduled);
+	CHECK_EQ(lost_network_work.delay_ms, (int64_t)CONFIG_HACOAP_LOST_BEEP_AGAIN_S * 1000);
+
+	/* A parent again: no more beeps */
+	role_changes_to(OT_DEVICE_ROLE_CHILD);
+	CHECK(!lost_network_work.scheduled);
+
+	/* Stopped on purpose (forgetting its network): no beeps either */
+	role_changes_to(OT_DEVICE_ROLE_DETACHED);
+	role_changes_to(OT_DEVICE_ROLE_DISABLED);
+	CHECK(!lost_network_work.scheduled);
 }
 
 /* One test, in order: srp_start() and the first-registration sound happen once per boot. */
@@ -770,6 +845,7 @@ static void test_thread_states_and_srp(void)
 int main(void)
 {
 	RUN_TEST(test_boot_reaches_openthread);
+	RUN_TEST(test_a_port_that_wont_open_is_an_error_not_a_stop);
 	RUN_TEST(test_boot_continues_with_missing_sensors);
 	RUN_TEST(test_usb_already_enabled_is_not_an_error);
 	RUN_TEST(test_pumpdc_put_takes_one_ascii_digit);
@@ -789,5 +865,6 @@ int main(void)
 	RUN_TEST(test_info_reports_versions_and_device_id);
 	RUN_TEST(test_ping_beeps_only_on_1);
 	RUN_TEST(test_thread_states_and_srp);
+	RUN_TEST(test_a_lost_network_beeps); // after: SRP started (it had a parent)
 	return TEST_RESULT();
 }

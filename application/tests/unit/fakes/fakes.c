@@ -82,6 +82,12 @@ int k_work_reschedule(struct k_work_delayable *dwork, k_timeout_t delay)
 	return 1;
 }
 
+int k_work_cancel_delayable(struct k_work_delayable *dwork)
+{
+	dwork->scheduled = false;
+	return 0;
+}
+
 void fake_work_run(struct k_work *work)
 {
 	work->pending = false;
@@ -212,6 +218,7 @@ int sensor_channel_get(const struct device *dev, enum sensor_channel chan, struc
 /* ---------------------------------------------------------------- fuel gauge */
 
 uint8_t fake_battery_soc;
+int fake_battery_uv = 3712;  // the fuel gauge's voltage: mV, as this SDK's MAX17048 driver gives it (uV in later ones)
 int fake_fuel_gauge_err;
 
 int fuel_gauge_get_prop(const struct device *dev, struct fuel_gauge_get_property *props, size_t props_len)
@@ -227,6 +234,10 @@ int fuel_gauge_get_prop(const struct device *dev, struct fuel_gauge_get_property
 		if (props[i].property_type == FUEL_GAUGE_STATE_OF_CHARGE)
 		{
 			props[i].value.state_of_charge = fake_battery_soc;
+		}
+		if (props[i].property_type == FUEL_GAUGE_VOLTAGE)
+		{
+			props[i].value.voltage = fake_battery_uv;
 		}
 	}
 	return 0;
@@ -709,6 +720,19 @@ int openthread_start(struct openthread_context *ot_context)
 	return 0;
 }
 
+/* ---------------------------------------------------------------- mcumgr over UDP */
+
+int fake_smp_udp_opens;
+bool fake_smp_udp_open_after_ot;
+int fake_smp_udp_open_err;
+
+int smp_udp_open(void)
+{
+	fake_smp_udp_opens++;
+	fake_smp_udp_open_after_ot = fake_ot_started;
+	return fake_smp_udp_open_err;
+}
+
 /* ---------------------------------------------------------------- mcumgr */
 
 struct mgmt_callback *fake_mgmt_callback;
@@ -823,6 +847,33 @@ otError otThreadGetParentLastRssi(otInstance *instance, int8_t *rssi)
 	(void)instance;
 	*rssi = fake_parent_last_rssi;
 	return OT_ERROR_NONE;
+}
+
+otMacCounters fake_mac_counters;
+otMleCounters fake_mle_counters;
+
+const otMacCounters *otLinkGetCounters(otInstance *instance)
+{
+	(void)instance;
+	return &fake_mac_counters;
+}
+
+const otMleCounters *otThreadGetMleCounters(otInstance *instance)
+{
+	(void)instance;
+	return &fake_mle_counters;
+}
+
+struct k_thread *fake_current_thread;
+
+k_tid_t k_current_get(void)
+{
+	return fake_current_thread;
+}
+
+const char *k_thread_name_get(k_tid_t thread)
+{
+	return (thread != NULL) ? thread->name : NULL;
 }
 
 /* ---------------------------------------------------------------- settings */
@@ -1005,6 +1056,7 @@ void fake_reset(void)
 	memset(&fake_humidity, 0, sizeof(fake_humidity));
 	fake_sensor_err = 0;
 	fake_battery_soc = 0;
+	fake_battery_uv = 3712;
 	fake_fuel_gauge_err = 0;
 
 	memset(fake_coap_resources, 0, sizeof(fake_coap_resources));
@@ -1047,6 +1099,9 @@ void fake_reset(void)
 	fake_ot_api_locks = 0;
 	fake_ot_state_cb = NULL;
 	fake_ot_started = false;
+	fake_smp_udp_opens = 0;
+	fake_smp_udp_open_after_ot = false;
+	fake_smp_udp_open_err = 0;
 
 	fake_mgmt_callback = NULL;
 

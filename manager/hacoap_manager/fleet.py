@@ -8,8 +8,13 @@ from .naming import display_name, names
 
 DAY = 86400
 FORECAST_WINDOW_DAYS = 14   # battery readings used for the forecast
+FORECAST_MIN_DAYS = 1       # on its battery for at least this long (all its stretches together) before a forecast
 LOW_BATTERY = 20            # %
 WEAK_MARGIN_DB = 10         # a link margin under this is weak (link quality 1 or less)
+NOISE_FLOOR_DBM = -100      # the nRF52840's: a board's RSSI of its parent less this is its link margin
+ONE_SIDED_HOURS = 3         # the parent's readings of a board (the network readings) of this long...
+ONE_SIDED_GAP_DB = 10       # ...hear it this much better than it hears its parent...
+ONE_SIDED_WEAK_DB = 25      # ...and it hears its parent at this margin or less: a one-sided link
 ON_USB = ("usb", "charging", "charged")  # 'power' from newer firmware's 'diag', when not on the battery
 
 
@@ -17,28 +22,70 @@ def on_usb(record):
     """Whether a device, or a reading, is (was) on USB power: not draining its battery."""
     return (record.get("power") or "") in ON_USB
 
+CHARGE_SETTLE_S = 3 * 3600  # after a charge, the battery's reading falls a few % as it settles: not its drain
+
+
+def _settled(readings):
+    """The readings, less those in the first hours after USB power (a charge): the reading falls
+    then (94 % to 89 % in two hours, say) much faster than the battery drains."""
+    kept, unplugged = [], None
+    for r in readings:
+        if on_usb(r):
+            unplugged = r["time"]
+        elif unplugged is not None and r["time"] - unplugged < CHARGE_SETTLE_S:
+            continue
+        kept.append(r)
+    return kept
+
+
+def one_sided_link(device, samples, now):
+    """Whether the board hears its parent much less well than its parent hears it: messages to it
+    get lost (its parent's are the ones that need resending), so updates stall and reads time out
+    while its own messages go through. {parent, hears_db, heard_db, rssi}: its margin hearing its
+    parent (its 'diag'), its parent's hearing it (the median of the network readings 'samples' with
+    the same parent); or, without those, {parent, hears_lq, heard_lq, rssi} from link qualities
+    (its parent's from when it attached, 'lq_out'). None when it isn't, or not known."""
+    parent, rssi, diag_time = device.get("parent_rloc16") or "", device.get("parent_rssi"), device.get("diag_time")
+    if not parent or rssi is None or rssi >= 0 or diag_time is None or now - diag_time > 2 * 3600:
+        return None
+    hears = max(0, rssi - NOISE_FLOOR_DBM)
+    margins = sorted(s["link_margin"] for s in samples if s.get("parent") == parent and s.get("link_margin") is not None)
+    if len(margins) >= 2:
+        heard = margins[len(margins) // 2]
+        if hears <= ONE_SIDED_WEAK_DB and heard - hears >= ONE_SIDED_GAP_DB:
+            return {"parent": parent, "hears_db": hears, "heard_db": heard, "rssi": rssi}
+        return None
+    quality, quality_out = device.get("link_quality"), device.get("link_quality_out")
+    if quality is not None and quality <= 1 and quality_out is not None and quality_out >= 3:
+        return {"parent": parent, "hears_lq": quality, "heard_lq": quality_out, "rssi": rssi}
+    return None
+
+
+def tx_power_text(setting):
+    """The border router's transmit power setting, for people: '+8 dBm', or 'as it is (0 dBm by default)'."""
+    try:
+        value = int(str(setting).strip())
+    except ValueError:
+        return "as it is (0 dBm by default)"
+    return f"{value:+d} dBm"
+
+
 def battery_forecast(readings, empty_at=0):
-    """Days until the battery reaches 'empty_at' %, from the trend of the readings (a
-    least-squares line through battery % against time). None without a clear downward trend:
-    fewer than 3 readings, less than 6 hours of them, or a flat or rising battery (charging).
-    Only the readings since it was last on USB power count (none while it still is)."""
-    usb = [i for i, r in enumerate(readings) if on_usb(r)]
-    if usb:
-        readings = readings[usb[-1] + 1:]
-    points = [(r["time"], r["battery"]) for r in readings if r.get("battery") is not None]
-    if len(points) < 3 or points[-1][0] - points[0][0] < 6 * 3600:
+    """Days until the battery reaches 'empty_at' %, at the rate it drains (drain_rate: each stretch
+    on its battery, the long ones counting most, not the first hours after a charge), from its
+    last reading. None without a clear downward trend (too few readings, a flat or rising battery),
+    or while it's on USB power. A short time on USB (flashed over a cable, say) doesn't start the
+    trend over: a few hours of readings that flip between two % can show any slope."""
+    points = [r for r in readings if r.get("battery") is not None]
+    if not points or on_usb(points[-1]):
         return None
-    n = len(points)
-    mean_t = sum(t for t, _ in points) / n
-    mean_b = sum(b for _, b in points) / n
-    spread = sum((t - mean_t) ** 2 for t, _ in points)
-    if spread == 0:
+    rate = drain_rate(points)
+    if rate is None or rate["per_day"] < 0.02:  # flat, rising, or too slow to call
         return None
-    slope = sum((t - mean_t) * (b - mean_b) for t, b in points) / spread  # % per second
-    per_day = slope * DAY
-    if per_day > -0.02:  # flat, rising, or too slow to call
-        return None
-    latest = points[-1][1]
+    if rate["days"] < FORECAST_MIN_DAYS:
+        return None  # a few hours: one 1 % step in them can say anything (a month left, or a year)
+    per_day = -rate["per_day"]
+    latest = points[-1]["battery"]
     return {"days_left": max(0.0, (latest - empty_at) / -per_day), "per_day": per_day}
 
 
@@ -56,9 +103,10 @@ def drain_rate(readings):
     enough of them. A jump between two readings splits them into runs: a rise of more than 2 %
     (charging), or a fall faster than 5 %/day plus 2 % (the reading drops when the charger is
     unplugged). Readings on USB power (newer firmware says) end a run, and don't count. Each run
-    of 3 readings or more over 6 hours or more counts, weighted by its length."""
+    of 3 readings or more over 6 hours or more counts, weighted by its length. The first hours
+    after a charge don't count (CHARGE_SETTLE_S)."""
     runs, run = [], []
-    for r in readings:
+    for r in _settled(readings):
         if r.get("battery") is None:
             continue
         if on_usb(r):

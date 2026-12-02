@@ -10,6 +10,7 @@ default).
 import asyncio
 import os
 import random
+import re
 import socket
 import struct
 from dataclasses import dataclass
@@ -70,10 +71,27 @@ class DeviceInfo:
 
 @dataclass
 class SensorData:
-    soil_moisture: int  # %
-    battery: int        # %
-    air_humidity: int   # %
-    temperature: int    # degC
+    soil_moisture: int | None  # % (None: its sensor wasn't read)
+    battery: int | None        # %
+    air_humidity: int | None   # %
+    temperature: int | None    # degC
+
+
+# A reading the board couldn't take (application/include/sensors.h, newer firmware): 255 for a
+# percentage, -128 for the temperature. Older firmware sent 0, which can't be told apart.
+UNKNOWN = 255
+UNKNOWN_TEMPERATURE = -128
+
+# The 'failed' bits of 'diag': the sensors its last sample couldn't read (SENSOR_* in sensors.h)
+SENSOR_AIR, SENSOR_FUEL_GAUGE, SENSOR_SOIL = 1, 2, 4
+
+
+def _percent(value):
+    return None if value > 100 else value
+
+
+def _temperature(value):
+    return None if value == UNKNOWN_TEMPERATURE else value
 
 
 def code_name(code):
@@ -260,7 +278,7 @@ def parse_data(payload):
     if len(payload) < 4:
         raise CoapError(f"unexpected 'data' payload: {payload!r}")
     temperature = payload[3] - 256 if payload[3] > 127 else payload[3]  # signed byte
-    return SensorData(payload[0], payload[1], payload[2], temperature)
+    return SensorData(_percent(payload[0]), _percent(payload[1]), _percent(payload[2]), _temperature(temperature))
 
 
 async def _get(host, path, **kwargs):
@@ -358,10 +376,10 @@ class NoHistory(CoapError):
 class Sample:
     seq: int          # its number since the board's boot
     uptime_s: int     # when, in seconds since its boot
-    soil_moisture: int
-    battery: int
-    air_humidity: int
-    temperature: int
+    soil_moisture: int | None  # None: not read (UNKNOWN)
+    battery: int | None
+    air_humidity: int | None
+    temperature: int | None
     power: str
 
 
@@ -392,7 +410,7 @@ def parse_history(payload):
     samples = []
     for i in range(count):
         uptime_s, soil, battery, air, temperature, power = HISTORY_ENTRY.unpack_from(payload, HISTORY_HEADER.size + i * size)
-        samples.append(Sample(first + i, uptime_s, soil, battery, air, temperature,
+        samples.append(Sample(first + i, uptime_s, _percent(soil), _percent(battery), _percent(air), _temperature(temperature),
                               POWER_NAMES[power] if power < len(POWER_NAMES) else ""))
     return History(boot, uptime, first, next_seq, samples)
 
@@ -540,6 +558,17 @@ class Diagnostics:
     button_s: int | None = None  # the pump's run time started with its button since boot (s; None before this field)
     pump_ms: int | None = None   # how long its pump ran since boot, whatever started it (ms; None before this field)
     pump_s: int | None = None    # its pump's run time setting (s; None before this field)
+    battery_mv: int | None = None  # its battery's voltage from the fuel gauge (mV; None when not read, or before this field)
+    failed: int | None = None    # the sensors its last sample couldn't read (SENSOR_* bits; None before this field)
+    parent_changes: int | None = None  # times it changed parents since boot (None before this field)
+    parent_why: str = ""         # the last change: 'better' (parent search found one) or 'lost' (it lost the one before)
+    forgot: str = ""             # why it last forgot its network, and at which boot: 'button@12', 'app@40' ('' never, or before)
+    link_quality_out: int | None = None  # 0 to 3: how its parent heard it, when it attached (None before this field)
+    watchdog: str = ""           # after the watchdog: "<handler>/<thread>" it caught ('' otherwise, or before this field)
+    radio: dict | None = None    # its radio since boot: {tx, retry, tx_fail, cca, attach} (None before these fields)
+
+
+RADIO_FIELDS = ("tx", "retry", "tx_fail", "cca", "attach")
 
 
 def parse_diag(payload):
@@ -562,10 +591,17 @@ def parse_diag(payload):
 
     soil_mv = number("soil_mv")
     pump_s = number("pump_s")
+    battery_mv = number("vbat")  # under 1 V: not a cell (firmware 5f7d754 sent the driver's mV divided by 1000)
     return Diagnostics(number("boots") or 0, number("up") or 0, fields["reset"], fields.get("fault", ""),
                        fields.get("role", ""), fields.get("srp", ""), hex16("rloc"), hex16("parent"), number("rssi"), number("last_rssi"),
                        number("lq"), soil_mv if soil_mv is not None and soil_mv >= 0 else None, fields.get("power", ""),
-                       number("button_s"), number("pump_ms"), pump_s if pump_s is not None and 1 <= pump_s <= 9 else None)
+                       number("button_s"), number("pump_ms"), pump_s if pump_s is not None and 1 <= pump_s <= 9 else None,
+                       battery_mv if battery_mv is not None and battery_mv >= 1000 else None, number("failed"),
+                       number("parents"), fields.get("parent_why", "") if fields.get("parent_why") in ("better", "lost") else "",
+                       fields.get("forgot", "") if re.fullmatch(r"(button|app)@\d+", fields.get("forgot", "")) else "",
+                       number("lq_out"),
+                       fields.get("wdt", "") if re.fullmatch(r"[\w\[\]-]{1,11}/[\w\[\]-]{1,11}", fields.get("wdt", "")) else "",
+                       {key: number(key) for key in RADIO_FIELDS} if all(number(key) is not None for key in RADIO_FIELDS) else None)
 
 
 async def get_diag(host, **kwargs):

@@ -175,6 +175,10 @@ td.error-text { color: var(--t-red); font-size: .8125em; }
   background: var(--t-bg-deep); color: var(--t-text-secondary); border: 1px solid var(--t-border-subtle);
   padding: .5rem .75rem; border-radius: 2px; white-space: pre-wrap; word-break: break-all; }
 /* The border router tab: its log fills its card, without the card's border twice */
+/* The name registry: its restart, with when to use it beside it */
+.br-names-restart { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .75rem; }
+.br-names-restart .btn { flex: none; }
+.br-names-when { flex: 1 1 18rem; min-width: 0; max-width: 62ch; line-height: 1.45; }
 .br-log { max-height: 28rem; min-height: 8rem; overflow: auto; font-size: .7rem; line-height: 1.45;
   background: var(--t-bg-deep); color: var(--t-text-secondary); padding: .5rem .75rem;
   white-space: pre-wrap; word-break: break-all; }
@@ -231,6 +235,7 @@ fieldset legend::before { content: "// "; color: var(--t-accent-text); }
 .event-pump { --event: var(--t-cyan); }
 .event-parent { --event: var(--t-magenta); }
 .event-restart { --event: var(--t-orange); }
+.event-lost { --event: var(--t-red); }
 .calibrate { border-top: 1px solid var(--t-border-subtle); padding-top: .5rem; margin-top: .25rem; }
 .calibrate .btn { margin: .15rem 0; }
 .legend-event { display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; background: var(--event);
@@ -533,6 +538,40 @@ button.net-figure:hover { border-color: var(--t-brand); }
 .map-wrap { position: relative; border: 1px solid var(--t-border-subtle); border-radius: .6rem; overflow: hidden;
   background: radial-gradient(ellipse at 50% 40%, color-mix(in srgb, var(--t-brand) 8%, var(--t-bg-deep)) 0%, var(--t-bg-deep) 65%); }
 .network-canvas, .tree-view, .floorplan { position: relative; height: 100%; }
+/* The map filling the screen (or the window, where a page can't go full screen) */
+.map-wrap.map-big { position: fixed; inset: 0; z-index: 1040; height: 100vh !important; height: 100dvh !important;
+  border: 0; border-radius: 0; }
+.map-wrap:fullscreen { height: 100vh !important; border: 0; border-radius: 0; }
+body.map-big-open { overflow: hidden; }
+/* In full screen, plain to see: read the network, ping all, and the way out, top right (the zoom
+   below them); on a phone, bottom left */
+.map-actions { display: none; }
+.map-wrap.map-big .map-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .4rem; position: absolute;
+  z-index: 6; top: .7rem; right: .7rem; }
+.map-wrap.map-big .map-action { display: inline-flex; align-items: center; gap: .35rem; padding: .4rem .8rem;
+  border-radius: 999px; font-size: .85rem; color: var(--t-text); background: var(--t-surface);
+  border: 1px solid var(--t-border-strong); box-shadow: 0 2px 10px rgb(0 0 0 / .25); }
+.map-wrap.map-big .map-action:hover:not(:disabled) { background: var(--t-surface-2); }
+.map-wrap.map-big .map-action:focus-visible { outline: 2px solid var(--t-brand); outline-offset: 2px; }
+.map-wrap.map-big .map-action:disabled { opacity: .65; cursor: progress; }
+.map-wrap.map-big .map-action:disabled .icon { animation: map-action-spin 1s linear infinite; }
+@keyframes map-action-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .map-wrap.map-big .map-action:disabled .icon { animation: none; } }
+.map-wrap.map-big .zoom-controls { top: 3.6rem; }
+/* The toolbar wraps before it reaches them; under 1700px, they're icons (their names as tooltips) */
+@media (min-width: 576px) {
+  .map-wrap.map-big .map-toolbar { max-width: calc(100% - 31rem - 2rem); }
+}
+@media (min-width: 576px) and (max-width: 1699.98px) {
+  .map-wrap.map-big .map-action-label { display: none; }
+  .map-wrap.map-big .map-action { padding: .45rem .55rem; }
+  .map-wrap.map-big .map-toolbar { max-width: calc(100% - 9rem - 2rem); }
+}
+.map-wrap.map-big:has(.map-drawer.open) .map-actions { right: calc(min(22rem, 40%) + 1.4rem); }
+@media (max-width: 575.98px) {
+  .map-wrap.map-big .map-actions { position: fixed; top: auto; right: auto; bottom: 1rem; left: 1rem; justify-content: flex-start; }
+}
+.map-expand[aria-pressed="true"] { color: var(--t-brand); background: color-mix(in srgb, var(--t-brand) 14%, transparent); }
 .network-canvas > svg, .tree-view > svg { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; cursor: grab; }
 .network-canvas svg.panning, .tree-view svg.panning, .floorplan-stage svg.panning { cursor: grabbing; }
 .icon { width: 1em; height: 1em; flex: none; vertical-align: -.125em; }
@@ -692,6 +731,52 @@ button.net-figure:hover { border-color: var(--t-brand); }
 .signal-spark.big { width: 100%; height: 70px; }
 .signal-spark .spark-weak { stroke: var(--t-red); stroke-dasharray: 3 4; vector-effect: non-scaling-stroke; opacity: .6; }
 .link-week { padding: .3rem 0; }
+/* A device's page: its section links, under the top bar while it scrolls */
+.device-sections { position: sticky; top: var(--topbar-h, 0); z-index: 10; display: flex; flex-wrap: wrap; gap: .25rem;
+  margin: 0 0 1rem; padding: .35rem 0; background: var(--t-bg); border-bottom: 1px solid var(--t-border-subtle); }
+.device-sections button { border: 0; background: transparent; color: var(--t-text-secondary); font-size: .8rem; padding: .2rem .55rem; border-radius: .35rem; }
+.device-sections button:hover { color: var(--t-text); background: var(--t-surface-2); }
+.device-sections button.active { color: var(--t-brand); background: color-mix(in srgb, var(--t-brand) 14%, transparent); }
+.device-sections button:focus-visible { outline: 2px solid var(--t-brand); outline-offset: 1px; }
+.device-section { scroll-margin-top: calc(var(--topbar-h, 0px) + 3.2rem); }
+@media (max-width: 767.98px) {  /* the top bar scrolls away on a phone: the links stick to the very top */
+  .device-sections { top: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .device-sections button { flex: none; }
+  .device-section { scroll-margin-top: 3.2rem; }
+}
+/* The Devices table: meters, the signal, what needs a look */
+.cell-meter { min-width: 7.5rem; }
+.meter-top { display: flex; align-items: center; gap: .3rem; }
+.meter { position: relative; height: 5px; margin: .2rem 0 .15rem; background: var(--t-surface-2); border-radius: 3px; }
+.meter i { display: block; height: 100%; border-radius: 3px; background: var(--t-green); transition: width .4s; }
+.meter i.water { background: var(--t-cyan); } .meter i.warn { background: var(--t-yellow); }
+.meter i.bad { background: var(--t-red); } .meter i.charging { background: var(--t-blue); }
+.meter-mark { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--t-text); border-radius: 1px; opacity: .8; }
+.meter-note { font-size: .72rem; color: var(--t-text-muted); white-space: nowrap; }
+.cell-signal { min-width: 7.5rem; white-space: nowrap; }
+#devices-table.hide-ids .col-id { display: none; }
+#devices-table tr.attn-bad > td:first-child { box-shadow: inset 3px 0 0 var(--t-red); }
+#devices-table tr.attn-warn > td:first-child { box-shadow: inset 3px 0 0 var(--t-yellow); }
+.attn-reasons { font-size: .72rem; color: var(--t-yellow); } .attn-reasons.bad { color: var(--t-red); }
+.device-card.attn-bad { box-shadow: inset 3px 0 0 var(--t-red); } .device-card.attn-warn { box-shadow: inset 3px 0 0 var(--t-yellow); }
+.devices-more-menu { min-width: 19rem; }
+/* The key a board's bootloader takes */
+.boot-key { display: inline-flex; align-items: center; gap: .2rem; margin-left: .45rem; padding: .05rem .4rem; border-radius: 1rem;
+  font-size: .7rem; white-space: nowrap; vertical-align: middle; border: 1px solid currentColor; }
+.boot-key .icon { width: .8rem; height: .8rem; }
+.boot-key.yours { color: var(--t-green); }
+.boot-key.development { color: var(--t-yellow); opacity: .85; }
+/* Setting the plants up, calibrating a soil sensor */
+.setup-table input { min-width: 6.5rem; }
+.calibrate-steps { display: flex; gap: .4rem; padding: 0; margin: 0 0 1rem; list-style: none; counter-reset: step; font-size: .85rem; flex-wrap: wrap; }
+.calibrate-steps li { counter-increment: step; color: var(--t-text-muted); }
+.calibrate-steps li::before { content: counter(step); display: inline-grid; place-items: center; width: 1.3rem; height: 1.3rem; margin-right: .3rem;
+  border-radius: 50%; border: 1px solid currentColor; font-size: .75rem; }
+.calibrate-steps li + li::after { content: none; }
+.calibrate-steps li.current { color: var(--t-brand); font-weight: 600; }
+.calibrate-steps li.done { color: var(--t-green); }
+.calibrate-steps li.done::before { content: '✓'; }
+.calibrate-reading { font-size: 2rem; font-weight: 600; font-variant-numeric: tabular-nums; margin: .5rem 0 1rem; }
 /* A board's round trip over the week */
 .rtt-chart { width: 100%; height: 70px; overflow: visible; }
 .rtt-dot { stroke: var(--t-cyan); stroke-width: 3.5; stroke-linecap: round; vector-effect: non-scaling-stroke; opacity: .75; }
@@ -749,8 +834,8 @@ body.net-wall .net-log { width: min(30rem, 34%); font-size: .82rem; max-height: 
    it; the spare router-to-router links only for the router in focus, or with "all links" */
 .link { fill: none; stroke-linecap: round; opacity: .9; transition: opacity .2s; }
 .link-flow { fill: none; stroke: color-mix(in srgb, var(--t-text) 75%, transparent); stroke-width: 1.8; stroke-linecap: round;
-  stroke-dasharray: .1 14; animation: link-flow 1.5s linear infinite; pointer-events: none; opacity: .5; }
-@keyframes link-flow { to { stroke-dashoffset: -14.1; } }
+  stroke-dasharray: .1px var(--gap, 14px); animation: link-flow var(--flow, 1.5s) linear infinite; pointer-events: none; opacity: .5; }
+@keyframes link-flow { to { stroke-dashoffset: calc(-.1px - var(--gap, 14px)); } }
 .link-hit { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
 .link-group.spare { display: none; }
 .all-links .link-group.spare, .link-group.spare.near { display: inline; }
@@ -846,11 +931,88 @@ body.net-wall .net-log { width: min(30rem, 34%); font-size: .82rem; max-height: 
 .net-events li { display: flex; gap: .75rem; padding: .35rem .4rem; border-bottom: 1px solid var(--t-border-subtle); }
 .net-events li:last-child { border-bottom: 0; }
 .net-event-time { flex: none; width: 6.5rem; color: var(--t-text-muted); }
+.net-event-why { color: var(--t-text-muted); }
+/* Router changes and dropouts per day, over the changes list */
+.net-churn { padding: .5rem .6rem 0; }
+.net-churn:empty { display: none; }
+.churn-chart { width: 100%; height: auto; max-height: 150px; display: block; overflow: visible; }
+.churn-link { fill: var(--t-yellow); }
+.churn-explained { fill: var(--t-text-muted); opacity: .45; }
+.churn-gone { fill: var(--t-red); opacity: .7; }
+.churn-axis { stroke: var(--t-border-subtle); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.churn-day { fill: var(--t-text-muted); font-size: 11px; }
+.churn-key { display: inline-flex; align-items: center; gap: .3rem; margin-right: .8rem; }
+.churn-key i { display: inline-block; width: .6rem; height: .6rem; border-radius: 2px; }
+.churn-key .churn-link { background: var(--t-yellow); }
+.churn-key .churn-explained { background: var(--t-text-muted); opacity: .45; }
+.churn-key .churn-gone { background: var(--t-red); opacity: .7; }
 
 @media (prefers-reduced-motion: reduce) {
-  .link-flow, .br-glow, .node.pulse .select-ring { animation: none; }
+  .link-flow, .br-glow, .node.pulse .select-ring, .jar-wave, .radar-blip { animation: none; }
   .map-drawer { transition: none; }
 }
+
+/* The map's extras (netextra.js): the "more" menu */
+.map-more .dropdown-toggle::after { display: none; }
+.map-more-menu { min-width: 15.5rem; padding: .45rem .7rem; font-size: .8rem; }
+.map-more-item { display: flex; align-items: center; gap: .55rem; padding: .28rem 0; cursor: pointer; color: var(--t-text); }
+.map-more-item .form-check-input { margin: 0; flex: none; }
+.map-wrap[data-view="mesh"] .map-more-item:not(.views-mesh), .map-wrap[data-view="tree"] .map-more-item:not(.views-tree),
+.map-wrap[data-view="floorplan"] .map-more-item:not(.views-floorplan) { display: none; }
+.map-more-save { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; color: var(--t-text-secondary); }
+/* Rooms: a soft zone around each room's boards */
+.room { --room: var(--t-cyan); }
+.room.tone-magenta { --room: var(--t-magenta); } .room.tone-yellow { --room: var(--t-yellow); } .room.tone-green { --room: var(--t-green); }
+.room.tone-blue { --room: var(--t-blue); } .room.tone-orange { --room: var(--t-orange); }
+.room-blob { opacity: .12; pointer-events: none; }
+.room-blob path { fill: var(--room); stroke: var(--room); stroke-linejoin: round; stroke-linecap: round; }
+.room-label { fill: var(--room); font-size: 13px; font-weight: 600; letter-spacing: .05em; opacity: .9; pointer-events: none;
+  paint-order: stroke; stroke: var(--t-bg); stroke-width: 3px; }
+.plan .room-label { font-size: 12px; }
+.tracing .room, .routing .room { opacity: .45; }
+/* Both ways: each link as two lines, one per direction */
+.mesh.two-way .link-group .link { stroke-opacity: 0; }
+.link-way { fill: none; stroke-width: 2.2; stroke-linecap: round; }
+.link-group.spare .link-way { stroke-dasharray: 3 5; opacity: .6; }
+.tracing .link-group:not(.on-path):not(.near) .link-way, .tracing .link-group:not(.on-path):not(.near) .link-odd { opacity: .08; }
+.link-odd { pointer-events: all; }
+.link-odd circle { fill: var(--t-yellow); stroke: var(--t-bg); stroke-width: 2; }
+.link-odd text { fill: var(--t-bg); font-size: 11px; font-weight: 800; pointer-events: none; }
+.way-dot { display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; margin-right: .35rem; background: var(--t-text-muted); }
+.way-dot.q3 { background: var(--t-green); } .way-dot.q2 { background: var(--t-yellow); } .way-dot.q1, .way-dot.q0 { background: var(--t-red); }
+/* The radar: a beam around the border router, each node lighting up as it passes */
+.radar { pointer-events: none; }
+.radar-ring { fill: none; stroke: var(--t-green); stroke-opacity: .25; stroke-dasharray: 2 7; }
+.radar-slice { fill: var(--t-green); }
+.radar-edge { stroke: var(--t-green); stroke-width: 2; stroke-opacity: .85; }
+.radar-blip { fill: none; stroke: var(--t-green); stroke-width: 3; opacity: 0; pointer-events: none; transform-box: fill-box; transform-origin: center;
+  animation: radar-blip var(--sweep, 8s) linear infinite; }
+@keyframes radar-blip { 0% { opacity: var(--fresh, .8); transform: scale(.85); } 16% { opacity: 0; transform: scale(1.55); } 100% { opacity: 0; transform: scale(1.55); } }
+.node.radar-dark > :not(.select-ring) { filter: grayscale(1) brightness(.55); }
+/* Water jars: a board's photo filled up to its soil moisture */
+.jar { pointer-events: none; }
+.avatar.jar-lens .avatar-bg { fill: color-mix(in srgb, var(--t-text) 7%, var(--t-bg)); }  /* an empty jar: dark */
+.avatar.jar-lens .avatar-glyph { opacity: .3; }
+.jar-wave { fill: var(--t-cyan); opacity: .7; animation: jar-wave 2.6s linear infinite; }
+.jar-wave.back { opacity: .4; animation-duration: 3.9s; }
+@keyframes jar-wave { to { transform: translateX(var(--wl)); } }
+.jar.dry .jar-wave { fill: var(--t-yellow); }
+.jar.off .jar-wave { fill: var(--t-text-muted); }
+.jar-shine { fill: none; stroke: #fff; stroke-opacity: .4; stroke-width: 1.4; stroke-linecap: round; }
+/* A route between two nodes */
+.route-steps { margin: .3rem 0 .2rem; padding-left: 1.2rem; }
+.route-steps li.weak { color: var(--t-red); font-weight: 600; }
+.node.on-route .select-ring { opacity: 1; stroke: var(--t-brand); stroke-width: 2.5; stroke-dasharray: 4 3; }
+.routing .node:not(.on-route) { opacity: .3; }
+.routing .link-group:not(.on-route) { opacity: .12; }
+.routing .link-group.on-route { display: inline; }
+.routing .link-group.on-route .link { opacity: 1; stroke-opacity: 1; stroke-width: 5px; filter: drop-shadow(0 0 4px var(--t-brand)); }
+/* The floor plan in 3D */
+.plan.tilted .pillar-shadow { fill: #000; opacity: .28; }
+.pillar-bar { fill: var(--t-brand); opacity: .85; stroke: color-mix(in srgb, #000 25%, transparent); stroke-width: 1; }
+.pillar-bar.lens-ok { fill: var(--t-green); } .pillar-bar.lens-warn { fill: var(--t-yellow); }
+.pillar-bar.lens-bad { fill: var(--t-red); } .pillar-bar.lens-off { fill: var(--t-text-muted); }
+.plan-edge { fill: none; stroke: var(--t-border-subtle); stroke-width: 3; }
 
 /* Narrower: the list under the map */
 @media (max-width: 1199.98px) {
@@ -925,6 +1087,8 @@ body.net-wall .net-log { width: min(30rem, 34%); font-size: .82rem; max-height: 
   border: 1px solid var(--t-border-subtle); border-radius: .7rem; overflow: hidden; transition: border-color .15s, transform .15s; }
 .device-card:hover { border-color: var(--t-brand); transform: translateY(-2px); }
 .device-card.selected { border-color: var(--t-brand); box-shadow: 0 0 0 1px var(--t-brand); }
+.device-card.selected.attn-bad { box-shadow: 0 0 0 1px var(--t-brand), inset 3px 0 0 var(--t-red); }
+.device-card.selected.attn-warn { box-shadow: 0 0 0 1px var(--t-brand), inset 3px 0 0 var(--t-yellow); }
 .device-card.dry { border-color: color-mix(in srgb, var(--t-yellow) 60%, var(--t-border-subtle)); }
 .device-card.offline .card-photo, .device-card.offline .card-stats { opacity: .55; }
 .card-check { position: absolute; top: .6rem; left: .6rem; z-index: 1; width: 1.15rem; height: 1.15rem; }
@@ -1168,6 +1332,11 @@ td.flip { display: table-cell; animation: flip-cell 1.4s ease-out; }
 
 /* ------------------------------------------------------------------ the health view (devices.js) */
 
+#devices-table th.sortable { cursor: pointer; white-space: nowrap; user-select: none; }
+#devices-table th.sortable:hover, #devices-table th.sortable:focus-visible { color: var(--t-text); }
+#devices-table th.sorted { color: var(--t-brand); }
+#devices-table th.sorted::after { content: " ▴"; }
+#devices-table th.sorted.desc::after { content: " ▾"; }
 .health-table th.sortable { cursor: pointer; white-space: nowrap; user-select: none; }
 .health-table th.sortable:hover { color: var(--t-text); }
 .health-table th.sorted { color: var(--t-brand); }

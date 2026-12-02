@@ -54,6 +54,11 @@ def _mode_kind(rx_on_when_idle, ftd):
     return "MED" if rx_on_when_idle else "SED"
 
 
+# A link's signal as seen from its other end (see Topology.add_link)
+REVERSED = {"link_margin": "link_margin_back", "average_rssi": "average_rssi_back",
+            "link_quality_in": "link_quality_out", "link_quality_out": "link_quality_in"}
+
+
 class Topology:
     """Nodes keyed by an ID (the extended address when known, else 'rloc-0x5c01')."""
 
@@ -93,6 +98,11 @@ class Topology:
     def add_link(self, a, b, kind, **signal):
         for link in self.links:
             if {link["a"], link["b"]} == {a, b}:
+                # Signal is as a hears b (link_margin, average_rssi; link_quality_in a hearing b, _out b
+                # hearing a). The same link reported by the other end (b, a) says how well b hears a:
+                # kept apart, for the map's two-way view
+                if link["a"] == b and a != b:
+                    signal = {REVERSED.get(key, key): value for key, value in signal.items() if key != "last_rssi"}
                 for key, value in signal.items():
                     if value is not None and link.get(key) is None:
                         link[key] = value

@@ -25,6 +25,7 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/mgmt/mcumgr/transport/smp_udp.h>
 #include <zephyr/net/openthread.h>
 #include <zephyr/usb/usb_device.h>
 #include <openthread/thread.h>
@@ -52,7 +53,7 @@ LOG_MODULE_REGISTER(coap_server, CONFIG_COAP_SERVER_LOG_LEVEL);
 
 #define FW_VERSION GIT_COMMIT_HASH
 #define BOOT_JINGLE_STEP_MS 100
-#define FORGET_HOLD_MS 3000          // S1 held this long at boot forgets the network
+#define FORGET_HOLD_MS 10000         // S1 held this long at boot forgets the network (3 s was too easy by accident)
 #define FORGET_RELEASE_WAIT_MS 10000 // then how long to wait for it to be released
 #define FORGET_POLL_MS 100
 
@@ -70,7 +71,8 @@ static void push_changes(struct k_work *work);
 /* The pump's run time changed (from Home Assistant, the fleet manager or the board's settings),
  * or a pump run ended (whatever started it): its observers are told, so that each one shows it at
  * once (see push_changes()) */
-static K_WORK_DEFINE(changes_push_work, push_changes);
+DIAG_TRACKED_WORK(push_changes_tracked, push_changes, "push")
+static K_WORK_DEFINE(changes_push_work, push_changes_tracked);
 
 /* Applies a setting: at boot (when it differs from its default), and after each change */
 static void on_setting_changed(enum device_setting id, int32_t value)
@@ -182,10 +184,12 @@ static void on_ping_put(uint8_t command)
 static size_t on_diag_get(char *payload, size_t size)
 {
 	struct diag_link link;
+	struct sensors_data data = sensors_get();
 
 	diag_link_read(openthread_get_default_instance(), &link);
-	return diag_format(payload, size, &link, srp_state(openthread_get_default_instance()), sensors_get().soil_mv,
-			   power_name(power_source()), pump_button_seconds(), pump_run_ms(), pump_get_duration());
+	return diag_format(payload, size, &link, srp_state(openthread_get_default_instance()), data.soil_mv,
+			   power_name(power_source()), pump_button_seconds(), pump_run_ms(), pump_get_duration(),
+			   data.battery_mv, data.failed);
 }
 
 static size_t on_hist_get(uint32_t from, uint8_t *payload, size_t size, uint32_t *next)
@@ -320,6 +324,18 @@ static void on_srp_registered(void)
 	}
 }
 
+/* Its network lost (detached, after it had a parent) for HACOAP_LOST_BEEP_AFTER_S: three beeps,
+ * then again every HACOAP_LOST_BEEP_AGAIN_S until it has a parent again. Without LEDs, the only
+ * way someone near it knows it's out of reach. */
+static void lost_network_beep(struct k_work *work)
+{
+	(void)buzzer_play(BUZZER_LOST_NETWORK);
+	(void)k_work_reschedule(k_work_delayable_from_work(work), K_SECONDS(CONFIG_HACOAP_LOST_BEEP_AGAIN_S));
+}
+
+DIAG_TRACKED_WORK(lost_network_beep_tracked, lost_network_beep, "lost_beep")
+static K_WORK_DELAYABLE_DEFINE(lost_network_work, lost_network_beep_tracked);
+
 /* Callback for OT network state change */
 static void on_thread_state_changed(otChangedFlags flags, struct openthread_context *ot_context,
 				    void *user_data)
@@ -328,6 +344,7 @@ static void on_thread_state_changed(otChangedFlags flags, struct openthread_cont
 
 	ARG_UNUSED(user_data);
 
+	diag_thread_changed(ot_context->instance); // its parent changes, for 'diag'
 	if (!(flags & OT_CHANGED_THREAD_ROLE))
 	{
 		return;
@@ -339,6 +356,7 @@ static void on_thread_state_changed(otChangedFlags flags, struct openthread_cont
 	case OT_DEVICE_ROLE_ROUTER:
 	case OT_DEVICE_ROLE_LEADER:
 		status_led_show(STATUS_LED_OFF);
+		(void)k_work_cancel_delayable(&lost_network_work);
 		if (!srp_started)
 		{
 			/* Only once: the SRP client then runs in auto-start mode. */
@@ -348,9 +366,18 @@ static void on_thread_state_changed(otChangedFlags flags, struct openthread_cont
 		}
 		break;
 
-	case OT_DEVICE_ROLE_DISABLED:
 	case OT_DEVICE_ROLE_DETACHED:
 		status_led_show(STATUS_LED_NO_NETWORK);
+		if (srp_started && (CONFIG_HACOAP_LOST_BEEP_AFTER_S > 0))
+		{
+			/* It had a parent: lost (not still joining). Left alone if already counting. */
+			(void)k_work_schedule(&lost_network_work, K_SECONDS(CONFIG_HACOAP_LOST_BEEP_AFTER_S));
+		}
+		break;
+
+	case OT_DEVICE_ROLE_DISABLED:
+		status_led_show(STATUS_LED_NO_NETWORK);
+		(void)k_work_cancel_delayable(&lost_network_work); // stopped on purpose (forgetting its network)
 		break;
 
 	default:
@@ -387,7 +414,7 @@ static void forget_network_if_held(void)
 	{
 		k_sleep(K_MSEC(FORGET_POLL_MS));
 	}
-	joining_forget(0);
+	joining_forget(0, FORGOT_BUTTON);
 	k_sleep(K_SECONDS(5)); // the reset comes from the work queue
 }
 
@@ -406,65 +433,12 @@ static void boot_jingle(void)
 	buzzer_tone(tones_khz[ARRAY_SIZE(tones_khz) - 1], false);
 }
 
-#ifdef CONFIG_HACOAP_BOOT_PROBE
-/* Diagnostic builds only (see HACOAP_BOOT_PROBE): how far the boot got, in two settings that
- * the previous firmware reports after the bootloader reverts this image. */
-static const enum device_setting probe_ids[] = {SETTING_SAMPLE_S, SETTING_SOIL_WET_MV};
-static int32_t probe_saved[ARRAY_SIZE(probe_ids)]; // their values before the first breadcrumb
-static bool probe_started;
-
-static void probe(int stage)
-{
-	int32_t values[] = {
-		stage * 1000 + (int32_t)MIN(k_uptime_get() / MSEC_PER_SEC, 999),
-		1 + (watchdog_was_running_at_boot() ? 10 : 0) + ((stage >= 4) ? 100 * (1 + (int32_t)diag_reset_cause()) : 0),
-	};
-
-	if (!probe_started)
-	{
-		for (size_t i = 0U; i < ARRAY_SIZE(probe_ids); i++)
-		{
-			probe_saved[i] = device_setting_get(probe_ids[i]);
-		}
-		probe_started = true;
-	}
-	(void)device_settings_set(probe_ids, values, ARRAY_SIZE(probe_ids));
-}
-
-/* The boot got through: the breadcrumbs only matter when it doesn't (the image is reverted and
- * the previous firmware reports them), so the two settings get their values back. Left in place,
- * the sampling period read 20092 s: the boards sampled every 5.6 hours (Nov 2026). */
-static void probe_finished(void)
-{
-	if (probe_started)
-	{
-		(void)device_settings_set(probe_ids, probe_saved, ARRAY_SIZE(probe_ids));
-		LOG_INF("Boot probe done: sample_s and soil_wet_mv restored");
-	}
-}
-#else
-static inline void probe(int stage)
-{
-	ARG_UNUSED(stage);
-}
-
-static inline void probe_finished(void)
-{
-}
-#endif
-
 /* Initialization errors are logged (and shown on the red LED) but do not stop the boot:
  * the device must always join the network so that it stays reachable for updates. */
 int main(void)
 {
 	uint32_t missing_sensors;
 	int ret;
-
-	if (IS_ENABLED(CONFIG_HACOAP_BOOT_PROBE))
-	{
-		(void)device_settings_init(on_setting_changed); // for probe(), before anything else
-		probe(1);
-	}
 
 	/* Before the boot delay: after an update, the watchdog may still be running from the previous
 	 * image (see watchdog.c), and this one isn't confirmed until it answers the fleet manager. */
@@ -473,10 +447,10 @@ int main(void)
 	{
 		LOG_ERR("Could not start the watchdog (error: %d)", ret);
 	}
-	probe(2);
+	/* Two short beeps at once: it's on (most boards have no LEDs fitted). They play during the boot delay. */
+	(void)buzzer_play(BUZZER_POWER_ON);
 
 	k_sleep(K_MSEC(CONFIG_HACOAP_BOOT_DELAY_MS));
-	probe(3);
 
 	/* First, so that the error indications below work. */
 	ret = status_led_init();
@@ -486,12 +460,8 @@ int main(void)
 	}
 
 	/* Before the modules that use the settings. A failure leaves the defaults in use. */
-	if (!IS_ENABLED(CONFIG_HACOAP_BOOT_PROBE))
-	{
-		(void)device_settings_init(on_setting_changed);
-	}
+	(void)device_settings_init(on_setting_changed);
 	diag_init();
-	probe(4);
 
 	if (IS_ENABLED(CONFIG_USB_DEVICE_STACK))
 	{
@@ -503,7 +473,6 @@ int main(void)
 			status_led_error();
 		}
 	}
-	probe(5);
 
 	ret = pump_init();
 	if (ret)
@@ -531,7 +500,6 @@ int main(void)
 	{
 		status_led_error();
 	}
-	probe(6);
 
 	snprintf(device_id, sizeof(device_id), "%x", (unsigned int)NRF_FICR->DEVICEID[0]);
 	sensors_set_sampled_cb(on_sampled);
@@ -549,7 +517,6 @@ int main(void)
 		status_led_error();
 	}
 	coap_ready = (ret == 0);
-	probe(7);
 
 	LOG_INF("Initialization done. Starting OpenThread...");
 	boot_jingle();
@@ -566,15 +533,16 @@ int main(void)
 		LOG_ERR("Could not start OpenThread");
 		status_led_error();
 	}
-	joining_start();
-	probe(8);
-
-	for (int stage = 9; IS_ENABLED(CONFIG_HACOAP_BOOT_PROBE) && (stage <= 20); stage++)
+	/* mcumgr over Thread (updates over the air), open from now on: on every address, so it
+	 * answers once the board has one, whether it has a network now or joins later (see
+	 * CONFIG_MCUMGR_TRANSPORT_UDP_AUTOMATIC_INIT in prj.conf) */
+	ret = smp_udp_open();
+	if (ret)
 	{
-		k_sleep(K_SECONDS(5));
-		probe(stage);
+		LOG_ERR("Could not open the mcumgr UDP port (%d)", ret);
+		status_led_error();
 	}
-	probe_finished();
+	joining_start();
 
 	return 0;
 }

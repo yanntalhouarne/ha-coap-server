@@ -104,8 +104,13 @@ async def test_release_and_outdated(client, services, start_sim):
     await client.post("/api/images", content=NEW_IMAGE, headers=CHANGE)
     assert (await client.post("/api/release", json={"image_hash": NEW_HASH}, headers=CHANGE)).json()["release"]["hash"] == NEW_HASH
 
+    # Its image is read by itself after its first refresh (no image known yet), in the background
+    for _ in range(100):
+        if services.db.device("1a2b3c4d")["image_hash"]:
+            break
+        await asyncio.sleep(0.05)
     board = (await client.get("/api/dashboard")).json()
-    assert [d["device_id"] for d in board["unknown"]] == ["1a2b3c4d"]   # slots not read yet
+    assert [d["device_id"] for d in board["outdated"]] == ["1a2b3c4d"] and board["unknown"] == []
     assert (await client.post("/api/slots/read-all", headers=CHANGE)).json() == {"1a2b3c4d": ""}
     board = (await client.get("/api/dashboard")).json()
     assert [d["device_id"] for d in board["outdated"]] == ["1a2b3c4d"]

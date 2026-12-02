@@ -110,6 +110,7 @@ struct k_work_delayable
 int k_work_submit(struct k_work *work);
 int k_work_schedule(struct k_work_delayable *dwork, k_timeout_t delay);
 int k_work_reschedule(struct k_work_delayable *dwork, k_timeout_t delay);
+int k_work_cancel_delayable(struct k_work_delayable *dwork);
 static inline struct k_work_delayable *k_work_delayable_from_work(struct k_work *work)
 {
 	return CONTAINER_OF(work, struct k_work_delayable, work);
@@ -317,6 +318,7 @@ struct fuel_gauge_get_property
 };
 
 extern uint8_t fake_battery_soc;
+extern int fake_battery_uv;
 extern int fake_fuel_gauge_err;
 
 int fuel_gauge_get_prop(const struct device *dev, struct fuel_gauge_get_property *props, size_t props_len);
@@ -617,6 +619,14 @@ void openthread_api_mutex_unlock(struct openthread_context *ot_context);
 int openthread_state_changed_cb_register(struct openthread_context *ot_context, struct openthread_state_changed_cb *cb);
 int openthread_start(struct openthread_context *ot_context);
 
+/* ---------------------------------------------------------------- mcumgr over UDP */
+
+extern int fake_smp_udp_opens;          // calls of smp_udp_open()
+extern bool fake_smp_udp_open_after_ot; // the last one came after openthread_start()
+extern int fake_smp_udp_open_err;       // what it returns
+
+int smp_udp_open(void);
+
 /* ---------------------------------------------------------------- mcumgr */
 
 typedef int32_t (*mgmt_cb)(uint32_t event, int32_t rc, bool *abort_more, void *data, size_t data_size);
@@ -671,6 +681,7 @@ typedef struct otRouterInfo
 {
 	uint16_t mRloc16;
 	uint8_t mLinkQualityIn;
+	uint8_t mLinkQualityOut;
 } otRouterInfo;
 
 extern uint16_t fake_rloc16;
@@ -682,6 +693,42 @@ uint16_t otThreadGetRloc16(otInstance *instance);
 otError otThreadGetParentInfo(otInstance *instance, otRouterInfo *parent);
 otError otThreadGetParentAverageRssi(otInstance *instance, int8_t *rssi);
 otError otThreadGetParentLastRssi(otInstance *instance, int8_t *rssi);
+
+/* ---------------------------------------------------------------- OpenThread counters */
+
+typedef struct otMacCounters
+{
+	uint32_t mTxAckRequested;
+	uint32_t mTxRetry;
+	uint32_t mTxDirectMaxRetryExpiry;
+	uint32_t mTxIndirectMaxRetryExpiry;
+	uint32_t mTxErrCca;
+	uint32_t mTxErrBusyChannel;
+} otMacCounters;
+
+typedef struct otMleCounters
+{
+	uint16_t mAttachAttempts;
+} otMleCounters;
+
+extern otMacCounters fake_mac_counters;
+extern otMleCounters fake_mle_counters;
+
+const otMacCounters *otLinkGetCounters(otInstance *instance);
+const otMleCounters *otThreadGetMleCounters(otInstance *instance);
+
+/* ---------------------------------------------------------------- threads */
+
+struct k_thread
+{
+	const char *name;
+};
+typedef struct k_thread *k_tid_t;
+
+extern struct k_thread *fake_current_thread; // NULL: k_thread_name_get() gives NULL (no thread names)
+
+k_tid_t k_current_get(void);
+const char *k_thread_name_get(k_tid_t thread);
 
 /* ---------------------------------------------------------------- settings */
 

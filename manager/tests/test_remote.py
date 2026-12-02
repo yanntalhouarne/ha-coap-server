@@ -534,6 +534,18 @@ async def test_a_home_assistant_link_reads_the_plants_tanks_and_care(services):
                                   "last_done": None}]
         assert mint["on_usb"] and mint["battery_days_left"] is None and mint["tank"] is None and mint["care"] == []
         assert basil["photo"] is None and (await ha.get("/api/devices/1a2b3c4d/photo", headers=header)).status_code == 404
+        # The open alerts: each board's with it, the network's apart; the sensors it couldn't read, its voltage
+        assert basil["alerts"] == [] and basil["sensors_failed"] is None and basil["battery_mv"] is None
+        services.db.upsert_device("1a2b3c4d", last_seen=time.time(), sensors_failed=2, battery_mv=None)
+        services.alerts.set_problem("network:test", ("network", "The border router is down"))
+        answer = (await ha.get("/api/ha/plants", headers=header)).json()
+        basil = {d["device_id"]: d for d in answer["devices"]}["1a2b3c4d"]
+        assert basil["sensors_failed"] == 2
+        assert [a["key"] for a in basil["alerts"]] == ["sensor-failed:1a2b3c4d"]
+        assert basil["alerts"][0]["message"].startswith("basil couldn't read its fuel gauge")
+        assert [a["message"] for a in answer["alerts"]] == ["The border router is down"]
+        services.alerts.set_problem("network:test", None)
+        services.db.upsert_device("1a2b3c4d", sensors_failed=0)
         services.photos.add("1a2b3c4d", PNG, 0)
         services.db.upsert_device("1a2b3c4d", photo=time.time())
         plants = {d["device_id"]: d for d in (await ha.get("/api/ha/plants", headers=header)).json()["devices"]}

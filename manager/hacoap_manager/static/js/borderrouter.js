@@ -27,7 +27,113 @@ export async function loadBorderRouter() {
   renderStatus();
   loadLog();
   loadNewest(false);
+  loadNames();
 }
+
+// ------------------------------------------------------------------ the name registry (SRP)
+
+const PROBLEM_TEXT = {
+  removed: 'its registration is gone: the name is only held for its key',
+  unknown: 'a board\'s name, of no board of the app\'s',
+  address: 'not the board\'s address: Home Assistant may look for it at the wrong one',
+  refused: 'refused: the border router holds it for the key the board had before',
+};
+
+function duration(seconds) {
+  if (seconds === null || seconds === undefined) return '';
+  const s = Math.max(0, seconds);
+  if (s < 90) return `${Math.round(s)} s`;
+  if (s < 5400) return `${Math.round(s / 60)} min`;
+  if (s < 2 * 86400) return `${Math.round(s / 3600)} h`;
+  return `${(s / 86400).toFixed(s < 10 * 86400 ? 1 : 0)} days`;
+}
+
+// The end of an IPv6 address (its last 4 groups), the whole one as a tooltip
+const shortAddress = (address) => (address ? `…${address.split(':').slice(-4).join(':')}` : '');
+
+async function loadNames() {
+  const box = $('br-names');
+  if (!br.status?.container) {
+    $('br-names-state').className = 'badge d-none';
+    box.replaceChildren(h('span', { class: 'text-body-secondary' }, 'No border router container here: the name registry is read through it.'));
+    return;
+  }
+  try {
+    br.names = await api('GET', '/api/border-router/names', undefined, { quiet: true });
+  } catch (error) {
+    box.replaceChildren(h('span', { class: 'text-warning' }, error.message));
+    return;
+  }
+  renderNames();
+}
+
+function renderNames() {
+  const r = br.names;
+  const badge = $('br-names-state');
+  badge.className = `badge ${r.state === 'running' ? 'text-bg-success' : 'text-bg-warning'}`;
+  badge.textContent = r.state;
+  const live = r.names.filter((n) => !n.deleted && !n.other);
+  const others = r.names.filter((n) => !n.deleted && n.other).length;
+  const sample = live[0];
+  const summary = h('p', { class: 'small text-body-secondary mb-2' },
+    `${live.length} board${live.length === 1 ? '' : 's'} registered in ${r.domain}`,
+    others ? `, and ${others} other device${others === 1 ? '' : 's'} (routers, other Thread devices)` : '',
+    sample && sample.lease_s ? ` · each board renews its own every ${duration(sample.lease_s)}` : '',
+    sample && sample.key_lease_s ? ` · a name stays held for its board ${duration(sample.key_lease_s)} after its last renewal` : '');
+
+  // What needs a look: boards with no name, then the names with a problem
+  const issues = [
+    ...r.unregistered.map((u) => `${u.board} has no name here${u.refused ? ' (refused)' : u.online ? '' : ' (it isn\'t answering either)'}: `
+      + 'Home Assistant can\'t find it by name'),
+    ...r.names.filter((n) => n.problems.some((p) => p !== 'removed')).map((n) =>
+      `${n.board || n.name}: ${n.problems.filter((p) => p !== 'removed').map((p) => PROBLEM_TEXT[p]).join('; ')}`),
+  ];
+  const warnings = issues.length ? h('ul', { class: 'small text-warning ps-3 mb-2 br-names-issues' }, issues.map((text) => h('li', {}, text)))
+    : h('p', { class: 'small text-success mb-2' }, 'Every board has its name, at its own address.');
+
+  const table = h('div', { class: 'table-responsive' }, h('table', { class: 'table table-sm align-middle mb-2 br-names-table' },
+    h('thead', {}, h('tr', {}, ['Name', 'Board', 'Address', 'Firmware', 'Renews', 'Held for'].map((t) => h('th', { class: 'fw-normal text-body-secondary small' }, t)))),
+    h('tbody', {}, r.names.map((n) => {
+      const flagged = n.problems.length > 0;
+      return h('tr', { class: n.deleted ? 'text-body-secondary' : '', title: n.problems.map((p) => PROBLEM_TEXT[p]).join('; ') },
+        h('td', { class: 'font-monospace small text-nowrap' }, n.name),
+        h('td', { class: 'small' }, n.board || (n.other ? h('span', { class: 'text-body-secondary' }, 'other device')
+          : h('span', { class: 'text-warning' }, 'unknown')),
+          n.board && !n.online ? h('span', { class: 'text-body-secondary' }, ' · not answering') : ''),
+        h('td', { class: `small font-monospace text-nowrap ${n.problems.includes('address') ? 'text-warning' : ''}`,
+          title: [...n.addresses, n.problems.includes('address') ? `the board's: ${n.board_address}` : ''].filter(Boolean).join('\n') },
+        n.addresses.map(shortAddress).join(', ') || '—'),
+        h('td', { class: 'small text-nowrap' }, n.version ? n.version.replace(/\+0$/, '') : '—'),
+        h('td', { class: 'small text-nowrap' }, n.deleted ? 'removed' : n.renews_in_s !== null ? `in ${duration(n.renews_in_s)}` : ''),
+        h('td', { class: `small text-nowrap ${flagged && n.deleted ? 'text-warning' : ''}` }, duration(n.kept_for_s)));
+    }))));
+
+  const restart = h('button', { class: 'btn btn-sm btn-outline-secondary', type: 'button',
+    title: 'The border router forgets every name, and each board registers its own again within a minute',
+    onclick: (event) => {
+      if (!confirm('Restart the name registry? The border router forgets every name, and each board registers its own '
+        + 'again within a minute or so (Home Assistant can\'t find them by name meanwhile). Use it for a name it refuses.')) return;
+      during(event.currentTarget, async () => {
+        await api('POST', '/api/border-router/names/restart');
+        notify('Name registry restarted: the boards register their names again within a minute.');
+        setTimeout(() => loadNames(), 5000);
+      });
+    } }, 'Restart name registry');
+  // When to use it: a board whose name is refused (its settings were erased, so it has a new key)
+  const refusedNow = r.refused.length > 0 || r.unregistered.some((u) => u.refused);
+  const held = sample && sample.key_lease_s ? duration(sample.key_lease_s) : 'about 8 days';
+  if (refusedNow) restart.className = 'btn btn-sm btn-warning';
+  const when = h('div', { class: `small br-names-when ${refusedNow ? 'text-warning' : 'text-body-secondary'}` },
+    h('b', {}, 'When to use it: '),
+    `a board whose name is refused after its settings were erased. It has a new key, and the border router keeps the `
+    + `name for the old key for ${held} after its last renewal. Restarting makes the border router forget every name; `
+    + 'each board registers its own again within a minute.');
+  $('br-names').replaceChildren(summary, warnings, r.names.length ? table : h('p', { class: 'small text-body-secondary' }, 'No names registered.'),
+    h('div', { class: 'br-names-restart' }, restart, when),
+    h('div', { class: 'small text-body-secondary mt-2' }, `read ${ago(r.read)}`));
+}
+
+$('br-names-reload').addEventListener('click', (event) => during(event.currentTarget, loadNames));
 
 // Is there a newer build? Docker Hub's list of builds, asked at most every 6 hours (or now)
 async function loadNewest(refresh) {

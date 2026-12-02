@@ -141,7 +141,7 @@ static int forget_network_write(struct smp_streamer *ctxt)
 {
 	ARG_UNUSED(ctxt);
 
-	joining_forget(FORGET_DELAY_MS);
+	joining_forget(FORGET_DELAY_MS, FORGOT_REQUEST);
 	return MGMT_ERR_EOK;
 }
 

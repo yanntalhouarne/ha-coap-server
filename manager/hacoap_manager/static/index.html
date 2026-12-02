@@ -60,6 +60,9 @@
   <symbol id="i-image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2" /> <circle cx="9" cy="9" r="2" /> <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" /></symbol>
   <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /> <path d="M12 16v-4" /> <path d="M12 8h.01" /></symbol>
   <symbol id="i-keyboard" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 8h.01" /> <path d="M12 12h.01" /> <path d="M14 8h.01" /> <path d="M16 12h.01" /> <path d="M18 8h.01" /> <path d="M6 8h.01" /> <path d="M7 16h10" /> <path d="M8 12h.01" /> <rect width="20" height="16" x="2" y="4" rx="2" /></symbol>
+  <symbol id="i-sparkles" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.14-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0L14.06 8.5A2 2 0 0 0 15.5 9.94l6.14 1.58a.5.5 0 0 1 0 .96L15.5 14.06a2 2 0 0 0-1.44 1.44l-1.58 6.14a.5.5 0 0 1-.96 0z" /> <path d="M20 3v4" /> <path d="M22 5h-4" /> <path d="M4 17v2" /> <path d="M5 18H3" /></symbol>
+  <symbol id="i-key-round" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" /> <circle cx="16.5" cy="7.5" r=".5" fill="currentColor" /></symbol>
+  <symbol id="i-minimize" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v3a2 2 0 0 1-2 2H3" /> <path d="M21 8h-3a2 2 0 0 1-2-2V3" /> <path d="M3 16h3a2 2 0 0 1 2 2v3" /> <path d="M16 21v-3a2 2 0 0 1 2-2h3" /></symbol>
   <symbol id="i-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z" /> <path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65" /> <path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65" /></symbol>
   <symbol id="i-layout-dashboard" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="9" x="3" y="3" rx="1" /> <rect width="7" height="5" x="14" y="3" rx="1" /> <rect width="7" height="9" x="14" y="12" rx="1" /> <rect width="7" height="5" x="3" y="16" rx="1" /></symbol>
   <symbol id="i-layout-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1" /> <rect width="7" height="7" x="14" y="3" rx="1" /> <rect width="7" height="7" x="14" y="14" rx="1" /> <rect width="7" height="7" x="3" y="14" rx="1" /></symbol>
@@ -240,21 +243,30 @@
       <h4 class="mb-0" id="device-title"></h4>
       <span id="device-badges"></span>
     </div>
-    <div class="device-hero mb-4" id="device-hero"></div>
+    <div class="device-hero mb-3 device-section" id="device-hero"></div>
+    <nav class="device-sections" id="device-sections" aria-label="This page's sections">
+      <button type="button" data-section="device-hero">overview</button>
+      <button type="button" data-section="sec-history">history</button>
+      <button type="button" data-section="sec-watering">watering</button>
+      <button type="button" data-section="sec-health">health</button>
+      <button type="button" data-section="sec-timeline">timeline</button>
+      <button type="button" data-section="sec-controls">controls</button>
+      <button type="button" data-section="sec-firmware">firmware</button>
+      <button type="button" data-section="sec-board-settings">settings on the board</button>
+      <button type="button" data-section="sec-about">about</button>
+    </nav>
     <div class="row g-4">
       <div class="col-xl-4">
-        <div class="card mb-4"><div class="card-header">Plant</div><div class="card-body" id="device-photo"></div></div>
-        <div class="card mb-4"><div class="card-header">Status</div><div class="card-body" id="device-status"></div></div>
-        <div class="card mb-4"><div class="card-header">Firmware</div><div class="card-body" id="device-firmware"></div></div>
-        <div class="card mb-4"><div class="card-header">Controls</div><div class="card-body" id="device-controls"></div></div>
-        <div class="card mb-4"><div class="card-header">Watering</div><div class="card-body" id="device-watering"></div></div>
-        <div class="card mb-4"><div class="card-header">Health</div><div class="card-body" id="device-health"></div></div>
-        <div class="card mb-4"><div class="card-header">Settings on the board</div><div class="card-body" id="device-board-settings"></div></div>
-        <div class="card"><div class="card-header">About this device</div><div class="card-body">
+        <div class="card mb-4 device-section" id="sec-plant"><div class="card-header">Plant</div><div class="card-body" id="device-photo"></div></div>
+        <div class="card mb-4 device-section" id="sec-status"><div class="card-header">Status</div><div class="card-body" id="device-status"></div></div>
+        <div class="card mb-4 device-section" id="sec-controls"><div class="card-header">Controls</div><div class="card-body" id="device-controls"></div></div>
+        <div class="card mb-4 device-section" id="sec-firmware"><div class="card-header">Firmware</div><div class="card-body" id="device-firmware"></div></div>
+        <div class="card mb-4 device-section" id="sec-board-settings"><div class="card-header">Settings on the board</div><div class="card-body" id="device-board-settings"></div></div>
+        <div class="card device-section" id="sec-about"><div class="card-header">About this device</div><div class="card-body">
           <form id="device-form" class="row g-2"></form></div></div>
       </div>
       <div class="col-xl-8">
-        <div class="card mb-4">
+        <div class="card mb-4 device-section" id="sec-history">
           <div class="card-header d-flex flex-wrap align-items-center gap-2"><span class="me-auto">History</span>
             <button class="btn btn-sm btn-outline-secondary d-none" id="device-zoom-reset" type="button"
                     title="Back to the whole period">whole period</button>
@@ -272,7 +284,11 @@
             <div id="device-charts"></div>
           </div>
         </div>
-        <div class="card"><div class="card-header">Timeline</div><div class="card-body" id="device-timeline"></div></div>
+        <div class="row g-4 mb-4">
+          <div class="col-lg-6"><div class="card h-100 device-section" id="sec-watering"><div class="card-header">Watering</div><div class="card-body" id="device-watering"></div></div></div>
+          <div class="col-lg-6"><div class="card h-100 device-section" id="sec-health"><div class="card-header">Health</div><div class="card-body" id="device-health"></div></div></div>
+        </div>
+        <div class="card device-section" id="sec-timeline"><div class="card-header">Timeline</div><div class="card-body" id="device-timeline"></div></div>
       </div>
     </div>
   </section>
@@ -282,13 +298,23 @@
     <div class="d-flex flex-wrap gap-2 mb-3 align-items-center">
       <button class="btn btn-primary" id="discover">Find devices</button>
       <button class="btn btn-outline-secondary" id="refresh-all">Refresh all</button>
-      <form class="d-flex gap-2" id="add-device">
-        <input class="form-control" id="add-address" placeholder="Add by IPv6 address" size="28" required>
-        <button class="btn btn-outline-secondary" type="submit">Add</button>
-      </form>
-      <button class="btn btn-outline-secondary" id="read-all-slots" title="Asks every device which image it runs">Read all firmware</button>
-      <button class="btn btn-outline-secondary" id="doctor-run" title="Checks each step from this computer to the boards">Check my connection</button>
-      <button class="btn btn-outline-secondary" id="labels-open" title="Labels to stick on the pots or the boards">Print labels…</button>
+      <div class="dropdown">
+        <button class="btn btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside"
+                id="devices-more" aria-expanded="false">More</button>
+        <div class="dropdown-menu devices-more-menu">
+          <form class="px-3 pt-2 pb-2" id="add-device">
+            <label class="form-label small text-body-secondary mb-1" for="add-address">Add a board by its address</label>
+            <div class="d-flex gap-2">
+              <input class="form-control form-control-sm" id="add-address" placeholder="IPv6 address" size="26" required>
+              <button class="btn btn-sm btn-outline-secondary" type="submit">Add</button></div>
+          </form>
+          <hr class="dropdown-divider">
+          <button class="dropdown-item" type="button" id="setup-open" title="Every plant's name, room, watering target and tank, on one form">Set up the plants…</button>
+          <button class="dropdown-item" type="button" id="read-all-slots" title="Asks every device which image it runs">Read all firmware</button>
+          <button class="dropdown-item" type="button" id="doctor-run" title="Checks each step from this computer to the boards">Check my connection</button>
+          <button class="dropdown-item" type="button" id="labels-open" title="Labels to stick on the pots or the boards">Print labels…</button>
+        </div>
+      </div>
       <div class="ms-auto d-flex flex-wrap gap-2 align-items-center">
         <span class="text-body-secondary small" id="selection-count"></span>
         <div class="dropdown">
@@ -307,8 +333,13 @@
         <label class="small text-body-secondary" for="device-sort"><svg class="icon" aria-hidden="true"><use href="#i-arrow-up-down"/></svg> sort</label>
         <select class="form-select form-select-sm w-auto" id="device-sort">
           <option value="name">name</option><option value="water">needs water soonest</option>
-          <option value="driest">driest first</option><option value="battery">lowest battery</option>
-          <option value="seen">last seen</option></select>
+          <option value="driest">driest first</option><option value="battery">battery</option>
+          <option value="seen">last seen</option><option value="attention">needs attention first</option>
+          <option value="soil">soil</option><option value="signal">signal</option><option value="air">air temperature</option>
+          <option value="firmware">firmware</option><option value="id">device ID</option><option value="address">address</option></select>
+        <div class="form-check form-switch mb-0 small" title="The device ID and address columns of the table">
+          <input class="form-check-input" type="checkbox" role="switch" id="show-ids">
+          <label class="form-check-label text-body-secondary" for="show-ids">IDs</label></div>
         <div class="map-seg view-switch" role="group" aria-label="View">
           <button type="button" id="view-table" title="A table"><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg>table</button>
           <button type="button" id="view-cards" title="Plant cards"><svg class="icon" aria-hidden="true"><use href="#i-layout-grid"/></svg>cards</button>
@@ -326,9 +357,9 @@
       <table class="table table-hover align-middle" id="devices-table">
         <thead><tr>
           <th><input class="form-check-input" type="checkbox" id="select-all" title="Select all"></th>
-          <th>Name</th><th>Device ID</th><th>Address</th><th>Firmware</th>
-          <th class="text-end">Battery</th><th class="text-end">Soil</th><th class="text-end">Air</th>
-          <th class="text-end">Temp.</th><th>Last seen</th><th></th>
+          <th data-sort="name">Name</th><th class="col-id" data-sort="id">Device ID</th><th class="col-id" data-sort="address">Address</th>
+          <th data-sort="firmware">Firmware</th><th data-sort="battery">Battery</th><th data-sort="soil">Soil</th>
+          <th data-sort="signal">Signal</th><th data-sort="air">Air</th><th data-sort="seen">Last seen</th><th></th>
         </tr></thead>
         <tbody></tbody>
       </table>
@@ -427,6 +458,11 @@
         <div class="net-list-body" id="net-list-body"></div>
       </aside>
       <div class="map-wrap" id="map-wrap">
+        <div class="map-actions" role="group" aria-label="Full screen">
+          <button class="map-action" id="map-read" type="button" aria-label="Read the network" title="Read the network again from the border router"><svg class="icon" aria-hidden="true"><use href="#i-refresh-cw"/></svg><span class="map-action-label">read the network</span></button>
+          <button class="map-action" id="map-ping" type="button" aria-label="Ping all" title="A silent ping to every board (no beep): watch each one answer"><svg class="icon" aria-hidden="true"><use href="#i-radio-tower"/></svg><span class="map-action-label">ping all</span></button>
+          <button class="map-action map-exit" id="map-exit" type="button" aria-label="Exit full screen" title="Exit full screen (Esc)"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span class="map-action-label">exit full screen</span></button>
+        </div>
         <div class="map-toolbar" role="toolbar" aria-label="Map">
           <div class="map-seg" role="group" aria-label="View">
             <button class="active" id="view-mesh" type="button"><svg class="icon"><use href="#i-share-2"/></svg>mesh</button>
@@ -447,6 +483,30 @@
             <input type="checkbox" id="whatif-toggle"><svg class="icon"><use href="#i-plus"/></svg>what if</label>
           <label class="map-tool" title="The messages to and from your boards, live, beside the map">
             <input type="checkbox" id="log-toggle"><svg class="icon"><use href="#i-terminal"/></svg>log</label>
+          <div class="dropdown map-more">
+            <button class="map-tool dropdown-toggle" type="button" id="map-more" data-bs-toggle="dropdown" data-bs-auto-close="outside"
+              aria-expanded="false" title="More ways to see the map, and saving it as a picture"><svg class="icon"><use href="#i-sparkles"/></svg>more</button>
+            <div class="dropdown-menu map-more-menu" aria-labelledby="map-more">
+              <label class="map-more-item views-mesh views-floorplan" title="A soft zone around the boards of each room (their plant's room)">
+                <input class="form-check-input" type="checkbox" role="switch" id="rooms-toggle"> rooms</label>
+              <label class="map-more-item views-mesh" title="Each link as two lines: how well each end hears the other; ≠ marks a lopsided one">
+                <input class="form-check-input" type="checkbox" role="switch" id="twoway-toggle"> both ways</label>
+              <label class="map-more-item views-mesh" title="The dots on each link run denser and faster the more goes through it: the router's own counts, else how many boards talk through it">
+                <input class="form-check-input" type="checkbox" role="switch" id="busy-toggle"> busy links</label>
+              <label class="map-more-item views-mesh views-floorplan views-tree" title="Click two nodes: the way between them, hop by hop, and its weakest step">
+                <input class="form-check-input" type="checkbox" role="switch" id="route-toggle"> route between two nodes</label>
+              <label class="map-more-item views-mesh" title="A beam sweeps around the border router: each board lights up as it passes, brighter the more recently it was heard (on in wall mode)">
+                <input class="form-check-input" type="checkbox" role="switch" id="radar-toggle"> radar</label>
+              <label class="map-more-item views-floorplan" title="The floor plan tilted, each board a pillar as tall as its lens says (battery life, signal...)">
+                <input class="form-check-input" type="checkbox" role="switch" id="tilt-toggle"> 3D</label>
+              <div class="dropdown-divider"></div>
+              <div class="map-more-save">Save as a picture
+                <button class="btn btn-sm btn-outline-secondary" type="button" id="map-save-png">PNG</button>
+                <button class="btn btn-sm btn-outline-secondary" type="button" id="map-save-svg">SVG</button></div>
+            </div>
+          </div>
+          <button class="map-tool map-expand" id="map-expand" type="button" aria-pressed="false"
+            title="The map fills the screen, its tools with it (Esc comes back)"><svg class="icon"><use href="#i-maximize"/></svg><span>full screen</span></button>
           <label class="map-tool map-lens" title="What your boards' rings show">
             <svg class="icon"><use href="#i-eye"/></svg>lens
             <select class="form-select form-select-sm" id="lens-select" aria-label="Lens: what your boards' rings show"></select></label>
@@ -497,6 +557,7 @@
         <button class="btn btn-sm btn-outline-secondary ms-auto d-none" id="channel-scan" type="button">Scan</button>
       </div>
       <div id="net-panel-changes" role="tabpanel">
+        <div class="net-churn" id="network-churn"></div>
         <ul class="list-unstyled small p-2 mb-0 net-events" id="network-events"></ul>
       </div>
       <div id="net-panel-weak" role="tabpanel" class="d-none"></div>
@@ -884,6 +945,14 @@
               </div>
             </div>
           </div>
+        </div>
+        <div class="card mb-4">
+          <div class="card-header d-flex align-items-center gap-2 flex-wrap">Name registry
+            <span class="small text-body-secondary" title="Service Registration Protocol: each board registers its name (ha-coap-…) and its address with the border router, so Home Assistant finds it by name">(SRP)</span>
+            <span class="badge" id="br-names-state"></span>
+            <button class="btn btn-sm btn-link p-0 ms-auto" type="button" id="br-names-reload">refresh</button>
+          </div>
+          <div class="card-body" id="br-names"><span class="text-body-secondary">Reading…</span></div>
         </div>
         <div class="card">
           <div class="card-header d-flex align-items-center gap-3">Log
@@ -1283,6 +1352,31 @@
       <div class="modal-header"><h5 class="modal-title" id="slots-title">Firmware slots</h5>
         <button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
       <div class="modal-body" id="slots-body"></div>
+    </div>
+  </div>
+</div>
+
+<!-- The plants, all at once -->
+<div class="modal fade" id="setup-modal" tabindex="-1" aria-labelledby="setup-title">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header"><h5 class="modal-title" id="setup-title">Set up the plants</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+      <div class="modal-body" id="setup-body"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-primary" id="setup-save">Save</button></div>
+    </div>
+  </div>
+</div>
+
+<!-- Calibrating a soil sensor, step by step -->
+<div class="modal fade" id="calibrate-modal" tabindex="-1" aria-labelledby="calibrate-title">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header"><h5 class="modal-title" id="calibrate-title">Calibrate the soil sensor</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+      <div class="modal-body" id="calibrate-body"></div>
     </div>
   </div>
 </div>

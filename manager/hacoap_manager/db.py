@@ -43,6 +43,8 @@ CREATE TABLE IF NOT EXISTS devices (
     parent_rloc16 TEXT NOT NULL DEFAULT '',
     parent_rssi   INTEGER,                    -- dBm, the board's own measure of its parent
     link_quality  INTEGER,                    -- 0 to 3, the same
+    link_quality_out INTEGER,                 -- 0 to 3, how its parent heard it (when it attached)
+    radio         TEXT NOT NULL DEFAULT '',   -- its radio's counters since boot, JSON: {tx, retry, tx_fail, cca, attach}
     soil_mv       INTEGER,                    -- the soil sensor's output, for calibrating
     diag_time     REAL,                       -- when 'diag' last answered
     no_diag_fw    TEXT NOT NULL DEFAULT '',   -- the firmware that didn't answer 'diag' (not asked again)
@@ -59,7 +61,11 @@ CREATE TABLE IF NOT EXISTS devices (
     button_s      INTEGER,                    -- the pump's run time with its button since boot, as last reported ('diag')
     last_sample   REAL,                       -- when its newest sample was taken ('hist'), NULL: not known
     pump_ms_seen  INTEGER,                    -- its pump's run time since boot ('diag' pump_ms) its activity accounts for...
-    pump_ms_time  REAL                        -- ...with its pump runs noted until then
+    pump_ms_time  REAL,                       -- ...with its pump runs noted until then
+    battery_mv    INTEGER,                    -- its battery's voltage ('diag' vbat, newer firmware)
+    sensors_failed INTEGER,                   -- the sensors its last sample couldn't read ('diag' failed: 1 air, 2 fuel gauge, 4 soil)
+    parent_changes INTEGER,                   -- its parent changes since boot ('diag' parents), as last read
+    forgot         TEXT NOT NULL DEFAULT ''   -- why it last forgot its network ('diag' forgot), as noted in its timeline
 );
 CREATE TABLE IF NOT EXISTS images (
     hash     TEXT PRIMARY KEY,
@@ -188,7 +194,8 @@ DEVICE_FIELDS = ("name", "address", "serial_port", "fw_version", "hw_version", "
                  "tags", "location", "plant", "water_below", "photo", "boots", "reset_cause", "fault", "uptime_s",
                  "role", "rloc16", "parent_rloc16", "parent_rssi", "link_quality", "soil_mv", "diag_time",
                  "no_diag_fw", "pump_s", "srp_state", "power", "tank_ml", "tank_filled", "pump_ml_s", "watering",
-                 "hist_boot", "hist_next", "no_hist_fw", "button_s", "last_sample", "pump_ms_seen", "pump_ms_time")
+                 "hist_boot", "hist_next", "no_hist_fw", "button_s", "last_sample", "pump_ms_seen", "pump_ms_time",
+                 "battery_mv", "sensors_failed", "parent_changes", "forgot", "link_quality_out", "radio")
 
 # Columns added after the first version: (table, column, definition), added to older databases
 ADDED_COLUMNS = [
@@ -208,6 +215,8 @@ ADDED_COLUMNS = [
     ("devices", "parent_rloc16", "TEXT NOT NULL DEFAULT ''"),
     ("devices", "parent_rssi", "INTEGER"),
     ("devices", "link_quality", "INTEGER"),
+    ("devices", "link_quality_out", "INTEGER"),
+    ("devices", "radio", "TEXT NOT NULL DEFAULT ''"),
     ("devices", "soil_mv", "INTEGER"),
     ("devices", "diag_time", "REAL"),
     ("devices", "no_diag_fw", "TEXT NOT NULL DEFAULT ''"),
@@ -229,6 +238,10 @@ ADDED_COLUMNS = [
     ("devices", "pump_ms_seen", "INTEGER"),
     ("devices", "pump_ms_time", "REAL"),
     ("builds", "recipe", "TEXT NOT NULL DEFAULT ''"),
+    ("devices", "battery_mv", "INTEGER"),
+    ("devices", "sensors_failed", "INTEGER"),
+    ("devices", "parent_changes", "INTEGER"),
+    ("devices", "forgot", "TEXT NOT NULL DEFAULT ''"),
 ]
 
 
@@ -429,9 +442,9 @@ class Database:
 
     # ------------------------------------------------------------ network events
 
-    def add_network_event(self, device_id, message):
+    def add_network_event(self, device_id, message, when=None):
         self._execute("INSERT INTO network_events (time, device_id, message) VALUES (?, ?, ?)",
-                      (time.time(), device_id, message))
+                      (when or time.time(), device_id, message))
 
     def add_round_trip(self, device_id, ms, when=None):
         """A silent ping's round trip (ms), or None: no answer."""
@@ -440,6 +453,10 @@ class Database:
     def round_trips(self, since):
         """Every board's pings since then, oldest first: [{device_id, time, ms}]."""
         return self._query("SELECT device_id, time, ms FROM round_trips WHERE time >= ? ORDER BY time", (since,))
+
+    def round_trips_for(self, device_id, since):
+        """One board's pings since then, oldest first: [{time, ms}]."""
+        return self._query("SELECT time, ms FROM round_trips WHERE device_id = ? AND time >= ? ORDER BY time", (device_id, since))
 
     def last_round_trips(self):
         """Each board's last ping: {device_id: {time, ms}}."""

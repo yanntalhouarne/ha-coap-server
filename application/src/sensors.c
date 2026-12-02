@@ -16,6 +16,7 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/spinlock.h>
 
+#include "diag.h"
 #include "device_settings.h"
 #include "sensors.h"
 
@@ -41,7 +42,7 @@ static const struct device *const dev_hdc = DEVICE_DT_GET_ONE(ti_hdc);
 /* Fuel gauge */
 static const struct device *const dev_fuelgauge = DEVICE_DT_GET_ANY(maxim_max17048);
 
-/* Sensors that are not available (SENSOR_* bits). They read 0. */
+/* Sensors that are not available (SENSOR_* bits). They read SENSOR_UNKNOWN. */
 static uint32_t missing;
 
 /* Latest readings, written by the sampling work and read from any thread */
@@ -126,8 +127,9 @@ static int read_soil_moisture(uint8_t *moisture, int16_t *soil_mv)
 	return 0;
 }
 
-/* Reads the battery state of charge from the fuel gauge (all props are refreshed). */
-static int read_battery_soc(uint8_t *soc)
+/* Reads the battery state of charge, and its voltage when the gauge gives it (else -1), from the
+ * fuel gauge (all props are refreshed). */
+static int read_battery(uint8_t *soc, int16_t *mv)
 {
 	int err;
 
@@ -147,6 +149,14 @@ static int read_battery_soc(uint8_t *soc)
 	if (err != 0)
 	{
 		LOG_WRN("Some fuel gauge properties failed");
+	}
+	if (props_fuel_gauge[FUEL_GAUGE_PROP_VOLTAGE].status == 0)
+	{
+		/* The API says uV, but this SDK's MAX17048 driver gives mV (later Zephyr versions give
+		 * uV). A cell is 2.5 to 4.5 V: above 100000, it can only be uV. */
+		int32_t voltage = props_fuel_gauge[FUEL_GAUGE_PROP_VOLTAGE].value.voltage;
+
+		*mv = (int16_t)CLAMP(voltage > 100000 ? voltage / 1000 : voltage, 0, INT16_MAX);
 	}
 
 	if (props_fuel_gauge[FUEL_GAUGE_PROP_STATE_OF_CHARGE].status != 0)
@@ -189,12 +199,12 @@ static int read_air(uint8_t *humidity, int8_t *temperature)
 	LOG_INF("Temp = %d.%06d C, RH = %d.%06d %%", temp.val1, temp.val2, rh.val1, rh.val2);
 
 	*humidity = (uint8_t)CLAMP(rh.val1, 0, 100);
-	*temperature = (int8_t)CLAMP(temp.val1, INT8_MIN, INT8_MAX);
+	*temperature = (int8_t)CLAMP(temp.val1, SENSOR_UNKNOWN_TEMP + 1, INT8_MAX); // INT8_MIN: not read
 
 	return 0;
 }
 
-/* Logs the fuel gauge properties fetched by the last read_battery_soc() call. */
+/* Logs the fuel gauge properties fetched by the last read_battery() call. */
 static void log_fuel_gauge(void)
 {
 	if (!props_fuel_gauge_valid)
@@ -215,25 +225,29 @@ static void log_fuel_gauge(void)
 	}
 }
 
-/* Reads every sensor and publishes the results. A failed reading publishes 0. */
+/* Reads every sensor and publishes the results. A failed reading publishes SENSOR_UNKNOWN, and its
+ * sensor's bit in 'failed'. */
 static void sample(void)
 {
-	struct sensors_data data = {0};
+	struct sensors_data data = {.battery_mv = -1};
 	k_spinlock_key_t key;
 
 	if (read_soil_moisture(&data.soil_moisture, &data.soil_mv) != 0)
 	{
-		data.soil_moisture = 0;
+		data.soil_moisture = SENSOR_UNKNOWN;
 		data.soil_mv = -1;
+		data.failed |= SENSOR_SOIL;
 	}
-	if (read_battery_soc(&data.battery_soc) != 0)
+	if (read_battery(&data.battery_soc, &data.battery_mv) != 0)
 	{
-		data.battery_soc = 0;
+		data.battery_soc = SENSOR_UNKNOWN;
+		data.failed |= SENSOR_FUEL_GAUGE;
 	}
 	if (read_air(&data.air_humidity, &data.temperature) != 0)
 	{
-		data.air_humidity = 0;
-		data.temperature = 0;
+		data.air_humidity = SENSOR_UNKNOWN;
+		data.temperature = SENSOR_UNKNOWN_TEMP;
+		data.failed |= SENSOR_AIR;
 	}
 
 	LOG_INF("soil_humidity = %d, battery = %d, air_humidity = %d, temperature = %d",
@@ -261,7 +275,8 @@ static void on_sample_work(struct k_work *work)
 	k_work_schedule(k_work_delayable_from_work(work), K_SECONDS(device_setting_get(SETTING_SAMPLE_S)));
 }
 
-static K_WORK_DELAYABLE_DEFINE(sample_work, on_sample_work);
+DIAG_TRACKED_WORK(on_sample_work_tracked, on_sample_work, "sample")
+static K_WORK_DELAYABLE_DEFINE(sample_work, on_sample_work_tracked);
 
 /* Configures the soil sensor ADC channel and power outputs. */
 static int soil_init(void)

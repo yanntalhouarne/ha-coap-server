@@ -116,7 +116,9 @@ class Demo:
         for i, (host, plain) in enumerate(simdevice.fleet(self.count)):
             older_image = i % 5 == 3
             model = PlantModel(i, start, None if older_image else now - UPDATED_DAYS_AGO * DAY)
-            device = DemoDevice.with_image(older if older_image else current, device_id=plain.device_id, model=model)
+            # (Its key too: the plain board registered its name with it, and a name taken by another key is refused)
+            device = DemoDevice.with_image(older if older_image else current, device_id=plain.device_id, srp_key=plain.srp_key,
+                                           model=model)
             if not self.servers:
                 # The first board picks the ports, the next pair along if they're taken (another
                 # demo running); the others use the same.
@@ -135,6 +137,15 @@ class Demo:
             except OSError:
                 break   # macOS without extra loopback addresses: fewer boards
         self.border = SimulatedBorderRouter("api", "127.0.0.1", 0, scenario([sv.host for sv in self.servers])).start()
+        # Each board hears its parent about as well as its parent hears it (its 'diag' rssi), but one
+        # hears it 22 dB worse: a lopsided link (the map's "both ways"), one-sided (its alert)
+        by_address = {sv.host: sv.device for sv in self.servers}
+        boards = [c for c in self.border.net["children"] if c["ipv6"] and c["ipv6"][0] in by_address]
+        lopsided = min(boards, key=lambda c: abs(c["margin"] - 42)) if boards else None  # a good link, made one-sided
+        for i, child in enumerate(boards):
+            device = by_address[child["ipv6"][0]]
+            device.rloc16, device.parent_rloc16 = child["rloc16"], child["parent"]  # its 'diag' says where it is
+            device.parent_rssi = child["margin"] - 100 + (-22 if child is lopsided else (i % 3) - 1)
 
         first = self.servers[0]  # the ports the boards got (the same for all, unless 0 for tests)
         s.settings.update({"coap_port": first.coap_port, "smp_port": first.smp_port, "border_router_url": self.border.url,
@@ -155,6 +166,8 @@ class Demo:
         for i, server in enumerate(self.servers):
             name, plant, location, target, _ = PLANTS[i % len(PLANTS)]
             device_id = server.device.device_id
+            if i == 1:  # its last restart: the watchdog, with what it caught (newer firmware)
+                server.device.reset_cause, server.device.fault = "watchdog", "push/openthread"
             await s.inventory.add_by_address(server.host)
             s.db.upsert_device(device_id, name=name, plant=plant, location=location, water_below=target,
                                tags="herbs" if plant in ("basil", "mint", "rosemary") else "")
@@ -164,6 +177,7 @@ class Demo:
             if i < 3:  # care tasks: one due today on the first, the others later
                 s.db.add_care_task(device_id, ("Fertilize", "Rotate the pot", "Clean the leaves")[i], (14, 7, 30)[i],
                                    now - (3600 if i == 0 else -i * 3 * 86400))
+        self._network_history([sv.device.device_id for sv in self.servers], current, now)
         await s.inventory.read_all_slots()
         for _ in range(2):                      # two network readings: the history slider shows
             await s.network.refresh()
@@ -203,6 +217,35 @@ class Demo:
             info = mcuboot.parse_image(current)
             db.add_update("demo", device_id, "udp", info.hash, info.mcumgr_version, model.updated_at - 240,
                           model.updated_at, "updated", "Updated and confirmed")
+
+    def _network_history(self, device_ids, current, now):
+        """Two weeks of parent changes and dropouts (the Network tab's changes per day): a few a day,
+        more on the day of an update (the boards attach again after it: with a cause), and one board
+        on the edge between two routers over the last days."""
+        db = self.services.db
+        info = mcuboot.parse_image(current)
+        names = {d["device_id"]: d["name"] for d in db.devices()}
+        routers = ("0x5000", "0x6800", "0x7c00")
+        def change(device_id, t):
+            old, new = random.sample(routers, 2)
+            db.add_network_event(device_id, f"{names.get(device_id, device_id)}: parent changed from {old} to {new}", when=t)
+
+        for day in range(13, -1, -1):
+            start = now - day * 86400
+            for _ in range(random.choice((0, 0, 1, 1, 2))):
+                change(random.choice(device_ids), start - random.uniform(0, 86000))
+            for _ in range(random.choice((0, 1, 1, 2))):
+                device_id = random.choice(device_ids)
+                db.add_network_event(device_id, f"{device_id}: not in the network any more", when=start - random.uniform(0, 86000))
+        update_day = now - 5 * 86400       # an update of every board: each attached again after it
+        for i, device_id in enumerate(device_ids[:8]):
+            finished = update_day + i * 600
+            db.add_update("demo-net", device_id, "udp", info.hash, info.mcumgr_version, finished - 240, finished,
+                          "updated", "Updated and confirmed")
+            change(device_id, finished + 120)
+        edge = device_ids[-1]              # on the edge: back and forth, alone
+        for hours in (40, 30, 20, 9, 3):
+            change(edge, now - hours * 3600)
 
     @staticmethod
     def _reading(model, t):

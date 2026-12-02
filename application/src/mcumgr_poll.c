@@ -16,6 +16,7 @@
 #include <zephyr/net/openthread.h>
 #include <openthread/link.h>
 
+#include "diag.h"
 #include "mcumgr_poll.h"
 
 LOG_MODULE_DECLARE(coap_server, CONFIG_COAP_SERVER_LOG_LEVEL);
@@ -90,9 +91,12 @@ static void on_apply_work(struct k_work *work)
 	}
 }
 
-static K_WORK_DEFINE(fast_poll_work, on_fast_poll_work);
-static K_WORK_DELAYABLE_DEFINE(normal_poll_work, on_normal_poll_work);
-static K_WORK_DEFINE(apply_work, on_apply_work);
+DIAG_TRACKED_WORK(on_fast_poll_work_tracked, on_fast_poll_work, "fast_poll")
+static K_WORK_DEFINE(fast_poll_work, on_fast_poll_work_tracked);
+DIAG_TRACKED_WORK(on_normal_poll_work_tracked, on_normal_poll_work, "normal_poll")
+static K_WORK_DELAYABLE_DEFINE(normal_poll_work, on_normal_poll_work_tracked);
+DIAG_TRACKED_WORK(on_apply_work_tracked, on_apply_work, "poll_apply")
+static K_WORK_DEFINE(apply_work, on_apply_work_tracked);
 
 void mcumgr_poll_set_normal_period(uint32_t period_ms)
 {

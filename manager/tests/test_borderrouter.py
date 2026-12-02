@@ -4,6 +4,8 @@ for the real one. The network's settings here are made up (never a real network 
 import asyncio
 import io
 import json
+import threading
+import time
 import zipfile
 
 import httpx
@@ -37,6 +39,27 @@ BAD = "openthread/border-router@sha256:" + "0d" * 32
 RCP = "/dev/serial/by-id/usb-Nordic_Semiconductor_ASA_Thread_Co-Processor_0123456789ABCDEF-if00"
 
 
+def srp_address(host):
+    return f"fd2a:83c:28ba:1::{host[-4:]}"
+
+
+def srp_host(host, deleted=False):
+    """A name as 'srp server host' prints it (OpenThread's border router, 2026)."""
+    return (f"{host}.default.service.arpa.\n    deleted: {'true' if deleted else 'false'}\n"
+            f"    addresses: [{srp_address(host)}]\n    lease: 1800\n    key-lease: 680400\n"
+            f"    remaining lease: 1732.955\n    remaining key-lease: 680332.955\n")
+
+
+def srp_service(host):
+    """Its CoAP service as 'srp server service' prints it: TXT values in hex"""
+    txt = lambda text: text.encode().hex()  # noqa: E731
+    return (f"{host}._ot._udp.default.service.arpa.\n    deleted: false\n    subtypes: (null)\n    port: 5683\n"
+            f"    priority: 0\n    weight: 0\n    ttl: 1800\n    lease: 1800\n    key-lease: 680400\n"
+            f"    remaining lease: 1732.879\n    remaining key-lease: 680332.879\n"
+            f"    TXT: [id={txt(host[-8:])}, fw={txt('a3e7032')}, hw={txt('v2.0')}, ver={txt('1.0.310+0')}]\n"
+            f"    host: {host}.default.service.arpa.\n    addresses: [{srp_address(host)}]\n")
+
+
 class FakeDocker:
     """Docker with one border router container; ot-ctl answers like a border router on DATASET's
     network, unless its image is BAD (it never becomes a router)."""
@@ -55,6 +78,10 @@ class FakeDocker:
         self.pending = ""
         self.switch_after = None              # the network switches after this many channel readings
         self.channel = 15
+        self.txpower = 0                      # dBm: the dongle's default; ot-ctl's setting doesn't survive a restart
+        self.log = "00:00:01.000 [I] Platform------: started\n00:00:02.000 [W] Mle-----------: no parent\n"
+        self.srp = "running"                  # its name registry: running, disabled
+        self.pull_gate = None                 # a threading.Event: 'pull' waits for it (a job held mid-way)
 
     @staticmethod
     def _container(image, infra, device):
@@ -87,6 +114,8 @@ class FakeDocker:
             return json.dumps([{"RepoDigests": [digest], "Created": "2026-11-10T01:54:07Z",
                                 "Config": {"Labels": {"org.opencontainers.image.revision": "83ed278506e480e3"}}}])
         if command == "pull":
+            if self.pull_gate is not None:
+                self.pull_gate.wait(10)
             self.latest_pulled = self.latest_remote
             return ""
         if command == "rm":
@@ -101,7 +130,7 @@ class FakeDocker:
         if command == "restart":
             return ""
         if command == "logs":
-            return "00:00:01.000 [I] Platform------: started\n00:00:02.000 [W] Mle-----------: no parent\n"
+            return self.log
         if command == "exec":
             return self._ot_ctl(args[3:])
         raise AssertionError(f"unexpected docker {args}")
@@ -140,7 +169,17 @@ class FakeDocker:
                 self.joins_after -= 1
                 if self.joins_after == 0:
                     self.hosts.append("ha-coap-feedbeef")
-            return "".join(f"{h}.default.service.arpa.\n    deleted: false\n" for h in self.hosts) + "Done\n"
+            return "".join(srp_host(h) for h in self.hosts) + "Done\n"
+        if args == ["srp", "server", "service"]:
+            return "".join(srp_service(h) for h in self.hosts) + "Done\n"
+        if args == ["srp", "server", "state"]:
+            return f"{self.srp}\nDone\n"
+        if args == ["srp", "server", "lease"]:
+            return "min lease: 30\nmax lease: 97200\nmin key-lease: 30\nmax key-lease: 680400\nDone\n"
+        if args == ["srp", "server", "domain"]:
+            return "default.service.arpa.\nDone\n"
+        if args == ["srp", "server", "addrmode"]:
+            return "unicast\nDone\n"
         # A channel change: a pending dataset sent to the leader, then the switch
         if args[:4] == ["dataset", "mgmtsetcommand", "pending", "-x"]:
             with_session = "0b021234" in args[4]
@@ -150,6 +189,17 @@ class FakeDocker:
             return "Done\n"
         if args == ["dataset", "pending", "-x"]:
             return f"{self.pending}\nDone\n" if self.pending else "Error 23: NotFound\n"
+        if args == ["srp", "server", "disable"]:
+            self.srp, self.hosts = "disabled", []
+            return "Done\n"
+        if args == ["srp", "server", "auto", "enable"]:
+            self.srp = "running"
+            return "Done\n"
+        if args == ["txpower"]:
+            return f"{self.txpower} dBm\nDone\n"
+        if args[:1] == ["txpower"]:
+            self.txpower = int(args[1])
+            return "Done\n"
         if args == ["channel"]:
             if self.switch_after is not None:
                 self.switch_after -= 1
@@ -231,6 +281,56 @@ def test_health(tmp_path):
     assert set(service_with(tmp_path, missing).health("otbr")) == {"br-docker"}
     # Elsewhere (a Pi): its REST API
     assert set(service.health("", "http://127.0.0.1:1")) == {"br-unreachable"}
+
+
+def test_health_keeps_tx_power(tmp_path):
+    docker = FakeDocker()
+    service = service_with(tmp_path, docker)
+    service.status()                                                  # adopts the container
+    dongle = tmp_path / "dongle"
+    dongle.write_text("")
+    service.config.rcp_device = str(dongle)
+    assert service.health("otbr") == {} and docker.txpower == 0      # not set: left as it is
+    assert ["txpower", "8"] not in [c[3:] for c in docker.calls]
+    service.settings.border_router_tx_power = "8"
+    assert service.health("otbr") == {} and docker.txpower == 8      # set back
+    sent = len([c for c in docker.calls if c[3:] == ["txpower", "8"]])
+    assert service.health("otbr") == {}                               # already so: not sent again
+    assert len([c for c in docker.calls if c[3:] == ["txpower", "8"]]) == sent == 1
+    docker.txpower = 0                                                # the border router restarted
+    service.health("otbr")
+    assert docker.txpower == 8
+    service.settings.border_router_tx_power = "20"                    # out of range: ignored
+    docker.txpower = 0
+    service.health("otbr")
+    assert docker.txpower == 0
+
+
+CONFLICT = ("12:01:35.831 [W] SrpServer-----: Name conflict: host name ha-coap-73065f3a.default.service.arpa. has "
+            "already been allocated\n12:01:35.831 [W] SrpServer-----: Failed to Process DNS Update section - Duplicated\n")
+
+
+def test_a_refused_name_and_restarting_the_name_registry(tmp_path, monkeypatch):
+    docker = FakeDocker()
+    service = service_with(tmp_path, docker)
+    service.status()
+    dongle = tmp_path / "dongle"
+    dongle.write_text("")
+    service.config.rcp_device = str(dongle)
+    assert service.health("otbr") == {}
+    docker.log = CONFLICT                                          # it refuses a board's name
+    problems = service.health("otbr")
+    assert list(problems) == ["srp-dup:ha-coap-73065f3a"] and "ha-coap-73065f3a" in problems["srp-dup:ha-coap-73065f3a"]
+    assert any(c[0] == "logs" and "--since" in c for c in docker.calls)
+    docker.log = ""                                                # the board retries less and less often:
+    assert list(service.health("otbr")) == ["srp-dup:ha-coap-73065f3a"]  # still in conflict meanwhile
+    monkeypatch.setattr("hacoap_manager.borderrouter.time.sleep", lambda s: None)
+    assert service.restart_name_registry() == {"restarted": True}
+    assert docker.srp == "running" and ["srp", "server", "disable"] in [c[3:] for c in docker.calls]
+    assert service.health("otbr") == {}                            # forgotten: the boards register again
+    service.job = {"action": "update", "state": "running"}
+    with pytest.raises(BorderRouterSetupError, match="busy"):
+        service.restart_name_registry()
 
 
 def test_no_docker(tmp_path):
@@ -458,7 +558,7 @@ def test_the_backup_carries_the_border_router(tmp_path):
 
 async def test_api(tmp_path):
     services = create_services(tmp_path, discover=None)
-    services.border_router._run = FakeDocker()
+    docker = services.border_router._run = FakeDocker()
     services.border_router.ready_timeout, services.border_router.poll_s = 0.3, 0.01
     app = create_app(services, background_tasks=False)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8710") as client:
@@ -473,9 +573,13 @@ async def test_api(tmp_path):
         assert (await client.post("/api/border-router/reboot", headers=CHANGE)).status_code == 404
         assert (await client.post("/api/border-router/setup", json={"rcp_device": "/dev/sda", "infra_if": "eth0"},
                                   headers=CHANGE)).status_code == 400
+        # The update held at its download, so it's still running when the restart is asked (a fast
+        # machine finished it before: the restart went through, 200, on CI's macOS now and then)
+        docker.pull_gate = threading.Event()
         job = (await client.post("/api/border-router/update", headers=CHANGE)).json()
         assert job["state"] == "running"
         assert (await client.post("/api/border-router/restart", headers=CHANGE)).status_code == 409
+        docker.pull_gate.set()
         await services.border_router._task
         assert (await client.get("/api/border-router")).json()["config"]["image"] == NEW
         candidates = (await client.get("/api/border-router/candidates")).json()
@@ -574,4 +678,68 @@ async def test_api_newest(tmp_path):
         newest = (await client.get("/api/border-router/newest")).json()
         assert newest["update_available"] and newest["latest_commit"] == "c9c9c9c"
         assert (await client.get("/api/border-router/newest?refresh=true")).status_code == 200
+    services.db.close()
+
+
+def test_the_name_registry_read_and_described(tmp_path):
+    from hacoap_manager.borderrouter import describe_registry
+    from hacoap_manager.otctl import parse_srp_records
+    # As OpenThread prints it: the name, then its fields; TXT values in hex
+    host = parse_srp_records(srp_host("ha-coap-33125c33").splitlines())[0]
+    assert host["name"] == "ha-coap-33125c33.default.service.arpa" and host["deleted"] is False
+    assert host["addresses"] == ["fd2a:83c:28ba:1::5c33"] and host["key_lease"] == 680400
+    assert host["remaining_lease"] == 1732.955
+    service = parse_srp_records(srp_service("ha-coap-33125c33").splitlines())[0]
+    assert service["port"] == 5683 and service["subtypes"] is None
+    assert service["TXT"] == {"id": "33125c33", "fw": "a3e7032", "hw": "v2.0", "ver": "1.0.310+0"}
+
+    docker = FakeDocker()
+    docker.hosts = ["ha-coap-1a2b3c4d", "ha-coap-5e6f7a8b", "ha-coap-0badf00d", "nrf52840dg-4557c182"]
+    service = service_with(tmp_path, docker)
+    service.config.container = "otbr"
+    service._name_conflicts["ha-coap-99999999"] = time.time()
+    registry = service.name_registry()
+    assert registry["state"] == "running" and registry["domain"] == "default.service.arpa"
+    assert registry["leases"] == {"min_lease": 30, "max_lease": 97200, "min_key_lease": 30, "max_key_lease": 680400}
+    assert [h["name"].split(".")[0] for h in registry["hosts"]] == docker.hosts
+    assert registry["refused"] == ["ha-coap-99999999"]
+
+    devices = [
+        {"device_id": "1a2b3c4d", "name": "ha-coap-1a2b3c4d", "plant": "basil", "address": srp_address("ha-coap-1a2b3c4d"), "online": True},
+        {"device_id": "5e6f7a8b", "name": "ha-coap-5e6f7a8b", "plant": "", "address": "fd2a:83c:28ba:1::1", "online": True},
+        {"device_id": "99999999", "name": "ha-coap-99999999", "plant": "mint", "address": "fd2a:83c:28ba:1::9", "online": True},
+        {"device_id": "cafecafe", "name": "ha-coap-cafecafe", "plant": "", "address": "", "online": False},   # never found: no address
+    ]
+    view = describe_registry(registry, devices)
+    names = {n["name"]: n for n in view["names"]}
+    assert names["ha-coap-1a2b3c4d"]["board"] == "basil" and names["ha-coap-1a2b3c4d"]["problems"] == []
+    assert names["ha-coap-1a2b3c4d"]["version"] == "1.0.310+0" and names["ha-coap-1a2b3c4d"]["port"] == 5683
+    assert names["ha-coap-5e6f7a8b"]["problems"] == ["address"]          # registered at another address than the app knows
+    assert names["ha-coap-0badf00d"]["problems"] == ["unknown"] and names["ha-coap-0badf00d"]["board"] == ""
+    # Not a board's name (a router dongle): another device, nothing wrong with it, after the boards
+    assert names["nrf52840dg-4557c182"]["other"] and names["nrf52840dg-4557c182"]["problems"] == []
+    assert [n["name"] for n in view["names"]][-2:] == ["ha-coap-1a2b3c4d", "nrf52840dg-4557c182"]
+    assert view["unregistered"] == [{"device_id": "99999999", "board": "mint", "online": True, "refused": True}]
+
+    # A board's registration gone (its lease ended): its name only held for its key
+    registry["hosts"][0]["deleted"] = True
+    view = describe_registry(registry, devices)
+    removed = next(n for n in view["names"] if n["name"] == "ha-coap-1a2b3c4d")
+    assert removed["problems"] == ["removed"] and removed["deleted"]
+    assert [u["device_id"] for u in view["unregistered"]] == ["1a2b3c4d", "99999999"]
+
+
+async def test_the_name_registry_api(tmp_path):
+    services = create_services(tmp_path, discover=None)
+    services.db.upsert_device("1a2b3c4d", name="ha-coap-1a2b3c4d", plant="basil", address=srp_address("ha-coap-1a2b3c4d"))
+    app = create_app(services, background_tasks=False)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8710") as client:
+        # No border router container here: said so, not a crash
+        assert (await client.get("/api/border-router/names")).status_code == 400
+        docker = services.border_router._run = FakeDocker()
+        services.border_router.config.container = "otbr"
+        docker.hosts = ["ha-coap-1a2b3c4d"]
+        view = (await client.get("/api/border-router/names")).json()
+        assert [(n["name"], n["board"], n["problems"]) for n in view["names"]] == [("ha-coap-1a2b3c4d", "basil", [])]
+        assert view["unregistered"] == [] and view["state"] == "running"
     services.db.close()

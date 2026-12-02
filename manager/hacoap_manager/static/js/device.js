@@ -3,7 +3,7 @@
 import { ago, api, busy, h, notify, onUsb, pct, photoUrl, powerText, shortHash, state, svg, when } from './core.js';
 import { daysText, renderDeviceDrain } from './dashboard.js';
 import { detailsTable, waterIn } from './network.js';
-import { deviceName, devicePath, deviceTags, otherName, pingDevice, refreshDevice, removeDevice, runDoctor, showSlots, soilGauge } from './devices.js';
+import { bootKeyBadge, deviceName, devicePath, deviceTags, otherName, pingDevice, refreshDevice, removeDevice, runDoctor, showSlots, soilGauge } from './devices.js';
 import { lineChart } from './charts.js';
 import { prepareUpdate, statusClass } from './updates.js';
 import { renderBoardSettings, renderDeviceHealth } from './board.js';
@@ -12,6 +12,34 @@ import { countTo, pumping, showPumping, startPumping, waitForBoard } from './mot
 import { renderWatering } from './watering.js';
 
 // ------------------------------------------------------------------ one device
+
+// The section links under the page's top: each scrolls to its card, the one in view lit up
+const sectionLinks = [...document.querySelectorAll('#device-sections [data-section]')];
+let pinnedSection = null;  // the one clicked stays lit (two columns scroll together) until the page is scrolled by hand
+const lightSection = (link) => { for (const l of sectionLinks) l.classList.toggle('active', l === link); };
+for (const link of sectionLinks) {
+  link.addEventListener('click', () => {
+    pinnedSection = link;
+    lightSection(link);
+    document.getElementById(link.dataset.section)
+      .scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  });
+}
+for (const kind of ['wheel', 'touchmove', 'keydown']) window.addEventListener(kind, () => { pinnedSection = null; }, { passive: true });
+const topbarHeight = () => document.documentElement.style.setProperty('--topbar-h', `${document.querySelector('.topbar')?.offsetHeight || 0}px`);
+topbarHeight();
+window.addEventListener('resize', topbarHeight);
+if ('IntersectionObserver' in window) {
+  const seen = new Map();
+  const watch = new IntersectionObserver((entries) => {
+    for (const entry of entries) seen.set(entry.target.id, entry.isIntersecting ? entry.boundingClientRect.top : null);
+    // The highest card in view
+    const shown = sectionLinks.map((l) => [l, seen.get(l.dataset.section)]).filter(([, top]) => top !== null && top !== undefined);
+    const current = shown.sort((a, b) => a[1] - b[1])[0];
+    if (!pinnedSection) lightSection(current ? current[0] : null);
+  }, { rootMargin: '-120px 0px -55% 0px' });
+  for (const link of sectionLinks) watch.observe(document.getElementById(link.dataset.section));
+}
 
 // range: the period the charts zoom into (null: all of it); compare: other devices drawn on them
 export const devicePage = { id: null, details: null, range: null, compare: [] };
@@ -54,6 +82,40 @@ export async function loadDevicePage(id) {
   loadDeviceTimeline(id).catch(() => {});
 }
 
+// A sensor the board said it couldn't read at its last sample ('diag' failed: 1 air, 2 fuel gauge, 4 soil)
+const notRead = (device, bit) => (device.online && (device.sensors_failed || 0) & bit
+  ? h('span', { class: 'text-danger' }, "not read: its sensor didn't answer") : null);
+
+// An offline board (or one whose link is one-sided): its link as it last said, and the last time it
+// changed parents, to tell a board out of range from one that's off
+function lastKnownLink(device) {
+  if (device.online && !device.one_sided) return null;
+  const details = devicePage.details && devicePage.details.device.device_id === device.device_id ? devicePage.details : null;
+  const has = (v) => v !== null && v !== undefined;
+  const margin = has(device.parent_rssi) && device.parent_rssi < 0 ? Math.max(0, device.parent_rssi + 100) : null;
+  const samples = details ? details.links.filter((l) => l.parent === device.parent_rloc16) : [];
+  const theirs = samples.length ? samples[samples.length - 1] : null;
+  const heard = theirs && has(theirs.link_margin) ? `${theirs.link_margin} dB of margin (${ago(theirs.time)})`
+    : has(device.link_quality_out) ? `link quality ${device.link_quality_out} of 3 (when it attached)` : 'not measured';
+  const moves = details ? details.network_events.slice(0, 3) : [];
+  const one = device.one_sided;
+  const hint = one ? 'One-sided: it hears its parent much less well than it’s heard, so messages to it get lost. Raise the '
+      + 'parent’s transmit power, or put a router closer (see the alert).'
+    : margin !== null && margin <= 20 ? 'It was on the edge of its parent’s range: it probably lost it. Move it closer to a '
+      + 'router, or a router closer to it. With newer firmware, a board that hears no router for 30 minutes beeps three times.'
+    : 'Its link was fine: is it powered (its battery, its switch)? A power cycle gives two beeps.';
+  return h('div', { class: 'last-link mt-3' }, h('h6', { class: 'mb-1' }, device.online ? 'Its link' : 'Last known link'),
+    detailsTable([
+      ['Its parent', device.parent_rloc16 || 'not known'],
+      ['It heard its parent', margin !== null ? `${device.parent_rssi} dBm · ${margin} dB of margin${has(device.link_quality) ? ` · quality ${device.link_quality}/3` : ''}` : 'not measured'],
+      ['Its parent heard it', heard],
+      ['Said', device.diag_time ? ago(device.diag_time) : ''],
+      ['Parent changes', has(device.parent_changes) ? `${device.parent_changes} since it started` : ''],
+      ...moves.map((e, i) => [i ? '' : 'Lately', `${ago(e.time)}: ${e.message}`]),
+    ]),
+    h('div', { class: `small ${one || (margin !== null && margin <= 20) ? 'text-warning' : 'text-body-secondary'}` }, hint));
+}
+
 export function renderDeviceStatus(device) {
   if (device.device_id !== devicePage.id) return;
   const forecast = devicePage.details && devicePage.details.health.battery_forecast;
@@ -64,11 +126,12 @@ export function renderDeviceStatus(device) {
     ...deviceTags(device).map((t) => h('span', { class: 'tag ms-2' }, t)));
   document.getElementById('device-status').replaceChildren(detailsTable([
     ['Last seen', ago(device.last_seen)],
-    ['Battery', device.battery !== null && device.battery !== undefined
-      ? `${device.battery} % · ${onUsb(device) ? powerText(device) : daysText(forecast)}` : powerText(device)],
-    ['Soil moisture', pct(device.soil_moisture)],
-    ['Air humidity', pct(device.air_humidity)],
-    ['Temperature', device.temperature !== null && device.temperature !== undefined ? `${device.temperature} °C` : ''],
+    ['Battery', [device.battery !== null && device.battery !== undefined
+      ? `${device.battery} % · ${onUsb(device) ? powerText(device) : daysText(forecast)}` : notRead(device, 2) || powerText(device),
+      device.battery_mv ? h('span', { class: 'text-body-secondary' }, ` · ${(device.battery_mv / 1000).toFixed(2)} V`) : '']],
+    ['Soil moisture', notRead(device, 4) || pct(device.soil_moisture)],
+    ['Air humidity', notRead(device, 1) || pct(device.air_humidity)],
+    ['Temperature', notRead(device, 1) || (device.temperature !== null && device.temperature !== undefined ? `${device.temperature} °C` : '')],
     ['Device ID', device.device_id],
     ['Address', device.address],
     ['Problem', device.last_error],
@@ -77,7 +140,7 @@ export function renderDeviceStatus(device) {
       if (await refreshDevice(device, e.currentTarget)) await loadDevicePage(device.device_id);
     } }, 'Refresh'),
     h('button', { class: 'btn btn-sm btn-outline-secondary', title: 'Each step from this computer to this board, and how fast it answers',
-      onclick: () => runDoctor(device) }, 'Check the connection')));
+      onclick: () => runDoctor(device) }, 'Check the connection')), ...[lastKnownLink(device)].filter(Boolean));
   renderDeviceHero(device);
   renderDeviceHealth(device);
   renderWatering(device);
@@ -141,6 +204,7 @@ export function renderDeviceFirmware(details) {
     ['Firmware', device.fw_version ? `commit ${device.fw_version}` : ''],
     ['Image', device.image_version ? `v${device.image_version} · ${shortHash(device.image_hash)}` : 'not read yet'],
     ['Hardware', device.hw_version],
+    ['Bootloader key', device.boot_key ? bootKeyBadge(device, true) : 'not known (its image isn\'t in the library)'],
     ['Compared with the release', { current: 'running it', outdated: 'behind it', unknown: 'not known yet', 'no-release': 'no release image chosen' }[status]],
   ]);
   const buttons = h('div', { class: 'd-flex flex-wrap gap-2 mt-2' },
@@ -293,6 +357,9 @@ export function renderDeviceCharts(details) {
   const name = deviceName(details.device);
   const others = (key) => devicePage.compare.map((c, i) => ({ name: c.name, color: COMPARE_COLORS[i],
     points: c.readings.map((x) => ({ t: x.time, v: x[key] })) }));
+  // Its silent pings: the answers' round trip, each one it didn't answer a red marker
+  const trips = details.round_trips || [];
+  const lost = trips.filter((p) => p.ms === null).map((p) => ({ t: p.time, kind: 'lost', text: 'no answer to a silent ping' }));
   const charts = [
     lineChart('Battery', pick('battery'), { unit: ' %', min: 0, max: 100, color: 'var(--t-green)', events: [...updates, ...restarts], overlays: others('battery'), name, ...zoom }),
     lineChart('Soil moisture', pick('soil_moisture'), { unit: ' %', min: 0, max: 100, color: 'var(--t-cyan)', events: pumps, overlays: others('soil_moisture'), name, ...zoom }),
@@ -301,13 +368,18 @@ export function renderDeviceCharts(details) {
     margins.length
       ? lineChart('Link to its parent', margins.map((l) => ({ t: l.time, v: l.link_margin })), { unit: ' dB', min: 0, color: 'var(--t-magenta)', step: true, events: [...moves, ...updates], name, ...zoom })
       : lineChart('Link quality to its parent', links.map((l) => ({ t: l.time, v: l.link_quality })), { min: 0, max: 3, color: 'var(--t-magenta)', step: true, events: [...moves, ...updates], name, ...zoom }),
-  ];
+    // (Over the same period as the readings' charts, though pings may have started later)
+    trips.length ? lineChart('Round trip', trips.filter((p) => p.ms !== null).map((p) => ({ t: p.time, v: Math.round(p.ms / 100) / 10 })),
+      { unit: ' s', min: 0, color: 'var(--t-cyan)', events: [...lost, ...moves], name, ...zoom,
+        range: devicePage.range || (r.length ? [Math.min(r[0].t, trips[0].time), Math.max(r[r.length - 1].t, trips[trips.length - 1].time)] : null) }) : null,
+  ].filter(Boolean);
   document.getElementById('device-zoom-reset').classList.toggle('d-none', !devicePage.range);
-  const parents = [...new Set(links.map((l) => l.parent))];
+  const parents = [...new Set(links.map((l) => l.parent).filter(Boolean))];  // (a sample with no parent known has '')
   const legend = h('div', { class: 'chart-legend small text-body-secondary mt-2' }, 'Markers: ',
     h('span', { class: 'legend-event event-update' }), 'update ', h('span', { class: 'legend-event event-failed' }), 'failed update ',
     h('span', { class: 'legend-event event-pump' }), 'pump run (from the app) ', h('span', { class: 'legend-event event-parent' }),
-    'parent change ', h('span', { class: 'legend-event event-restart' }), 'restart. Point at one for details.');
+    'parent change ', h('span', { class: 'legend-event event-restart' }), 'restart',
+    trips.length ? [' ', h('span', { class: 'legend-event event-lost' }), 'no answer to a ping'] : null, '. Point at one for details.');
   const compared = devicePage.compare.length ? h('div', { class: 'chart-legend small text-body-secondary mt-1' }, 'Compared: ',
     h('span', { class: 'legend-line' }), `${name} (solid) `, ...devicePage.compare.flatMap((c, i) =>
       [h('span', { class: 'legend-line dashed', style: `--line: ${COMPARE_COLORS[i]}` }), `${c.name} `])) : null;
