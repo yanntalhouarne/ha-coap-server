@@ -6,3 +6,4 @@ smpclient[serial]~=7.3
 zeroconf~=0.151
 platformdirs~=4.13
 cryptography~=50.0
+httpx~=0.28            # Grafana under /grafana/ (grafana.py)

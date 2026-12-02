@@ -122,6 +122,8 @@
     <li><a href="#network" data-tab="network"><kbd>3</kbd><svg class="icon" aria-hidden="true"><use href="#i-network"/></svg>network</a></li>
     <li><a href="#border-router" data-tab="border-router"><svg class="icon" aria-hidden="true"><use href="#i-router"/></svg>border router</a></li>
     <li><a href="#charts" data-tab="charts"><kbd>4</kbd><svg class="icon" aria-hidden="true"><use href="#i-spline"/></svg>charts</a></li>
+    <li class="d-none" id="grafana-tab"><a href="/grafana/" target="_blank" rel="noopener"
+        title="Grafana: the fleet over months, from Prometheus (a new tab)"><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg>grafana</a></li>
     <li><a href="#updates" data-tab="updates"><kbd>5</kbd><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>updates</a></li>
     <li><a href="#images" data-tab="images"><kbd>6</kbd><svg class="icon" aria-hidden="true"><use href="#i-package"/></svg>images</a></li>
     <li><a href="#builds" data-tab="builds"><kbd>7</kbd><svg class="icon" aria-hidden="true"><use href="#i-hammer"/></svg>builds</a></li>
@@ -242,11 +244,14 @@
       <a href="#devices" class="btn btn-sm btn-outline-secondary text-nowrap" id="device-back">← devices</a>
       <h4 class="mb-0" id="device-title"></h4>
       <span id="device-badges"></span>
+      <a class="btn btn-sm btn-outline-secondary text-nowrap ms-auto d-none" id="device-grafana" target="_blank" rel="noopener"
+         title="This board's charts in Grafana, over months (a new tab)"><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg> grafana</a>
     </div>
     <div class="device-hero mb-3 device-section" id="device-hero"></div>
     <nav class="device-sections" id="device-sections" aria-label="This page's sections">
       <button type="button" data-section="device-hero">overview</button>
       <button type="button" data-section="sec-history">history</button>
+      <button type="button" data-section="sec-longterm" class="d-none" id="device-longterm-nav">long term</button>
       <button type="button" data-section="sec-watering">watering</button>
       <button type="button" data-section="sec-health">health</button>
       <button type="button" data-section="sec-timeline">timeline</button>
@@ -283,6 +288,17 @@
             <div id="device-drain"></div>
             <div id="device-charts"></div>
           </div>
+        </div>
+        <div class="card mb-4 device-section d-none" id="sec-longterm">
+          <div class="card-header d-flex flex-wrap align-items-center gap-2"><span class="me-auto">Long term
+            <span class="small text-body-secondary">· Grafana</span></span>
+            <div class="dropdown">
+              <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown"
+                      data-bs-auto-close="outside" title="Which charts show here">charts</button>
+              <div class="dropdown-menu dropdown-menu-end p-2 small grafana-chooser" id="device-grafana-charts"></div>
+            </div>
+            <select class="form-select form-select-sm w-auto" id="device-grafana-days" aria-label="Period"></select></div>
+          <div class="card-body"><div class="grafana-grid" id="device-grafana-panels"></div></div>
         </div>
         <div class="row g-4 mb-4">
           <div class="col-lg-6"><div class="card h-100 device-section" id="sec-watering"><div class="card-header">Watering</div><div class="card-body" id="device-watering"></div></div></div>
@@ -566,6 +582,17 @@
         <div class="card-body small" id="channel-scan-result">Measures the radio noise on every Thread channel,
           from the border router (2025+ REST API). Wi-Fi on the same frequencies shows up as noise.</div>
       </div>
+    </div>
+    <div class="card mt-4 d-none" id="net-longterm">
+      <div class="card-header d-flex flex-wrap align-items-center gap-2"><span class="me-auto">Over months
+        <span class="small text-body-secondary">· Grafana</span></span>
+        <div class="dropdown">
+              <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown"
+                      data-bs-auto-close="outside" title="Which charts show here">charts</button>
+              <div class="dropdown-menu dropdown-menu-end p-2 small grafana-chooser" id="net-grafana-charts"></div>
+            </div>
+            <select class="form-select form-select-sm w-auto" id="net-grafana-days" aria-label="Period"></select></div>
+      <div class="card-body"><div class="grafana-grid" id="net-grafana-panels"></div></div>
     </div>
   </section>
 

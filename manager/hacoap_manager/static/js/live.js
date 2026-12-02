@@ -1,5 +1,6 @@
 // Live events from the app, the status bar, and the app's status.
 
+import { refreshGrafanaCards } from './grafana.js';
 import { api, notify, state, withKey } from './core.js';
 import { currentRoute } from './tabs.js';
 import { loadAlerts, loadDashboard, onAlert } from './dashboard.js';
@@ -143,6 +144,10 @@ export async function loadStatus() {
   state.status = await api('GET', '/api/status', undefined, { quiet: true });
   document.getElementById('demo-banner').classList.toggle('d-none', !state.status.demo);
   document.getElementById('sign-out').classList.toggle('d-none', state.status.access !== 'remote');
+  // Grafana, served by the app under /grafana/ while it answers on this computer
+  document.getElementById('grafana-tab').classList.toggle('d-none', !state.status.grafana);
+  document.getElementById('device-grafana').classList.toggle('d-none', !state.status.grafana);
+  refreshGrafanaCards();
   // A view-only dashboard link: no watering, beeping, naming or dismissing (the app refuses them too)
   document.documentElement.classList.toggle('link-view', Boolean(state.status.view_only));
   document.title = state.status.demo ? 'Demo · HA-CoAP Fleet Manager' : 'HA-CoAP Fleet Manager';

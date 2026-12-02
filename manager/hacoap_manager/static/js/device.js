@@ -10,6 +10,7 @@ import { renderBoardSettings, renderDeviceHealth } from './board.js';
 import { loadDeviceTimeline } from './timeline.js';
 import { countTo, pumping, showPumping, startPumping, waitForBoard } from './motion.js';
 import { renderWatering } from './watering.js';
+import { renderGrafanaCard } from './grafana.js';
 
 // ------------------------------------------------------------------ one device
 
@@ -79,6 +80,10 @@ export async function loadDevicePage(id) {
   renderDeviceForm(details.device);
   renderWatering(details.device, details.autowater, details.watering_report);
   renderDeviceCharts(details);
+  // Its long term charts, from Grafana (while it's there)
+  renderGrafanaCard({ box: document.getElementById('device-grafana-panels'), select: document.getElementById('device-grafana-days'),
+    nav: document.getElementById('device-longterm-nav'), chooser: document.getElementById('device-grafana-charts') },
+    'grafana_board_panels', deviceName(details.device));
   loadDeviceTimeline(id).catch(() => {});
 }
 
@@ -119,6 +124,10 @@ function lastKnownLink(device) {
 export function renderDeviceStatus(device) {
   if (device.device_id !== devicePage.id) return;
   const forecast = devicePage.details && devicePage.details.health.battery_forecast;
+  // Its charts in Grafana: the fleet dashboard showing this board only (its 'name' label is this name)
+  const grafana = document.getElementById('device-grafana');
+  grafana.classList.toggle('d-none', !(state.status && state.status.grafana));
+  grafana.href = `/grafana/d/hacoap-fleet/ha-coap-fleet?var-board=${encodeURIComponent(deviceName(device))}`;
   document.getElementById('device-title').replaceChildren(deviceName(device),
     otherName(device) ? h('small', { class: 'device-title-board' }, otherName(device)) : '');
   document.getElementById('device-badges').replaceChildren(

@@ -186,6 +186,19 @@ async def test_settings_are_saved(client, services):
     assert response.status_code == 400
 
 
+async def test_the_grafana_charts_chosen(client, services):
+    """The charts ticked in a Grafana card's menu: kept, the dashboard's panel numbers only."""
+    assert (await client.get("/api/status")).json()["settings"]["grafana_board_panels"] == [17, 22, 19, 13]
+    response = await client.put("/api/settings", json={"grafana_board_panels": [9, 13]}, headers=CHANGE)
+    assert response.json()["grafana_board_panels"] == [9, 13]
+    response = await client.put("/api/settings", json={"grafana_network_panels": []}, headers=CHANGE)
+    assert response.json()["grafana_network_panels"] == []
+    for wrong in ("9,13", [9, "13"], [True], [0], list(range(1, 40))):
+        response = await client.put("/api/settings", json={"grafana_board_panels": wrong}, headers=CHANGE)
+        assert response.status_code == 400, wrong
+    assert services.settings.grafana_board_panels == [9, 13]
+
+
 def test_events_websocket(services):
     services.db.upsert_device("1a2b3c4d", address="127.0.0.1")
     app = create_app(services, background_tasks=False)
