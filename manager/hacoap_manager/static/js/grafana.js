@@ -28,10 +28,19 @@ function panel(panelId, title, days, board) {
 let remembered = 30;
 try { remembered = Number(localStorage.getItem('hacoap-grafana-days')) || 30; } catch (error) { /* the default */ }
 
+const shown = new Map();  // each card's box: what it shows, to draw it again when the status comes
+
+// The status came (the page asks for it after drawing itself): the cards drawn before it, again
+export function refreshGrafanaCards() {
+  for (const [, args] of shown) renderGrafanaCard(...args);
+}
+
 // Fills a card: its panels for one board (or every board), with 7, 30 or 90 days to choose.
-// card: {box, select} elements; panels: [[panelId, title]]
+// card: {box, select, nav (optional: its entry in the page's section menu)}; panels: [[panelId, title]]
 export function renderGrafanaCard(card, panels, board = '') {
+  shown.set(card.box, [card, panels, board]);
   card.box.closest('.card').classList.toggle('d-none', !grafanaAvailable());
+  if (card.nav) card.nav.classList.toggle('d-none', !grafanaAvailable());
   if (!grafanaAvailable()) return;
   const draw = () => card.box.replaceChildren(...panels.map(([id, title]) => panel(id, title, remembered, board)));
   if (!card.select.dataset.ready) {
