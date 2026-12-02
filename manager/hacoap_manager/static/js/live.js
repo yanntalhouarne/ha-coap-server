@@ -21,7 +21,8 @@ import { borderRouterChanged } from './borderrouter.js';
 
 export function connectEvents(delay = 1000) {
   const indicator = document.getElementById('connection');
-  const socket = new WebSocket(withKey(`ws://${location.host}/api/events`));
+  // wss from the secure address (a page over HTTPS may not open a plain ws one)
+  const socket = new WebSocket(withKey(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/events`));
   socket.addEventListener('open', () => {
     indicator.className = 'live';
     indicator.title = 'Connected to the app';
