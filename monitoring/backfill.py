@@ -32,6 +32,9 @@ STEP_S = 240            # within Prometheus's 5 minute look-back: a held value r
 NOISE_FLOOR_DBM = -100  # a border router read through its command line gives the RSSI only (fleet.py)
 ON_USB = ("usb", "charging", "charged")
 COUNTER_STEP_S = 300    # the counters, every 5 minutes from the first record
+# The labels Prometheus adds to what it reads (prometheus.yml: its job, and the target as instance):
+# the history must have them too, or each board's history would be a series beside its own
+SCRAPE_LABELS = {"job": "hacoap", "instance": "127.0.0.1:8710"}
 
 GAUGES = {  # metric: (help, hold in seconds)
     "hacoap_board_soil_moisture_percent": ("Soil moisture", 1800),
@@ -135,7 +138,8 @@ def openmetrics(series, names, until, out):
             points = sorted(points)
             if not counter:
                 points = held(points, GAUGES[metric][1], until)
-            labels = f'{{device="{label(device_id)}",name="{label(names[device_id])}"}}'
+            pairs = {"device": device_id, "name": names[device_id], **SCRAPE_LABELS}
+            labels = "{" + ",".join(f'{key}="{label(value)}"' for key, value in pairs.items()) + "}"
             last = None
             for at, value in points:
                 stamp = int(at)
