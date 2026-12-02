@@ -127,7 +127,8 @@ BOARD_PREFIX = "ha-coap-"
 def describe_registry(registry, devices):
     """The name registry with the boards: each name (its board and plant, its address, its service's
     port and firmware version, when it renews, how long the name stays held for its key) with its
-    problems ('unknown': no board of the app's; 'address': not the board's address; 'refused';
+    problems ('unknown': a board's name, ha-coap-..., of no board of the app's; 'address': not the board's
+    address; 'refused';
     'removed': its registration gone, the name only held for its key), and the boards that have no
     name in it ('unregistered': Home Assistant can't find them by name)."""
     by_id = {d["device_id"]: d for d in devices}
@@ -147,22 +148,23 @@ def describe_registry(registry, devices):
         problems = []
         if host.get("deleted"):
             problems.append("removed")
-        if device is None:
+        other = device_id is None   # not a board's name: a router dongle, another Thread device
+        if device is None and not other:
             problems.append("unknown")
-        elif device["address"] and addresses and device["address"] not in addresses and not host.get("deleted"):
+        elif device is not None and device["address"] and addresses and device["address"] not in addresses and not host.get("deleted"):
             problems.append("address")
         if short in registry["refused"]:
             problems.append("refused")
         if device is not None and not host.get("deleted"):
             registered.add(device["device_id"])
-        names.append({"name": short, "device_id": device["device_id"] if device else None,
+        names.append({"name": short, "other": other, "device_id": device["device_id"] if device else None,
                       "board": display_name(device) if device else "", "online": bool(device and device["online"]),
                       "addresses": addresses, "board_address": device["address"] if device else "",
                       "deleted": bool(host.get("deleted")), "lease_s": host.get("lease"),
                       "renews_in_s": host.get("remaining_lease"), "key_lease_s": host.get("key_lease"),
                       "kept_for_s": host.get("remaining_key_lease"), "port": service.get("port"),
                       "version": txt.get("ver", ""), "hw": txt.get("hw", ""), "problems": problems})
-    names.sort(key=lambda n: (not n["problems"], n["board"] or n["name"]))
+    names.sort(key=lambda n: (not n["problems"], n["other"], n["board"] or n["name"]))
     unregistered = [{"device_id": d["device_id"], "board": display_name(d), "online": bool(d["online"]),
                      "refused": f"{BOARD_PREFIX}{d['device_id']}" in registry["refused"]}
                     for d in devices if d["address"] and d["device_id"] not in registered]

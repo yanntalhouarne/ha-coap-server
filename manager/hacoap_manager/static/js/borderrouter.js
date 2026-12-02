@@ -34,7 +34,7 @@ export async function loadBorderRouter() {
 
 const PROBLEM_TEXT = {
   removed: 'its registration is gone: the name is only held for its key',
-  unknown: 'no board of the app\'s',
+  unknown: 'a board\'s name, of no board of the app\'s',
   address: 'not the board\'s address: Home Assistant may look for it at the wrong one',
   refused: 'refused: the border router holds it for the key the board had before',
 };
@@ -72,10 +72,12 @@ function renderNames() {
   const badge = $('br-names-state');
   badge.className = `badge ${r.state === 'running' ? 'text-bg-success' : 'text-bg-warning'}`;
   badge.textContent = r.state;
-  const live = r.names.filter((n) => !n.deleted);
+  const live = r.names.filter((n) => !n.deleted && !n.other);
+  const others = r.names.filter((n) => !n.deleted && n.other).length;
   const sample = live[0];
   const summary = h('p', { class: 'small text-body-secondary mb-2' },
-    `${live.length} name${live.length === 1 ? '' : 's'} registered in ${r.domain}`,
+    `${live.length} board${live.length === 1 ? '' : 's'} registered in ${r.domain}`,
+    others ? `, and ${others} other device${others === 1 ? '' : 's'} (routers, other Thread devices)` : '',
     sample && sample.lease_s ? ` · each board renews its own every ${duration(sample.lease_s)}` : '',
     sample && sample.key_lease_s ? ` · a name stays held for its board ${duration(sample.key_lease_s)} after its last renewal, `
       + 'so a board whose settings were erased (a new key) is refused it until then' : '');
@@ -96,7 +98,8 @@ function renderNames() {
       const flagged = n.problems.length > 0;
       return h('tr', { class: n.deleted ? 'text-body-secondary' : '', title: n.problems.map((p) => PROBLEM_TEXT[p]).join('; ') },
         h('td', { class: 'font-monospace small text-nowrap' }, n.name),
-        h('td', { class: 'small' }, n.board || h('span', { class: 'text-warning' }, 'unknown'),
+        h('td', { class: 'small' }, n.board || (n.other ? h('span', { class: 'text-body-secondary' }, 'other device')
+          : h('span', { class: 'text-warning' }, 'unknown')),
           n.board && !n.online ? h('span', { class: 'text-body-secondary' }, ' · not answering') : ''),
         h('td', { class: `small font-monospace text-nowrap ${n.problems.includes('address') ? 'text-warning' : ''}`,
           title: [...n.addresses, n.problems.includes('address') ? `the board's: ${n.board_address}` : ''].filter(Boolean).join('\n') },

@@ -694,7 +694,7 @@ def test_the_name_registry_read_and_described(tmp_path):
     assert service["TXT"] == {"id": "33125c33", "fw": "a3e7032", "hw": "v2.0", "ver": "1.0.310+0"}
 
     docker = FakeDocker()
-    docker.hosts = ["ha-coap-1a2b3c4d", "ha-coap-5e6f7a8b", "ha-coap-0badf00d"]
+    docker.hosts = ["ha-coap-1a2b3c4d", "ha-coap-5e6f7a8b", "ha-coap-0badf00d", "nrf52840dg-4557c182"]
     service = service_with(tmp_path, docker)
     service.config.container = "otbr"
     service._name_conflicts["ha-coap-99999999"] = time.time()
@@ -716,7 +716,9 @@ def test_the_name_registry_read_and_described(tmp_path):
     assert names["ha-coap-1a2b3c4d"]["version"] == "1.0.310+0" and names["ha-coap-1a2b3c4d"]["port"] == 5683
     assert names["ha-coap-5e6f7a8b"]["problems"] == ["address"]          # registered at another address than the app knows
     assert names["ha-coap-0badf00d"]["problems"] == ["unknown"] and names["ha-coap-0badf00d"]["board"] == ""
-    assert [n["name"] for n in view["names"]][-1] == "ha-coap-1a2b3c4d"  # the ones with a problem first
+    # Not a board's name (a router dongle): another device, nothing wrong with it, after the boards
+    assert names["nrf52840dg-4557c182"]["other"] and names["nrf52840dg-4557c182"]["problems"] == []
+    assert [n["name"] for n in view["names"]][-2:] == ["ha-coap-1a2b3c4d", "nrf52840dg-4557c182"]
     assert view["unregistered"] == [{"device_id": "99999999", "board": "mint", "online": True, "refused": True}]
 
     # A board's registration gone (its lease ended): its name only held for its key
