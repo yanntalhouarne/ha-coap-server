@@ -32,15 +32,20 @@ export function cycleTheme(step) {
   setTheme(themes[(current + step + themes.length) % themes.length].id);
 }
 
+// The menu: System, then the dark themes and the light ones, each under its heading (two columns
+// on a wide screen: style.css)
 const auto = window.HACOAP_AUTO;
-document.getElementById('theme-menu').replaceChildren(h('li', {},
+const themeItem = (theme) => h('li', {},
+  h('a', { class: 'dropdown-item', href: '#', 'data-theme-id': theme.id, onclick: (e) => { e.preventDefault(); setTheme(theme.id); } },
+    h('span', { class: 'swatch', 'data-theme': theme.id, style: 'background: linear-gradient(90deg, var(--t-bg) 0 40%, var(--t-magenta) 40% 70%, var(--t-green) 70%); outline: 1px solid var(--t-border-strong)' }),
+    h('span', {}, theme.name)));
+document.getElementById('theme-menu').replaceChildren(h('li', { class: 'theme-menu-auto' },
   h('a', { class: 'dropdown-item', href: '#', 'data-theme-id': 'auto', onclick: (e) => { e.preventDefault(); setTheme('auto'); } },
     svg('svg', { class: 'icon swatch-icon', 'aria-hidden': 'true' }, svg('use', { href: '#i-sun-moon' })),
     h('span', {}, `${auto.name}: Tokyo Night or White, like the computer`))),
-h('li', {}, h('hr', { class: 'dropdown-divider' })), ...window.HACOAP_THEMES.map((theme) => h('li', {},
-  h('a', { class: 'dropdown-item', href: '#', 'data-theme-id': theme.id, onclick: (e) => { e.preventDefault(); setTheme(theme.id); } },
-    h('span', { class: 'swatch', 'data-theme': theme.id, style: 'background: linear-gradient(90deg, var(--t-bg) 0 40%, var(--t-magenta) 40% 70%, var(--t-green) 70%); outline: 1px solid var(--t-border-strong)' }),
-    h('span', {}, theme.name)))));
+...[['dark', 'Dark'], ['light', 'Light']].map(([scheme, title]) => h('li', { class: 'theme-menu-group' },
+  h('h6', { class: 'dropdown-header' }, title),
+  h('ul', { class: 'list-unstyled' }, window.HACOAP_THEMES.filter((t) => t.scheme === scheme).map(themeItem)))));
 
 document.addEventListener('keydown', (event) => {
   const target = event.target;

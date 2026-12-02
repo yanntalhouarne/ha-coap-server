@@ -187,6 +187,15 @@ CREATE TABLE IF NOT EXISTS builds (
     log        TEXT NOT NULL DEFAULT '',
     recipe     TEXT NOT NULL DEFAULT ''        -- what it was made from (builds.recipe), '' when not known
 );
+CREATE TABLE IF NOT EXISTS weather (
+    time          INTEGER PRIMARY KEY,          -- the hour's start (UTC seconds)
+    temperature   REAL,                         -- °C outside, 2 m above the ground
+    humidity      REAL,                         -- % relative
+    radiation     REAL,                         -- W/m², the sun's (shortwave), the hour's mean
+    precipitation REAL,                         -- mm in the hour
+    cloud         REAL,                         -- % of the sky
+    fetched       REAL NOT NULL                 -- when: a forecast until its hour is past, then measured
+);
 """
 
 DEVICE_FIELDS = ("name", "address", "serial_port", "fw_version", "hw_version", "image_version", "image_hash",
@@ -593,6 +602,35 @@ class Database:
         return self._query("SELECT time, battery, soil_moisture, air_humidity, temperature FROM readings "
                            "WHERE device_id = ? AND time >= ? AND time < ? ORDER BY time", (device_id, start, end))
 
+    # ------------------------------------------------------------ the weather (weather.py)
+
+    WEATHER_COLUMNS = ("time", "temperature", "humidity", "radiation", "precipitation", "cloud")
+
+    def save_weather(self, hours, fetched=None):
+        """Hours as Open-Meteo gives them ({time, temperature, ...}): new, or replacing the ones there."""
+        fetched = fetched or time.time()
+        with self._lock:
+            self._conn.executemany(
+                "INSERT OR REPLACE INTO weather (time, temperature, humidity, radiation, precipitation, cloud, fetched) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [(int(h["time"]), h.get("temperature"), h.get("humidity"), h.get("radiation"), h.get("precipitation"),
+                  h.get("cloud"), fetched) for h in hours])
+            self._conn.commit()
+
+    def weather(self, since=0, until=None):
+        cols = ", ".join(self.WEATHER_COLUMNS)
+        if until is None:
+            return self._query(f"SELECT {cols} FROM weather WHERE time >= ? ORDER BY time", (since,))
+        return self._query(f"SELECT {cols} FROM weather WHERE time >= ? AND time < ? ORDER BY time", (since, until))
+
+    def weather_span(self):
+        """(first hour, last hour, when last fetched), or None without any."""
+        row = self._query("SELECT MIN(time) AS first, MAX(time) AS last, MAX(fetched) AS fetched FROM weather")[0]
+        return None if row["first"] is None else (row["first"], row["last"], row["fetched"])
+
+    def clear_weather(self):
+        self._execute("DELETE FROM weather")
+
     # ------------------------------------------------------------ keeping the data in bounds
 
     def prune(self, before):
@@ -600,7 +638,7 @@ class Database:
         Returns how many rows went."""
         removed = 0
         with self._lock:
-            for table in ("readings", "link_samples", "activity", "network_events", "round_trips"):
+            for table in ("readings", "link_samples", "activity", "network_events", "round_trips", "weather"):
                 removed += self._conn.execute(f"DELETE FROM {table} WHERE time < ?", (before,)).rowcount
             self._conn.commit()
         return removed

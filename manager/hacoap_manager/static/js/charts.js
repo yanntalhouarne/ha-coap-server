@@ -25,8 +25,9 @@ function nearest(data, t) {
 // - series [{name, points, color, dashed}]: instead of 'points' and 'overlays', lines that are all
 //   alike (every board on one chart): no shaded area, a taller chart ('tall'), and each line
 //   marked with its name (data-name) so the page can highlight one.
+// - shade [{t0, t1, v}]: periods shaded behind the lines, v from 0 to 1 (the sunshine, on the soil's chart).
 export function lineChart(title, points, { unit = '', min = null, max = null, color = 'var(--t-brand)', step = false, events = [],
-  overlays = [], range = null, onZoom = null, name = '', series: equal = null, tall = false } = {}) {
+  overlays = [], range = null, onZoom = null, name = '', series: equal = null, tall = false, shade = null } = {}) {
   const all = equal ? equal.map((s) => ({ name: s.name, color: s.color, data: clean(s.points), dashed: !!s.dashed }))
     : [{ name, color, data: clean(points) },
       ...overlays.map((o) => ({ name: o.name, color: o.color, data: clean(o.points), dashed: true }))];
@@ -60,6 +61,11 @@ export function lineChart(title, points, { unit = '', min = null, max = null, co
   const main = series[0].data;
   const area = !equal && main.length > 1 ? svg('path', { d: `${pathOf(main)}L${x(main[main.length - 1].t)},${H - padY}L${x(main[0].t)},${H - padY}Z`,
     style: `fill: ${color}; opacity: .12` }) : null;
+  const shades = (shade || []).filter((s) => s.v > 0.02 && s.t1 > t0 && s.t0 < t1).map((s) => {
+    const from = x(Math.max(s.t0, t0));
+    return svg('rect', { x: from, y: 0, width: Math.max(0.5, x(Math.min(s.t1, t1)) - from), height: H, class: 'chart-shade',
+      style: `opacity: ${Math.min(1, s.v) * 0.3}` });
+  });
   const short = t1 - t0 < 2 * 86400;
   const date = (t) => new Date(t * 1000).toLocaleString([], short ? { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }
     : { month: 'short', day: 'numeric' });
@@ -117,7 +123,7 @@ export function lineChart(title, points, { unit = '', min = null, max = null, co
     h('div', { class: 'chart-body' },
       h('div', { class: 'chart-y' }, h('span', {}, `${hi}${unit}`), h('span', {}, `${lo}${unit}`)),
       h('div', { class: 'chart-plot' },
-        svg('svg', { viewBox: `${padX} 0 ${W - padX} ${H}`, preserveAspectRatio: 'none' },
+        svg('svg', { viewBox: `${padX} 0 ${W - padX} ${H}`, preserveAspectRatio: 'none' }, ...shades,
           svg('line', { x1: padX, y1: y(hi), x2: W, y2: y(hi), class: 'grid' }),
           svg('line', { x1: padX, y1: y(lo), x2: W, y2: y(lo), class: 'grid' }),
           area, ...lines),

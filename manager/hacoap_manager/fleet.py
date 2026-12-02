@@ -9,6 +9,7 @@ from .naming import display_name, names
 DAY = 86400
 FORECAST_WINDOW_DAYS = 14   # battery readings used for the forecast
 FORECAST_MIN_DAYS = 1       # on its battery for at least this long (all its stretches together) before a forecast
+FORECAST_MIN_DROP = 2       # ...and down at least this many % in them: a single 1 % step, a day after a charge, reads as 1 %/day (3 months)
 LOW_BATTERY = 20            # %
 WEAK_MARGIN_DB = 10         # a link margin under this is weak (link quality 1 or less)
 NOISE_FLOOR_DBM = -100      # the nRF52840's: a board's RSSI of its parent less this is its link margin
@@ -84,6 +85,8 @@ def battery_forecast(readings, empty_at=0):
         return None
     if rate["days"] < FORECAST_MIN_DAYS:
         return None  # a few hours: one 1 % step in them can say anything (a month left, or a year)
+    if rate["drop"] < FORECAST_MIN_DROP:
+        return None  # one 1 % step (the reading is whole %): the rate is the step's timing, not the drain
     per_day = -rate["per_day"]
     latest = points[-1]["battery"]
     return {"days_left": max(0.0, (latest - empty_at) / -per_day), "per_day": per_day}
@@ -99,7 +102,8 @@ def _slope(points):
 
 
 def drain_rate(readings):
-    """Battery % lost per day over these readings: {per_day, days, readings}, or None without
+    """Battery % lost per day over these readings: {per_day, days, readings, drop (the % lost in
+    the runs counted, all together)}, or None without
     enough of them. A jump between two readings splits them into runs: a rise of more than 2 %
     (charging), or a fall faster than 5 %/day plus 2 % (the reading drops when the charger is
     unplugged). Readings on USB power (newer firmware says) end a run, and don't count. Each run
@@ -119,7 +123,7 @@ def drain_rate(readings):
             run = []
         run.append(point)
     runs.append(run)
-    weighted, span_total, used = 0.0, 0.0, 0
+    weighted, span_total, used, drop = 0.0, 0.0, 0, 0.0
     for run in runs:
         span = run[-1][0] - run[0][0] if run else 0
         slope = _slope(run) if len(run) >= 3 and span >= 6 * 3600 else None
@@ -127,9 +131,10 @@ def drain_rate(readings):
             weighted += -slope * DAY * span
             span_total += span
             used += len(run)
+            drop += max(r[1] for r in run) - min(r[1] for r in run)
     if not span_total:
         return None
-    return {"per_day": weighted / span_total, "days": span_total / DAY, "readings": used}
+    return {"per_day": weighted / span_total, "days": span_total / DAY, "readings": used, "drop": drop}
 
 
 UPDATE_SETTLE_S = 2 * 3600  # readings this soon after an update are left out (the update itself draws power)
@@ -408,14 +413,19 @@ def image_status(device, release):
     return "current" if device["image_hash"] == release["hash"] else "outdated"
 
 
-def device_health(db, device, release, now=None, target=None):
+def device_health(db, device, release, now=None, target=None, weather=None):
     """The image status, the battery forecast and the watering forecast ('target': the device's
-    watering target; its water_target when it's described)."""
+    watering target; its water_target when it's described), with the coming days' weather when
+    'weather' (weather.WeatherService) finds the plant's drying goes with it."""
     now = now or time.time()
     readings = db.readings(device["device_id"], since=now - FORECAST_WINDOW_DAYS * DAY)
     target = target if target is not None else device.get("water_target")
     return {"image_status": image_status(device, release), "battery_forecast": battery_forecast(readings),
-            "water_forecast": water_forecast(readings, target, now)}
+            "water_forecast": with_weather(weather, device["device_id"], readings, water_forecast(readings, target, now), now)}
+
+
+def with_weather(weather, device_id, readings, forecast, now):
+    return weather.adjust(device_id, readings, forecast, now) if weather is not None else forecast
 
 
 def weak_links(topology):
@@ -465,7 +475,7 @@ def trends(db, inventory, days=7, now=None):
     return {"online": count(reported), "needs_water": count(dry), "low_battery": count(low), "weak_links": count(weak)}
 
 
-def wall(db, inventory, now=None):
+def wall(db, inventory, now=None, weather=None):
     """The wall display: every plant with its photo, soil, target, forecasts and battery, and its
     care tasks; the ones that need water first, then the soonest to."""
     now = now or time.time()
@@ -482,7 +492,8 @@ def wall(db, inventory, now=None):
                        "last_seen": device["last_seen"], "tank": device.get("tank"),
                        "watering_missed": device.get("watering_missed", False),
                        "waters_itself": waters_itself(device), "care": care.get(device["device_id"], []),
-                       "water_forecast": water_forecast(readings, device["water_target"], now),
+                       "water_forecast": with_weather(weather, device["device_id"], readings,
+                                                      water_forecast(readings, device["water_target"], now), now),
                        "battery_forecast": battery_forecast(readings)})
     soon = lambda p: (p["water_forecast"] or {}).get("days")  # noqa: E731
     plants.sort(key=lambda p: (not p["needs_water"], soon(p) is None, soon(p) or 0, p["name"].lower()))
@@ -555,7 +566,7 @@ def restarts(db, names, days=7):
     return sorted(by_device.values(), key=lambda e: (-e["bad"], -e["count"]))
 
 
-def dashboard(db, inventory, topology):
+def dashboard(db, inventory, topology, weather=None):
     devices = inventory.devices()
     release = db.release_image()
     images = {i["hash"]: i for i in db.images()}
@@ -563,7 +574,7 @@ def dashboard(db, inventory, topology):
     outdated, unknown, low, offline, dry, soon = [], [], [], [], [], []
     names_of = {d["device_id"]: display_name(d) for d in devices}
     for device in devices:
-        health = device_health(db, device, release)
+        health = device_health(db, device, release, weather=weather)
         entry = {"device_id": device["device_id"], **names(device),
                  "battery": device["battery"], "last_seen": device["last_seen"], "online": device["online"],
                  "image_version": device["image_version"], "image_hash": device["image_hash"],

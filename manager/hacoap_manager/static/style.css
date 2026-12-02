@@ -189,6 +189,14 @@ fieldset legend::before { content: "// "; color: var(--t-accent-text); }
 
 
 #theme-menu .swatch { display: inline-block; width: 1.6rem; height: .7rem; border-radius: 1px; margin-right: .6rem; vertical-align: -1px; }
+/* The themes under Dark and Light, in two columns where there's room; the menu scrolls if it must */
+#theme-menu { max-height: calc(100vh - 5rem); overflow-y: auto; }
+#theme-menu .theme-menu-auto { border-bottom: 1px solid var(--t-border-subtle); padding-bottom: .25rem; }
+#theme-menu .theme-menu-group ul { margin: 0; }
+#theme-menu .theme-menu-group li { break-inside: avoid; }
+@media (min-width: 576px) {
+  #theme-menu .theme-menu-group ul { column-count: 2; column-gap: 0; width: 27rem; }
+}
 
 /* ---------------------------------------------------------------- dashboard */
 
@@ -244,6 +252,14 @@ fieldset legend::before { content: "// "; color: var(--t-accent-text); }
   text-align: right; padding: .3rem 0; min-width: 2.6rem; }
 .chart-x { display: flex; justify-content: space-between; font-size: .65rem; color: var(--t-text-muted); padding-left: 3rem; }
 .chart .grid { stroke: var(--t-border-subtle); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.chart .chart-shade { fill: var(--t-yellow); }
+.legend-sun { display: inline-block; width: 12px; height: 10px; margin: 0 4px -1px 0; border-radius: 2px;
+  background: color-mix(in srgb, var(--t-yellow) 45%, transparent); }
+.drying-weather svg { width: 100%; max-width: 420px; height: auto; display: block; }
+.drying-weather .dot { fill: var(--t-cyan); opacity: .8; }
+.drying-weather .fit { stroke: var(--t-orange); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.drying-weather .axis { stroke: var(--t-border-subtle); }
+.drying-weather text { fill: var(--t-text-secondary); font-size: 11px; }
 .chart .axis, .scan .axis { font-size: 11px; fill: var(--t-text-muted); font-family: var(--mono); }
 .chart-empty { font-size: .75rem; color: var(--t-text-muted); border: 1px dashed var(--t-border-subtle); padding: 1.25rem .75rem; }
 

@@ -10,6 +10,9 @@
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="manifest" href="/static/manifest.json">
   <meta name="theme-color" content="#18bcf2">
+  <link rel="apple-touch-icon" href="/static/icons/app-192.png">
+  <meta name="apple-mobile-web-app-title" content="ha-coap">
+  <meta name="mobile-web-app-capable" content="yes">
   <script src="/static/theme.js"></script>
   <script>
     // If the page's scripts fail before it starts (main.js sets hacoapStarted), say so, instead
@@ -1124,6 +1127,11 @@
               <button class="btn btn-outline-primary" id="settings-notifications" type="button">Turn on</button>
               <span class="small" id="notifications-state"></span>
             </div>
+            <h6>Phone notifications</h6>
+            <p class="small text-body-secondary mb-2">With the app installed on a phone (Other devices: Install it on a
+              phone), alerts reach it even when the app is closed. Each phone chooses which kinds it gets; the same
+              alert comes at most once every 6 hours, and alerts raised together come as one.</p>
+            <div id="push-section" class="small mb-3"></div>
             <h6>App updates</h6>
             <p class="small text-body-secondary mb-2">With <b>Check GitHub for app updates</b> on (above), the app asks
               GitHub once a day whether a newer fleet manager is out, and says so in the status bar. Nothing else is sent.</p>
@@ -1131,6 +1139,24 @@
               <button class="btn btn-outline-secondary" id="app-update-check" type="button">Check now</button>
               <span class="small" id="app-update-state"></span>
             </div>
+          </div>
+        </div>
+        <div class="card mb-4" id="section-weather" data-nav="Weather">
+          <div class="card-header">Weather</div>
+          <div class="card-body">
+            <p class="small text-body-secondary mb-2">The weather where the plants are, from Open-Meteo (open-meteo.com:
+              free, no account): the temperature outside next to each board's, the sunshine behind its soil chart, and
+              for each plant whether it dries faster on sunny or warm days. When one clearly does, its watering
+              forecast uses the coming days' weather. Only the place's position, rounded to about a kilometre, is sent,
+              once an hour.</p>
+            <div id="weather-state" class="small mb-2"></div>
+            <form id="weather-form" class="d-flex gap-2 mb-2" style="max-width: 30rem">
+              <input class="form-control form-control-sm" id="weather-query" maxlength="80" autocomplete="off"
+                placeholder="the town the plants are in" aria-label="Town">
+              <button class="btn btn-sm btn-outline-primary text-nowrap" id="weather-search" type="submit">Find it</button>
+              <button class="btn btn-sm btn-outline-secondary text-nowrap d-none" id="weather-off" type="button">Turn off</button>
+            </form>
+            <div id="weather-results" class="small" style="max-width: 30rem"></div>
           </div>
         </div>
         <div class="card mb-4" id="section-background" data-nav="Background">
@@ -1222,6 +1248,7 @@
             </form>
             <div id="remote-addresses" class="small mt-2"></div>
             <div id="remote-sessions" class="small mt-2"></div>
+            <div id="remote-install" class="mt-3 d-none"></div>
             <div id="remote-links-section" class="mt-3 d-none">
               <div class="form-label mb-1">Dashboard links</div>
               <p class="small text-body-secondary mb-2">For a page that shows the app in a frame, such as a Home Assistant

@@ -22,6 +22,7 @@ import './console.js';
 import './settings.js';
 import { connectEvents, renderClock } from './live.js';
 import { setTheme } from './themes.js';
+import { registerWorker } from './phone.js';
 import './pages.js';
 import './palette.js';
 import './setup.js';
@@ -32,4 +33,5 @@ setInterval(renderClock, 30000);
 showTab(currentRoute());
 connectEvents();
 renderNotificationState();
+registerWorker();
 window.hacoapStarted = true;  // index.html reports any error before this
