@@ -88,6 +88,177 @@
   --t-cyan: #8ec5d4; --t-blue: #6b9fd4; --t-magenta: #b48ead;
 }
 
+/* ---- Our own, and a few classics (2026-12) ---- */
+
+/* A green PCB: silkscreen-white text, gold pads */
+[data-theme=soldermask] {
+  --t-bg-deep: #08251a; --t-bg: #0b2e20; --t-surface: #103826; --t-surface-2: #15432e;
+  --t-border-subtle: #15432e; --t-border-strong: #2f6a4f;
+  --t-text: #f2f0e6; --t-text-secondary: #d6d8c8; --t-text-muted: #a3b9aa;
+  --t-selection: #1d5139;
+  --t-red: #ff7a6e; --t-orange: #f0a04b; --t-yellow: #e9c24a; --t-green: #8ae296;
+  --t-cyan: #6edbd0; --t-blue: #8cb8f2; --t-magenta: #dc9be5;
+}
+
+/* A drawing office's blueprint: white lines on deep blue */
+[data-theme=blueprint] {
+  --t-bg-deep: #0a2547; --t-bg: #0d2d55; --t-surface: #113563; --t-surface-2: #163e71;
+  --t-border-subtle: #1b4680; --t-border-strong: #4f78ad;
+  --t-text: #e8f1ff; --t-text-secondary: #c3d6f2; --t-text-muted: #9bb5da;
+  --t-selection: #1f4d86;
+  --t-red: #ff8a94; --t-orange: #ffb375; --t-yellow: #ffe08a; --t-green: #93e4ab;
+  --t-cyan: #8ae6ff; --t-blue: #a6c8ff; --t-magenta: #dab2ff;
+}
+
+/* An old green-phosphor terminal */
+[data-theme=phosphor] {
+  --t-bg-deep: #040a05; --t-bg: #071008; --t-surface: #0b170d; --t-surface-2: #102013;
+  --t-border-subtle: #142a18; --t-border-strong: #2a5a32;
+  --t-text: #8dff9e; --t-text-secondary: #6fe383; --t-text-muted: #55b866;
+  --t-selection: #1a3a20;
+  --t-red: #ff705c; --t-orange: #ffb347; --t-yellow: #e6ff6b; --t-green: #39ff6a;
+  --t-cyan: #5affd9; --t-blue: #6ec8ff; --t-magenta: #d18bff;
+}
+
+/* Its amber cousin */
+[data-theme=amber] {
+  --t-bg-deep: #0d0802; --t-bg: #140c03; --t-surface: #1b1106; --t-surface-2: #241709;
+  --t-border-subtle: #2c1d0c; --t-border-strong: #5a3d16;
+  --t-text: #ffc46b; --t-text-secondary: #f0ad4e; --t-text-muted: #c08a42;
+  --t-selection: #3a2610;
+  --t-red: #ff6b4a; --t-orange: #ff9a3c; --t-yellow: #ffd75e; --t-green: #bcd95e;
+  --t-cyan: #7fd6c2; --t-blue: #8fb5e8; --t-magenta: #e09ac0;
+}
+
+/* The deep sea at night: things that glow */
+[data-theme=bioluminescence] {
+  --t-bg-deep: #02060d; --t-bg: #050b16; --t-surface: #09121f; --t-surface-2: #0e1a2b;
+  --t-border-subtle: #12213a; --t-border-strong: #24405e;
+  --t-text: #d4f3ff; --t-text-secondary: #a8d8ec; --t-text-muted: #79a6bd;
+  --t-selection: #12304a;
+  --t-red: #ff6b9a; --t-orange: #ff9f6b; --t-yellow: #f4e48a; --t-green: #5cffc8;
+  --t-cyan: #3ee8ff; --t-blue: #6fb0ff; --t-magenta: #b98bff;
+}
+
+/* Moonflowers in an indigo garden */
+[data-theme=midnight-garden] {
+  --t-bg-deep: #120f1f; --t-bg: #18142a; --t-surface: #1f1a35; --t-surface-2: #272140;
+  --t-border-subtle: #2c2548; --t-border-strong: #4b4370;
+  --t-text: #e9e3f7; --t-text-secondary: #cfc6e6; --t-text-muted: #a398c2;
+  --t-selection: #352d55;
+  --t-red: #f2788f; --t-orange: #f4a27a; --t-yellow: #f1d68a; --t-green: #8fd19e;
+  --t-cyan: #84d6d6; --t-blue: #93abf2; --t-magenta: #d39af0;
+}
+
+/* Grow lamps over green leaves */
+[data-theme=greenhouse] {
+  --t-bg-deep: #0f1a17; --t-bg: #14221e; --t-surface: #1a2b26; --t-surface-2: #21352f;
+  --t-border-subtle: #263d36; --t-border-strong: #436158;
+  --t-text: #e3eee6; --t-text-secondary: #c3d6c9; --t-text-muted: #95ae9f;
+  --t-selection: #2b453c;
+  --t-red: #f08080; --t-orange: #f3a35c; --t-yellow: #f2cf6b; --t-green: #8fd694;
+  --t-cyan: #78cfc0; --t-blue: #88b7e2; --t-magenta: #cf9ad6;
+}
+
+/* Dark earth and embers */
+[data-theme=volcanic] {
+  --t-bg-deep: #121010; --t-bg: #181515; --t-surface: #201b1a; --t-surface-2: #2a2321;
+  --t-border-subtle: #2f2725; --t-border-strong: #54453f;
+  --t-text: #ece2dc; --t-text-secondary: #cfc1b9; --t-text-muted: #a49389;
+  --t-selection: #3a2f2b;
+  --t-red: #ff6a4d; --t-orange: #ff8f45; --t-yellow: #ffc15e; --t-green: #a2c96f;
+  --t-cyan: #7cc4bb; --t-blue: #8eaad9; --t-magenta: #db8fad;
+}
+
+/* Neon on a purple night */
+[data-theme=synthwave] {
+  --t-bg-deep: #140b26; --t-bg: #1b0f33; --t-surface: #241542; --t-surface-2: #2e1b52;
+  --t-border-subtle: #33205c; --t-border-strong: #5a3c8c;
+  --t-text: #f5e9ff; --t-text-secondary: #dccaf5; --t-text-muted: #ac97cf;
+  --t-selection: #3d2470;
+  --t-red: #ff6b93; --t-orange: #ffa366; --t-yellow: #fdf06f; --t-green: #72f1b8;
+  --t-cyan: #36f9f6; --t-blue: #7ea8ff; --t-magenta: #ff7edb;
+}
+
+[data-theme=dracula] {
+  --t-bg-deep: #1e1f29; --t-bg: #282a36; --t-surface: #2e303e; --t-surface-2: #343746;
+  --t-border-subtle: #3a3d4e; --t-border-strong: #6272a4;
+  --t-text: #f8f8f2; --t-text-secondary: #e2e2dc; --t-text-muted: #a9b0d3;
+  --t-selection: #44475a;
+  --t-red: #ff5555; --t-orange: #ffb86c; --t-yellow: #f1fa8c; --t-green: #50fa7b;
+  --t-cyan: #8be9fd; --t-blue: #bd93f9; --t-magenta: #ff79c6;
+}
+
+[data-theme=solarized-dark] {
+  --t-bg-deep: #00212b; --t-bg: #002b36; --t-surface: #04313d; --t-surface-2: #073642;
+  --t-border-subtle: #0a3d4a; --t-border-strong: #3f5f68;
+  --t-text: #c3cdcc; --t-text-secondary: #a4b2b2; --t-text-muted: #8a9c9d;
+  --t-selection: #0a4555;
+  --t-red: #f0504c; --t-orange: #e8692e; --t-yellow: #c99a10; --t-green: #9aae14;
+  --t-cyan: #35b5aa; --t-blue: #4a9fe0; --t-magenta: #e0559a;
+}
+
+/* Light ones */
+
+[data-theme=solarized-light] {
+  --t-bg-deep: #eee8d5; --t-bg: #fdf6e3; --t-surface: #fffbef; --t-surface-2: #eee8d5;
+  --t-border-subtle: #e4ddc8; --t-border-strong: #c9c1a8;
+  --t-text: #2f3f45; --t-text-secondary: #4a5c63; --t-text-muted: #586b72;
+  --t-selection: #e4dcc4;
+  --t-red: #c42d2a; --t-orange: #b23f0d; --t-yellow: #8a6900; --t-green: #627300;
+  --t-cyan: #1d7f78; --t-blue: #1d6aa8; --t-magenta: #b02c6f;
+}
+
+/* Cherry blossom */
+[data-theme=sakura] {
+  --t-bg-deep: #f6e9ec; --t-bg: #fff7f8; --t-surface: #ffffff; --t-surface-2: #f9edf0;
+  --t-border-subtle: #f0dde2; --t-border-strong: #d8b9c1;
+  --t-text: #3a2a30; --t-text-secondary: #5c4850; --t-text-muted: #6e5961;
+  --t-selection: #f5d3dc;
+  --t-red: #be3450; --t-orange: #b5531f; --t-yellow: #8f6a0e; --t-green: #487337;
+  --t-cyan: #22737a; --t-blue: #3a5ca8; --t-magenta: #a33d7c;
+}
+
+/* Pressed plants on old paper */
+[data-theme=herbarium] {
+  --t-bg-deep: #ece3cf; --t-bg: #f6efdf; --t-surface: #fbf6ea; --t-surface-2: #efe6d2;
+  --t-border-subtle: #e2d6bc; --t-border-strong: #bfae8c;
+  --t-text: #2e2618; --t-text-secondary: #4d4230; --t-text-muted: #5e513c;
+  --t-selection: #e3d3ae;
+  --t-red: #a33a2a; --t-orange: #a3501a; --t-yellow: #7d5e0c; --t-green: #4b6828;
+  --t-cyan: #2c6a63; --t-blue: #3a5a85; --t-magenta: #7a4a74;
+}
+
+/* Green tea */
+[data-theme=matcha] {
+  --t-bg-deep: #e6ecdc; --t-bg: #f4f7ee; --t-surface: #fbfcf7; --t-surface-2: #e9efdf;
+  --t-border-subtle: #dbe3cf; --t-border-strong: #b2bfa0;
+  --t-text: #1f2a1b; --t-text-secondary: #3c4a35; --t-text-muted: #4f5d47;
+  --t-selection: #d3e0bf;
+  --t-red: #b03838; --t-orange: #a8541b; --t-yellow: #7f690e; --t-green: #3b7329;
+  --t-cyan: #1f6f67; --t-blue: #2f5f9e; --t-magenta: #7b4a8f;
+}
+
+/* Clay pots in the sun */
+[data-theme=terracotta] {
+  --t-bg-deep: #f1e2d6; --t-bg: #faf1e9; --t-surface: #fff8f2; --t-surface-2: #f3e4d8;
+  --t-border-subtle: #ead6c6; --t-border-strong: #cfae96;
+  --t-text: #33221a; --t-text-secondary: #5a4035; --t-text-muted: #6a4e44;
+  --t-selection: #ecd0bc;
+  --t-red: #ab3529; --t-orange: #ad4d1b; --t-yellow: #86650d; --t-green: #506b2b;
+  --t-cyan: #286c68; --t-blue: #3d5f94; --t-magenta: #8d4870;
+}
+
+/* A cool, grey-blue morning */
+[data-theme=morning-mist] {
+  --t-bg-deep: #e7ecf0; --t-bg: #f3f6f8; --t-surface: #fbfcfd; --t-surface-2: #e9eef2;
+  --t-border-subtle: #dde4ea; --t-border-strong: #b3c0cb;
+  --t-text: #1d2730; --t-text-secondary: #3a4753; --t-text-muted: #4f5c68;
+  --t-selection: #d2dde7;
+  --t-red: #b3343f; --t-orange: #a8501d; --t-yellow: #7f640d; --t-green: #2b7049;
+  --t-cyan: #1a6b7a; --t-blue: #2c5fa3; --t-magenta: #7a4aa0;
+}
+
 [data-theme=rose-pine] {
   --t-bg-deep: #ede7e1; --t-bg: #faf4ed; --t-surface: #fffaf3; --t-surface-2: #ede7e1;
   --t-border-subtle: #e1dbd5; --t-border-strong: #cecacd;
@@ -122,6 +293,6 @@
   --t-brand-ink: #0c0e10;
   --t-accent-text: #18bcf2;
 }
-[data-theme=rose-pine], [data-theme=flexoki-light], [data-theme=white] {
+[data-bs-theme=light][data-theme] {
   --t-accent-text: #0a7fad;
 }
