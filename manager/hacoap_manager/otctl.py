@@ -240,6 +240,10 @@ class CliBorderRouter:
         # Every router, and the border router's own links to them
         for row in parse_table(self.run("router", "table")):
             rloc16, ext = _int(row.get("RLOC16")), row.get("Extended MAC", "").lower()
+            if rloc16 == own_rloc16 or not ext.strip("0"):
+                # The border router's own row: newer OpenThread prints it with a blank address
+                # (0000000000000000), which would make a second, unlinked node for it
+                continue
             router_id = _int(row.get("ID"))
             role = "leader" if router_id == leader_id else "router"
             node = topology.add_node(rloc16, ext, role=role, kind="router")
