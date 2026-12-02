@@ -112,6 +112,7 @@ class SimulatedDevice:
     reboot_s: float = 0.3            # unreachable for this long after a reset
     fail_boot: bool = False          # a tested image crashes: MCUboot reverts it
     drop_smp_every: int = 0          # drop every Nth SMP request (0: never)
+    stall_upload_at: int = 0         # drop every SMP request once an upload reached this offset (0: never)
     late_smp_replies: int = 0        # the next N answers come after a copy of the one before (a late answer)
     drop_coap_first: int = 0         # drop the first N CoAP requests
     dynamic: bool = False            # readings change over time (battery drains), for trying the app
@@ -494,6 +495,8 @@ class SimulatedDevice:
             return None
         first, flags, length, group, sequence, command = SMP_HEADER.unpack_from(frame)
         request = cbor2.loads(frame[SMP_HEADER.size:SMP_HEADER.size + length]) if length else {}
+        if self.stall_upload_at and isinstance(request, dict) and (request.get("off") or 0) >= self.stall_upload_at:
+            return None  # stopped answering mid-upload (a weak link), at a known point
         response, after = self._dispatch(first & 0x07, group, command, request)
         payload = cbor2.dumps(response)
         # Answers in SMP version 1, like Zephyr 3.3 (version bits cleared)
