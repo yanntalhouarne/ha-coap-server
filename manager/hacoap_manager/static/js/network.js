@@ -1075,8 +1075,11 @@ document.getElementById('history-latest').addEventListener('click', showLatestNe
 
 // The signal over the floor plan or the mesh, estimated from the placed nodes: each one counts
 // with the margin of its strongest link (the border router's, else from the board's RSSI, else its
-// link quality 0-3 as a rough margin), blended by distance (nearer nodes weigh more), and the
-// colour fades out within 'reach' of every node. A guide to dead zones, not a measurement.
+// link quality 0-3 as a rough margin), blended by distance, and the colour fades out within 'reach'
+// of every node. A guide to dead zones, not a measurement.
+// Each margin is capped at the scale's top (HEAT_STRONG_DB) before blending, and nearer nodes weigh
+// much more (1/d⁴): so a weak board keeps its colour around it, instead of being averaged away by
+// its neighbours' 40 dB links.
 // area is [x, y, width, height] in map units; bands: colour in steps of 5 dB (contours), else smooth.
 export function heatmapLayer(topology, points, [x0, y0, W, H], reach = Math.max(W, H) * 0.3, bands = true, extra = []) {
   const samples = [...extra];  // and a "what if" router's
@@ -1091,6 +1094,7 @@ export function heatmapLayer(topology, points, [x0, y0, W, H], reach = Math.max(
     }).filter((m) => m !== null);
     if (margins.length) samples.push({ x: p.x, y: p.y, margin: Math.max(...margins) });
   }
+  for (const s of samples) s.margin = Math.min(s.margin, HEAT_STRONG_DB);
   if (samples.length < 2) return null;
   // About 220 cells across: smooth once the browser scales the picture up
   const cell = Math.max(3, Math.round(Math.max(W, H) / 220)), cols = Math.ceil(W / cell), rows = Math.ceil(H / cell);
@@ -1106,7 +1110,7 @@ export function heatmapLayer(topology, points, [x0, y0, W, H], reach = Math.max(
       for (const s of samples) {
         const d2 = (s.x - x) ** 2 + (s.y - y) ** 2;
         nearest = Math.min(nearest, d2);
-        const weight = 1 / Math.max(d2, 1);
+        const weight = 1 / Math.max(d2, 1) ** 2;
         sum += weight * s.margin;
         weights += weight;
       }
@@ -1149,11 +1153,14 @@ export function renderHeatmapNote() {
   document.getElementById('heat-scale').classList.toggle('d-none', !shown);
 }
 
-// Red (5 dB and under) to amber (15 dB) to green (25 dB and over), as for the links' colours.
+// Red (8 dB and under) to amber (20 dB) to green (32 dB and over). Thread's link quality drops
+// from 3 to 2 at 20 dB, so a link the signal bars show yellow is amber here too (-80 dBm, about
+// 20 dB, is amber; -64 dBm and stronger, green).
+export const HEAT_STRONG_DB = 32;
 export function marginColor(margin) {
   const red = [239, 68, 68], amber = [245, 158, 11], green = [34, 197, 94];
-  const m = Math.max(5, Math.min(25, margin));
-  const [from, to, t] = m <= 15 ? [red, amber, (m - 5) / 10] : [amber, green, (m - 15) / 10];
+  const m = Math.max(8, Math.min(HEAT_STRONG_DB, margin));
+  const [from, to, t] = m <= 20 ? [red, amber, (m - 8) / 12] : [amber, green, (m - 20) / 12];
   return from.map((v, i) => Math.round(v + (to[i] - v) * t));
 }
 
