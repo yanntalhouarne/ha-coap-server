@@ -79,8 +79,7 @@ function renderNames() {
     `${live.length} board${live.length === 1 ? '' : 's'} registered in ${r.domain}`,
     others ? `, and ${others} other device${others === 1 ? '' : 's'} (routers, other Thread devices)` : '',
     sample && sample.lease_s ? ` · each board renews its own every ${duration(sample.lease_s)}` : '',
-    sample && sample.key_lease_s ? ` · a name stays held for its board ${duration(sample.key_lease_s)} after its last renewal, `
-      + 'so a board whose settings were erased (a new key) is refused it until then' : '');
+    sample && sample.key_lease_s ? ` · a name stays held for its board ${duration(sample.key_lease_s)} after its last renewal` : '');
 
   // What needs a look: boards with no name, then the names with a problem
   const issues = [
@@ -120,9 +119,18 @@ function renderNames() {
         setTimeout(() => loadNames(), 5000);
       });
     } }, 'Restart name registry');
+  // When to use it: a board whose name is refused (its settings were erased, so it has a new key)
+  const refusedNow = r.refused.length > 0 || r.unregistered.some((u) => u.refused);
+  const held = sample && sample.key_lease_s ? duration(sample.key_lease_s) : 'about 8 days';
+  if (refusedNow) restart.className = 'btn btn-sm btn-warning';
+  const when = h('div', { class: `small br-names-when ${refusedNow ? 'text-warning' : 'text-body-secondary'}` },
+    h('b', {}, 'When to use it: '),
+    `a board whose name is refused after its settings were erased. It has a new key, and the border router keeps the `
+    + `name for the old key for ${held} after its last renewal. Restarting makes the border router forget every name; `
+    + 'each board registers its own again within a minute.');
   $('br-names').replaceChildren(summary, warnings, r.names.length ? table : h('p', { class: 'small text-body-secondary' }, 'No names registered.'),
-    h('div', { class: 'd-flex align-items-center gap-2 flex-wrap' }, restart,
-      h('span', { class: 'small text-body-secondary' }, `read ${ago(r.read)}`)));
+    h('div', { class: 'br-names-restart' }, restart, when),
+    h('div', { class: 'small text-body-secondary mt-2' }, `read ${ago(r.read)}`));
 }
 
 $('br-names-reload').addEventListener('click', (event) => during(event.currentTarget, loadNames));
