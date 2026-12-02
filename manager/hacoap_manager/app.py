@@ -413,6 +413,12 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         container = str(values.get("border_router_container", "")).strip()
         if container and not otctl.valid_container(container):
             raise _bad_request(f"'{container}' isn't a Docker container name")
+        for key in ("grafana_board_panels", "grafana_network_panels"):
+            if key in values:
+                chosen = values[key]
+                if not isinstance(chosen, list) or len(chosen) > 30 or not all(
+                        isinstance(p, int) and not isinstance(p, bool) and 0 < p < 1000 for p in chosen):
+                    raise _bad_request("The charts: a list of the dashboard's panel numbers")
         try:
             s.settings.update(values)
         except (TypeError, ValueError) as exc:

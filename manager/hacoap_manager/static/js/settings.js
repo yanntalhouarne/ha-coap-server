@@ -31,7 +31,7 @@ export const settingLabels = {
   keep_backups: ['Keep backups', 'How many automatic daily backups are kept'],
   backup_copy_dir: ['Copy backups to', 'A folder on this computer (its full path) where each daily backup is also copied: a mounted NAS share or USB disk, such as /mnt/nas/hacoap-backups. Empty: no copies.'],
 };
-export const SETTINGS_ELSEWHERE = new Set(['home_assistant_url']);  // set in their own cards
+export const SETTINGS_ELSEWHERE = new Set(['home_assistant_url', 'grafana_board_panels', 'grafana_network_panels']);  // set in their own cards
 export const SETTING_GROUPS = [
   ['Devices and plants', ['online_minutes', 'auto_refresh_minutes', 'water_below_default', 'pump_flow_ml_s', 'min_battery_for_update']],
   ['Network and timing', ['border_router_url', 'border_router_tx_power', 'grafana_url', 'ping_every_minutes', 'coap_port', 'smp_port', 'udp_mtu', 'serial_buffer', 'coap_timeout_s',

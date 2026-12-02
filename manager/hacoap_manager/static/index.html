@@ -292,6 +292,11 @@
         <div class="card mb-4 device-section d-none" id="sec-longterm">
           <div class="card-header d-flex flex-wrap align-items-center gap-2"><span class="me-auto">Long term
             <span class="small text-body-secondary">· Grafana</span></span>
+            <div class="dropdown">
+              <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown"
+                      data-bs-auto-close="outside" title="Which charts show here">charts</button>
+              <div class="dropdown-menu dropdown-menu-end p-2 small grafana-chooser" id="device-grafana-charts"></div>
+            </div>
             <select class="form-select form-select-sm w-auto" id="device-grafana-days" aria-label="Period"></select></div>
           <div class="card-body"><div class="grafana-grid" id="device-grafana-panels"></div></div>
         </div>
@@ -581,7 +586,12 @@
     <div class="card mt-4 d-none" id="net-longterm">
       <div class="card-header d-flex flex-wrap align-items-center gap-2"><span class="me-auto">Over months
         <span class="small text-body-secondary">· Grafana</span></span>
-        <select class="form-select form-select-sm w-auto" id="net-grafana-days" aria-label="Period"></select></div>
+        <div class="dropdown">
+              <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown"
+                      data-bs-auto-close="outside" title="Which charts show here">charts</button>
+              <div class="dropdown-menu dropdown-menu-end p-2 small grafana-chooser" id="net-grafana-charts"></div>
+            </div>
+            <select class="form-select form-select-sm w-auto" id="net-grafana-days" aria-label="Period"></select></div>
       <div class="card-body"><div class="grafana-grid" id="net-grafana-panels"></div></div>
     </div>
   </section>

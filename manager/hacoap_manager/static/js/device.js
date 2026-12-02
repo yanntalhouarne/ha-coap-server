@@ -10,7 +10,7 @@ import { renderBoardSettings, renderDeviceHealth } from './board.js';
 import { loadDeviceTimeline } from './timeline.js';
 import { countTo, pumping, showPumping, startPumping, waitForBoard } from './motion.js';
 import { renderWatering } from './watering.js';
-import { PANELS, renderGrafanaCard } from './grafana.js';
+import { renderGrafanaCard } from './grafana.js';
 
 // ------------------------------------------------------------------ one device
 
@@ -82,9 +82,8 @@ export async function loadDevicePage(id) {
   renderDeviceCharts(details);
   // Its long term charts, from Grafana (while it's there)
   renderGrafanaCard({ box: document.getElementById('device-grafana-panels'), select: document.getElementById('device-grafana-days'),
-    nav: document.getElementById('device-longterm-nav') },
-    [[PANELS.signal, 'Signal from its parent'], [PANELS.framesAgain, 'Frames sent again'],
-      [PANELS.routerChanges, 'Router changes per day'], [PANELS.battery, 'Battery']], deviceName(details.device));
+    nav: document.getElementById('device-longterm-nav'), chooser: document.getElementById('device-grafana-charts') },
+    'grafana_board_panels', deviceName(details.device));
   loadDeviceTimeline(id).catch(() => {});
 }
 

@@ -2,7 +2,7 @@
 
 import json
 import os
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 import platformdirs
@@ -35,6 +35,10 @@ class Settings:
     border_router_container: str = ""  # a border router in Docker on this machine (such as otbr): read through its ot-ctl
     border_router_tx_power: str = ""   # its radio's transmit power (dBm, -40 to 8), kept set; '': as it is
     grafana_url: str = "http://127.0.0.1:3000"  # Grafana on this computer, served by the app under /grafana/ ('': none)
+    # The Grafana charts a board's page shows (Long term), and the Network tab (Over months): the
+    # panel IDs of the ha-coap fleet dashboard (static/js/grafana.js CHARTS), ticked in their menus
+    grafana_board_panels: list = field(default_factory=lambda: [17, 22, 19, 13])
+    grafana_network_panels: list = field(default_factory=lambda: [19, 17])
     min_battery_for_update: int = 20  # % under which an over-the-air update skips a device (0: never)
     water_below_default: int = 30   # soil moisture % under which a plant needs water (0: off), unless set per device
     pump_flow_ml_s: float = 20.0    # how much water a pump moves per second (ml), for the tanks, unless set per device
