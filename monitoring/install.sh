@@ -67,6 +67,7 @@ docker run -d --name hacoap-grafana --restart unless-stopped --network host \
   -e GF_AUTH_PROXY_WHITELIST=127.0.0.1 \
   -e GF_AUTH_DISABLE_SIGNOUT_MENU=true \
   -e GF_LIVE_MAX_CONNECTIONS=0 \
+  -e GF_SECURITY_ALLOW_EMBEDDING=true \
   -e GF_SECURITY_ADMIN_USER=admin \
   -e GF_SECURITY_ADMIN_PASSWORD__FILE=/run/secrets/grafana-admin-password \
   -e GF_USERS_ALLOW_SIGN_UP=false \

@@ -148,6 +148,11 @@ dashboard = {
     "annotations": {"list": []},
     "panels": panels,
 }
+# The app shows these panels by their IDs (static/js/grafana.js PANELS): they must not move
+EMBEDDED = {13: "Battery", 17: "Signal from its parent", 19: "Router changes per day", 22: "Frames sent again"}
+titles = {p["id"]: p["title"] for p in panels}
+assert all(titles.get(pid) == title for pid, title in EMBEDDED.items()), \
+    f"a panel the app shows moved: {[(pid, titles.get(pid)) for pid in EMBEDDED]} (add new panels at the end)"
 OUT.parent.mkdir(parents=True, exist_ok=True)
 OUT.write_text(json.dumps(dashboard, indent=2) + "\n", encoding="utf-8")
 print(len(panels), "panels")

@@ -14,6 +14,7 @@ import { initNetLive, markWeakPoints, radioDetails, renderRadio, renderWeakPoint
 import { drawTrails, drawWhatIf, flyTo, initNetPlus, linkHistory, loadRoundTrips, loadSignalHistory, noteMoves, roundTripDetails,
   whatIfSamples } from './netplus.js';
 import { afterPlace, decorateMesh, initNetExtra, markRoute, routePick, twoWayDetails } from './netextra.js';
+import { PANELS, renderGrafanaCard } from './grafana.js';
 
 // ------------------------------------------------------------------ network
 
@@ -974,6 +975,9 @@ export async function loadBatteryLife() {
 
 export async function loadNetwork() {
   loadBatteryLife().catch(() => {});
+  // The fleet's router changes and signal over months, from Grafana (while it's there)
+  renderGrafanaCard({ box: document.getElementById('net-grafana-panels'), select: document.getElementById('net-grafana-days') },
+    [[PANELS.routerChanges, 'Router changes per day'], [PANELS.signal, 'Signal from its parent']]);
   loadSignalHistory().then(() => renderNetFrame(), () => {});
   loadRoundTrips().catch(() => {});
   net.state = await api('GET', '/api/network');

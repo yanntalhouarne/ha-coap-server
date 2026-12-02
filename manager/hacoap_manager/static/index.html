@@ -251,6 +251,7 @@
     <nav class="device-sections" id="device-sections" aria-label="This page's sections">
       <button type="button" data-section="device-hero">overview</button>
       <button type="button" data-section="sec-history">history</button>
+      <button type="button" data-section="sec-longterm" class="d-none" id="device-longterm-nav">long term</button>
       <button type="button" data-section="sec-watering">watering</button>
       <button type="button" data-section="sec-health">health</button>
       <button type="button" data-section="sec-timeline">timeline</button>
@@ -287,6 +288,12 @@
             <div id="device-drain"></div>
             <div id="device-charts"></div>
           </div>
+        </div>
+        <div class="card mb-4 device-section d-none" id="sec-longterm">
+          <div class="card-header d-flex flex-wrap align-items-center gap-2"><span class="me-auto">Long term
+            <span class="small text-body-secondary">· Grafana</span></span>
+            <select class="form-select form-select-sm w-auto" id="device-grafana-days" aria-label="Period"></select></div>
+          <div class="card-body"><div class="grafana-grid" id="device-grafana-panels"></div></div>
         </div>
         <div class="row g-4 mb-4">
           <div class="col-lg-6"><div class="card h-100 device-section" id="sec-watering"><div class="card-header">Watering</div><div class="card-body" id="device-watering"></div></div></div>
@@ -570,6 +577,12 @@
         <div class="card-body small" id="channel-scan-result">Measures the radio noise on every Thread channel,
           from the border router (2025+ REST API). Wi-Fi on the same frequencies shows up as noise.</div>
       </div>
+    </div>
+    <div class="card mt-4 d-none" id="net-longterm">
+      <div class="card-header d-flex flex-wrap align-items-center gap-2"><span class="me-auto">Over months
+        <span class="small text-body-secondary">· Grafana</span></span>
+        <select class="form-select form-select-sm w-auto" id="net-grafana-days" aria-label="Period"></select></div>
+      <div class="card-body"><div class="grafana-grid" id="net-grafana-panels"></div></div>
     </div>
   </section>
 
