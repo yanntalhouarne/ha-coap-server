@@ -4,6 +4,7 @@ for the real one. The network's settings here are made up (never a real network 
 import asyncio
 import io
 import json
+import threading
 import zipfile
 
 import httpx
@@ -58,6 +59,7 @@ class FakeDocker:
         self.txpower = 0                      # dBm: the dongle's default; ot-ctl's setting doesn't survive a restart
         self.log = "00:00:01.000 [I] Platform------: started\n00:00:02.000 [W] Mle-----------: no parent\n"
         self.srp = "running"                  # its name registry: running, disabled
+        self.pull_gate = None                 # a threading.Event: 'pull' waits for it (a job held mid-way)
 
     @staticmethod
     def _container(image, infra, device):
@@ -90,6 +92,8 @@ class FakeDocker:
             return json.dumps([{"RepoDigests": [digest], "Created": "2026-11-10T01:54:07Z",
                                 "Config": {"Labels": {"org.opencontainers.image.revision": "83ed278506e480e3"}}}])
         if command == "pull":
+            if self.pull_gate is not None:
+                self.pull_gate.wait(10)
             self.latest_pulled = self.latest_remote
             return ""
         if command == "rm":
@@ -522,7 +526,7 @@ def test_the_backup_carries_the_border_router(tmp_path):
 
 async def test_api(tmp_path):
     services = create_services(tmp_path, discover=None)
-    services.border_router._run = FakeDocker()
+    docker = services.border_router._run = FakeDocker()
     services.border_router.ready_timeout, services.border_router.poll_s = 0.3, 0.01
     app = create_app(services, background_tasks=False)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8710") as client:
@@ -537,9 +541,13 @@ async def test_api(tmp_path):
         assert (await client.post("/api/border-router/reboot", headers=CHANGE)).status_code == 404
         assert (await client.post("/api/border-router/setup", json={"rcp_device": "/dev/sda", "infra_if": "eth0"},
                                   headers=CHANGE)).status_code == 400
+        # The update held at its download, so it's still running when the restart is asked (a fast
+        # machine finished it before: the restart went through, 200, on CI's macOS now and then)
+        docker.pull_gate = threading.Event()
         job = (await client.post("/api/border-router/update", headers=CHANGE)).json()
         assert job["state"] == "running"
         assert (await client.post("/api/border-router/restart", headers=CHANGE)).status_code == 409
+        docker.pull_gate.set()
         await services.border_router._task
         assert (await client.get("/api/border-router")).json()["config"]["image"] == NEW
         candidates = (await client.get("/api/border-router/candidates")).json()

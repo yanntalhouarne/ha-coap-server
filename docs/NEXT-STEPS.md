@@ -37,7 +37,6 @@ Start here when you come back. To pick up with Claude, say: *"Resume from docs/N
 
 - This repository's old branches were deleted on 2026-12-01; the two never merged (`updatehub`, `updatehub-2`) are kept on the main PC as `archive/updatehub` and `archive/updatehub-2`. The integration's repository still has old ones: `branch`, `hacs-repo`, `main`, `new-setup`, `signed-temperature`, `v2`, `v2.1`, `zeroconf_discovery`.
 - The integration's tag `v2.1.2` was pushed by mistake (it's v2.1.1's commit): never publish it; delete it on GitHub (Tags).
-- The macOS run of the fleet manager's tests fails now and then: a flaky test, not found yet. Rerunning the job passes; CI shows a failing test's name as an annotation.
 
 ## Where the details are
 
