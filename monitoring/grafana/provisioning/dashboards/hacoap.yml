@@ -1,0 +1,13 @@
+# The dashboards in monitoring/grafana/dashboards (this repository), loaded at start and checked
+# every minute: a deploy (git pull) updates them. Edit them here, not in Grafana: Grafana can save a
+# copy under another name, but the files win.
+apiVersion: 1
+providers:
+  - name: ha-coap
+    folder: ha-coap
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 60
+    options:
+      path: /etc/grafana/dashboards

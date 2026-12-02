@@ -25,7 +25,7 @@ from fastapi.staticfiles import StaticFiles
 import re
 
 from . import (__version__, autostart, backup, coap, config, demo, discovery, feed, fleet, homeassistant, housekeeping,
-               kconfig, keybackup, mcuboot, naming, otctl, remote, report, serial_ports, signing, summary, swd)
+               kconfig, keybackup, mcuboot, metrics, naming, otctl, remote, report, serial_ports, signing, summary, swd)
 from .alerts import AlertService
 from .autowater import AutoWatering, RuleError, checked_rule, rule_of
 from .autowater import watch as autowater_watch
@@ -358,6 +358,12 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         return response
 
     # ------------------------------------------------------------ status and settings
+
+    @app.get("/metrics")
+    async def prometheus_metrics():
+        """The fleet's numbers for Prometheus (metrics.py): read on this computer, or by a signed-in device."""
+        samples = await asyncio.to_thread(metrics.collect, s.db, s.inventory, s.db.open_alerts(), __version__)
+        return Response(metrics.render(samples), media_type="text/plain; version=0.0.4; charset=utf-8")
 
     @app.get("/api/status")
     async def status(request: Request):

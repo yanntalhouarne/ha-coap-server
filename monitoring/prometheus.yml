@@ -1,0 +1,13 @@
+# Prometheus on the server (monitoring/install.sh): reads the fleet manager's numbers every minute.
+# The fleet manager answers /metrics on this computer without signing in; Prometheus runs beside it
+# on the host's network, listening on 127.0.0.1:9090 only.
+global:
+  scrape_interval: 1m
+  scrape_timeout: 30s
+  evaluation_interval: 1m
+
+scrape_configs:
+  - job_name: hacoap
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["127.0.0.1:8710"]
