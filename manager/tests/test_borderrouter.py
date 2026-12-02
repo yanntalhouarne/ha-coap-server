@@ -5,6 +5,7 @@ import asyncio
 import io
 import json
 import threading
+import time
 import zipfile
 
 import httpx
@@ -36,6 +37,27 @@ OLD = "openthread/border-router@sha256:" + "b8" * 32
 NEW = "openthread/border-router@sha256:" + "c9" * 32
 BAD = "openthread/border-router@sha256:" + "0d" * 32
 RCP = "/dev/serial/by-id/usb-Nordic_Semiconductor_ASA_Thread_Co-Processor_0123456789ABCDEF-if00"
+
+
+def srp_address(host):
+    return f"fd2a:83c:28ba:1::{host[-4:]}"
+
+
+def srp_host(host, deleted=False):
+    """A name as 'srp server host' prints it (OpenThread's border router, 2026)."""
+    return (f"{host}.default.service.arpa.\n    deleted: {'true' if deleted else 'false'}\n"
+            f"    addresses: [{srp_address(host)}]\n    lease: 1800\n    key-lease: 680400\n"
+            f"    remaining lease: 1732.955\n    remaining key-lease: 680332.955\n")
+
+
+def srp_service(host):
+    """Its CoAP service as 'srp server service' prints it: TXT values in hex"""
+    txt = lambda text: text.encode().hex()  # noqa: E731
+    return (f"{host}._ot._udp.default.service.arpa.\n    deleted: false\n    subtypes: (null)\n    port: 5683\n"
+            f"    priority: 0\n    weight: 0\n    ttl: 1800\n    lease: 1800\n    key-lease: 680400\n"
+            f"    remaining lease: 1732.879\n    remaining key-lease: 680332.879\n"
+            f"    TXT: [id={txt(host[-8:])}, fw={txt('a3e7032')}, hw={txt('v2.0')}, ver={txt('1.0.310+0')}]\n"
+            f"    host: {host}.default.service.arpa.\n    addresses: [{srp_address(host)}]\n")
 
 
 class FakeDocker:
@@ -147,7 +169,17 @@ class FakeDocker:
                 self.joins_after -= 1
                 if self.joins_after == 0:
                     self.hosts.append("ha-coap-feedbeef")
-            return "".join(f"{h}.default.service.arpa.\n    deleted: false\n" for h in self.hosts) + "Done\n"
+            return "".join(srp_host(h) for h in self.hosts) + "Done\n"
+        if args == ["srp", "server", "service"]:
+            return "".join(srp_service(h) for h in self.hosts) + "Done\n"
+        if args == ["srp", "server", "state"]:
+            return f"{self.srp}\nDone\n"
+        if args == ["srp", "server", "lease"]:
+            return "min lease: 30\nmax lease: 97200\nmin key-lease: 30\nmax key-lease: 680400\nDone\n"
+        if args == ["srp", "server", "domain"]:
+            return "default.service.arpa.\nDone\n"
+        if args == ["srp", "server", "addrmode"]:
+            return "unicast\nDone\n"
         # A channel change: a pending dataset sent to the leader, then the switch
         if args[:4] == ["dataset", "mgmtsetcommand", "pending", "-x"]:
             with_session = "0b021234" in args[4]
@@ -646,4 +678,66 @@ async def test_api_newest(tmp_path):
         newest = (await client.get("/api/border-router/newest")).json()
         assert newest["update_available"] and newest["latest_commit"] == "c9c9c9c"
         assert (await client.get("/api/border-router/newest?refresh=true")).status_code == 200
+    services.db.close()
+
+
+def test_the_name_registry_read_and_described(tmp_path):
+    from hacoap_manager.borderrouter import describe_registry
+    from hacoap_manager.otctl import parse_srp_records
+    # As OpenThread prints it: the name, then its fields; TXT values in hex
+    host = parse_srp_records(srp_host("ha-coap-33125c33").splitlines())[0]
+    assert host["name"] == "ha-coap-33125c33.default.service.arpa" and host["deleted"] is False
+    assert host["addresses"] == ["fd2a:83c:28ba:1::5c33"] and host["key_lease"] == 680400
+    assert host["remaining_lease"] == 1732.955
+    service = parse_srp_records(srp_service("ha-coap-33125c33").splitlines())[0]
+    assert service["port"] == 5683 and service["subtypes"] is None
+    assert service["TXT"] == {"id": "33125c33", "fw": "a3e7032", "hw": "v2.0", "ver": "1.0.310+0"}
+
+    docker = FakeDocker()
+    docker.hosts = ["ha-coap-1a2b3c4d", "ha-coap-5e6f7a8b", "ha-coap-0badf00d"]
+    service = service_with(tmp_path, docker)
+    service.config.container = "otbr"
+    service._name_conflicts["ha-coap-99999999"] = time.time()
+    registry = service.name_registry()
+    assert registry["state"] == "running" and registry["domain"] == "default.service.arpa"
+    assert registry["leases"] == {"min_lease": 30, "max_lease": 97200, "min_key_lease": 30, "max_key_lease": 680400}
+    assert [h["name"].split(".")[0] for h in registry["hosts"]] == docker.hosts
+    assert registry["refused"] == ["ha-coap-99999999"]
+
+    devices = [
+        {"device_id": "1a2b3c4d", "name": "ha-coap-1a2b3c4d", "plant": "basil", "address": srp_address("ha-coap-1a2b3c4d"), "online": True},
+        {"device_id": "5e6f7a8b", "name": "ha-coap-5e6f7a8b", "plant": "", "address": "fd2a:83c:28ba:1::1", "online": True},
+        {"device_id": "99999999", "name": "ha-coap-99999999", "plant": "mint", "address": "fd2a:83c:28ba:1::9", "online": True},
+        {"device_id": "cafecafe", "name": "ha-coap-cafecafe", "plant": "", "address": "", "online": False},   # never found: no address
+    ]
+    view = describe_registry(registry, devices)
+    names = {n["name"]: n for n in view["names"]}
+    assert names["ha-coap-1a2b3c4d"]["board"] == "basil" and names["ha-coap-1a2b3c4d"]["problems"] == []
+    assert names["ha-coap-1a2b3c4d"]["version"] == "1.0.310+0" and names["ha-coap-1a2b3c4d"]["port"] == 5683
+    assert names["ha-coap-5e6f7a8b"]["problems"] == ["address"]          # registered at another address than the app knows
+    assert names["ha-coap-0badf00d"]["problems"] == ["unknown"] and names["ha-coap-0badf00d"]["board"] == ""
+    assert [n["name"] for n in view["names"]][-1] == "ha-coap-1a2b3c4d"  # the ones with a problem first
+    assert view["unregistered"] == [{"device_id": "99999999", "board": "mint", "online": True, "refused": True}]
+
+    # A board's registration gone (its lease ended): its name only held for its key
+    registry["hosts"][0]["deleted"] = True
+    view = describe_registry(registry, devices)
+    removed = next(n for n in view["names"] if n["name"] == "ha-coap-1a2b3c4d")
+    assert removed["problems"] == ["removed"] and removed["deleted"]
+    assert [u["device_id"] for u in view["unregistered"]] == ["1a2b3c4d", "99999999"]
+
+
+async def test_the_name_registry_api(tmp_path):
+    services = create_services(tmp_path, discover=None)
+    services.db.upsert_device("1a2b3c4d", name="ha-coap-1a2b3c4d", plant="basil", address=srp_address("ha-coap-1a2b3c4d"))
+    app = create_app(services, background_tasks=False)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8710") as client:
+        # No border router container here: said so, not a crash
+        assert (await client.get("/api/border-router/names")).status_code == 400
+        docker = services.border_router._run = FakeDocker()
+        services.border_router.config.container = "otbr"
+        docker.hosts = ["ha-coap-1a2b3c4d"]
+        view = (await client.get("/api/border-router/names")).json()
+        assert [(n["name"], n["board"], n["problems"]) for n in view["names"]] == [("ha-coap-1a2b3c4d", "basil", [])]
+        assert view["unregistered"] == [] and view["state"] == "running"
     services.db.close()

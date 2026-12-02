@@ -946,6 +946,14 @@
             </div>
           </div>
         </div>
+        <div class="card mb-4">
+          <div class="card-header d-flex align-items-center gap-2 flex-wrap">Name registry
+            <span class="small text-body-secondary" title="Service Registration Protocol: each board registers its name (ha-coap-…) and its address with the border router, so Home Assistant finds it by name">(SRP)</span>
+            <span class="badge" id="br-names-state"></span>
+            <button class="btn btn-sm btn-link p-0 ms-auto" type="button" id="br-names-reload">refresh</button>
+          </div>
+          <div class="card-body" id="br-names"><span class="text-body-secondary">Reading…</span></div>
+        </div>
         <div class="card">
           <div class="card-header d-flex align-items-center gap-3">Log
             <div class="form-check form-switch ms-auto mb-0">

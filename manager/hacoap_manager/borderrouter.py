@@ -32,7 +32,8 @@ from pathlib import Path
 
 from . import config as app_config
 from .otbr import BorderRouter, BorderRouterError, _get
-from .otctl import CliBorderRouter, parse_table
+from .naming import display_name
+from .otctl import CliBorderRouter, parse_srp_records, parse_table
 
 log = logging.getLogger(__name__)
 
@@ -111,6 +112,62 @@ def pending_dataset(active_hex, channel, delay_s, now=None):
     changed.append((TLV_PENDING_TIMESTAMP, now.to_bytes(6, "big") + b"\x00\x00"))
     changed.append((TLV_DELAY_TIMER, (delay_s * 1000).to_bytes(4, "big")))
     return encode_tlvs(changed)
+
+
+def _int_or_none(text):
+    try:
+        return int(str(text).strip())
+    except ValueError:
+        return None
+
+
+BOARD_PREFIX = "ha-coap-"
+
+
+def describe_registry(registry, devices):
+    """The name registry with the boards: each name (its board and plant, its address, its service's
+    port and firmware version, when it renews, how long the name stays held for its key) with its
+    problems ('unknown': no board of the app's; 'address': not the board's address; 'refused';
+    'removed': its registration gone, the name only held for its key), and the boards that have no
+    name in it ('unregistered': Home Assistant can't find them by name)."""
+    by_id = {d["device_id"]: d for d in devices}
+    services = {}
+    for service in registry["services"]:
+        host = (service.get("host") or "").split(".")[0]
+        if host and not service.get("deleted"):
+            services[host] = service
+    names, registered = [], set()
+    for host in registry["hosts"]:
+        short = host["name"].split(".")[0]
+        device_id = short[len(BOARD_PREFIX):] if short.startswith(BOARD_PREFIX) else None
+        device = by_id.get(device_id)
+        service = services.get(short, {})
+        txt = service.get("TXT") or {}
+        addresses = host.get("addresses") or []
+        problems = []
+        if host.get("deleted"):
+            problems.append("removed")
+        if device is None:
+            problems.append("unknown")
+        elif device["address"] and addresses and device["address"] not in addresses and not host.get("deleted"):
+            problems.append("address")
+        if short in registry["refused"]:
+            problems.append("refused")
+        if device is not None and not host.get("deleted"):
+            registered.add(device["device_id"])
+        names.append({"name": short, "device_id": device["device_id"] if device else None,
+                      "board": display_name(device) if device else "", "online": bool(device and device["online"]),
+                      "addresses": addresses, "board_address": device["address"] if device else "",
+                      "deleted": bool(host.get("deleted")), "lease_s": host.get("lease"),
+                      "renews_in_s": host.get("remaining_lease"), "key_lease_s": host.get("key_lease"),
+                      "kept_for_s": host.get("remaining_key_lease"), "port": service.get("port"),
+                      "version": txt.get("ver", ""), "hw": txt.get("hw", ""), "problems": problems})
+    names.sort(key=lambda n: (not n["problems"], n["board"] or n["name"]))
+    unregistered = [{"device_id": d["device_id"], "board": display_name(d), "online": bool(d["online"]),
+                     "refused": f"{BOARD_PREFIX}{d['device_id']}" in registry["refused"]}
+                    for d in devices if d["address"] and d["device_id"] not in registered]
+    return {key: registry[key] for key in ("state", "domain", "address_mode", "leases", "refused", "read")} | {
+        "names": names, "unregistered": sorted(unregistered, key=lambda u: u["board"])}
 
 
 class BorderRouterSetupError(Exception):
@@ -379,6 +436,27 @@ class BorderRouterService:
         return {f"srp-dup:{host}": f"The border router refuses the name {host}: it holds it for the key that board had "
                                    f"before. Restart its name registry (the button): every board registers its name again"
                 for host in sorted(self._name_conflicts)}
+
+    def name_registry(self):
+        """The border router's name registry (its SRP server), read with ot-ctl: {state, domain,
+        address_mode, leases, hosts, services, refused (names refused lately), read}."""
+        try:
+            cli = self.cli()
+            state = cli._value("srp", "server", "state")
+            hosts = parse_srp_records(cli.run("srp", "server", "host"))
+            services = parse_srp_records(cli.run("srp", "server", "service"))
+            leases = {}
+            for line in cli.run("srp", "server", "lease"):
+                key, _, value = line.partition(":")
+                leases[key.strip().replace(" ", "_").replace("-", "_")] = _int_or_none(value)
+            domain = cli._value("srp", "server", "domain").rstrip(".")
+            mode = cli._value("srp", "server", "addrmode")
+        except BorderRouterError as exc:
+            raise BorderRouterSetupError(f"The border router's name registry can't be read: {exc}") from exc
+        now = time.time()
+        refused = sorted(h for h, when in self._name_conflicts.items() if now - when < NAME_CONFLICT_KEEP_S)
+        return {"state": state, "domain": domain, "address_mode": mode, "leases": leases, "hosts": hosts,
+                "services": services, "refused": refused, "read": now}
 
     def restart_name_registry(self):
         """Restarts the border router's SRP server (its name registry): it forgets every name and its

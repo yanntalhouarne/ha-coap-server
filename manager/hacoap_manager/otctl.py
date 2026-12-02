@@ -52,6 +52,52 @@ def parse_table(lines):
     return table
 
 
+SRP_NUMBERS = ("lease", "key_lease", "remaining_lease", "remaining_key_lease", "port", "priority", "weight", "ttl")
+
+
+def _srp_value(key, text):
+    text = text.strip()
+    if key == "addresses":
+        return [a.strip() for a in text.strip("[]").split(",") if a.strip()]
+    if key == "TXT":
+        # [id=3333313235633333, ver=312e302e...]: each value in hex
+        values = {}
+        for item in text.strip("[]").split(","):
+            name, equals, value = item.strip().partition("=")
+            if not name:
+                continue
+            try:
+                values[name] = bytes.fromhex(value).decode("utf-8") if equals else True
+            except ValueError:
+                values[name] = value
+        return values
+    if key == "deleted":
+        return text == "true"
+    if key in SRP_NUMBERS:
+        try:
+            return float(text) if "." in text else int(text)
+        except ValueError:
+            return None
+    return None if text == "(null)" else text
+
+
+def parse_srp_records(lines):
+    """'srp server host' or 'srp server service' as [{name, deleted, addresses, lease, key_lease,
+    remaining_lease, remaining_key_lease, ...}]: the name without its trailing dot, the keys with
+    '_' for spaces and dashes, addresses a list, TXT a dict (its values decoded from hex)."""
+    records = []
+    for line in lines:
+        if not line.strip():
+            continue
+        if not line[0].isspace():
+            records.append({"name": line.strip().rstrip(".")})
+        elif records and ":" in line:
+            key, _, value = line.strip().partition(":")
+            key = key.strip().replace(" ", "_").replace("-", "_")
+            records[-1][key] = _srp_value(key, value)
+    return records
+
+
 def _int(value, default=None):
     try:
         return int(value, 0) if isinstance(value, str) else int(value)

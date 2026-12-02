@@ -30,7 +30,7 @@ from .alerts import AlertService
 from .autowater import AutoWatering, RuleError, checked_rule, rule_of
 from .autowater import watch as autowater_watch
 from .appupdate import UpdateCheck
-from .borderrouter import BorderRouterService, BorderRouterSetupError
+from .borderrouter import BorderRouterService, BorderRouterSetupError, describe_registry
 from .builds import VARIANTS, AlreadyBuilt, BuildError, BuildRunner
 from .console import ConsoleError, SerialConsole
 from .db import Database, current_actor
@@ -1618,6 +1618,16 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
                                               str(body.get("eui64", "") or "*"))
         except (BorderRouterSetupError, ValueError) as exc:
             raise _border_router_error(exc)
+
+    @app.get("/api/border-router/names")
+    async def border_router_names():
+        """The border router's name registry (SRP): each name with its board, and the boards without one."""
+        try:
+            registry = await asyncio.to_thread(s.border_router.name_registry)
+        except BorderRouterSetupError as exc:
+            raise _border_router_error(exc)
+        devices = await asyncio.to_thread(s.inventory.devices)
+        return describe_registry(registry, devices)
 
     @app.post("/api/border-router/names/restart")
     async def border_router_restart_names():
