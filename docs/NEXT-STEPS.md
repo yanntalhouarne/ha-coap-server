@@ -10,7 +10,7 @@ Start here when you come back. To pick up with Claude, say: *"Resume from docs/N
 | Network | The border router is the Docker container `otbr` on the server, its transmit power kept at +8 dBm by the fleet manager. ha-coap-9 and -10 are in the bedroom, with a router dongle there. **Router changes jumped on Nov 30 and Dec 1** (17 and 23 a day, against 0 to 3 before; 26 to 30 dropouts a day), the days of the updates, the transmit power change and the name registry restart: the Network tab's changes now show per day whether it settles |
 | Server | The VM `hacoap` (LAN 192.168.50.178, ZeroTier 10.243.120.130) runs the fleet manager (always on, deployed from `fleet-manager`) and the border router. See `manager/README.md` → Running it on a server, and Reaching the server |
 | Home Assistant | The [HA CoAP integration](https://github.com/yanntalhouarne/ha-coap-integration): v2.6.0 is tagged (Needs attention, the fleet manager's alerts as Repairs, unknown readings, Battery voltage) |
-| `main` | Merged from `fleet-manager` on 2026-11-13 (4b6a857); `fleet-manager` has moved on a long way since: merge it by pull request when you're happy with it |
+| `main` | Merged from `fleet-manager` on 2026-11-13 (4b6a857); `fleet-manager` has moved on a long way since: a pull request merges it (Fleet manager 0.2.0) |
 
 ## Next, in order
 
@@ -35,7 +35,7 @@ Start here when you come back. To pick up with Claude, say: *"Resume from docs/N
 
 ## Housekeeping left
 
-- Old branches, all merged into `main` (or abandoned): `build-issue`, `mcu-boot-usb-dual-slots`, `mcu-mgr-udp-ota`, `pwm_integration`, `claude`, `updatehub` and `updatehub-2` (never merged). In the integration's repository: `branch`, `hacs-repo`, `main`, `new-setup`, `signed-temperature`, `v2`, `v2.1`, `zeroconf_discovery`.
+- This repository's old branches were deleted on 2026-12-01; the two never merged (`updatehub`, `updatehub-2`) are kept on the main PC as `archive/updatehub` and `archive/updatehub-2`. The integration's repository still has old ones: `branch`, `hacs-repo`, `main`, `new-setup`, `signed-temperature`, `v2`, `v2.1`, `zeroconf_discovery`.
 - The integration's tag `v2.1.2` was pushed by mistake (it's v2.1.1's commit): never publish it; delete it on GitHub (Tags).
 - The macOS run of the fleet manager's tests fails now and then: a flaky test, not found yet. Rerunning the job passes; CI shows a failing test's name as an annotation.
 
