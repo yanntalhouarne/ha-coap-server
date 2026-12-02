@@ -83,11 +83,19 @@ async def test_another_device_signs_in_first(services):
         right = await phone.post("/api/login", json={"password": PASSWORD}, headers=CHANGE)
         assert right.status_code == 200
         cookie = right.headers["set-cookie"].lower()
-        assert "httponly" in cookie and "samesite=strict" in cookie
+        # Lax: an app installed on a phone opens from the home screen as if from another site
+        assert "httponly" in cookie and "samesite=lax" in cookie and "max-age=2592000" in cookie
 
         assert (await phone.get("/api/devices")).status_code == 200
         assert (await phone.get("/api/status")).json()["access"] == "remote"
-        assert (await phone.get("/")).status_code == 200
+        page = await phone.get("/")
+        assert page.status_code == 200
+        renewed = page.headers["set-cookie"].lower()  # 30 days from its last use
+        assert "samesite=lax" in renewed and "max-age=2592000" in renewed
+        assert (await phone.get("/api/devices")).headers.get("set-cookie") is None  # only with the page
+        # Signed in already (a Strict cookie from before, not sent with the page): kept, as Lax
+        again = await phone.post("/api/login", json={"password": "anything"}, headers=CHANGE)
+        assert again.json() == {"signed_in": True} and "samesite=lax" in again.headers["set-cookie"].lower()
         # Changes still need the header (against other websites)
         assert (await phone.post("/api/discover")).status_code == 403
         # Never from another device: turning it off, the networks, the password, and stopping the app.

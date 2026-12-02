@@ -283,6 +283,14 @@ def _ha_link_allows(method, path):
     return any(method in methods and pattern.match(path) for methods, pattern in HA_LINK_ALLOWED)
 
 
+def _session_cookie(response, token):
+    """The session's cookie. Lax, not Strict: an app installed on a phone opens from the home
+    screen as if from another site, and a Strict cookie wouldn't come with that first page (the
+    sign-in page each time). Other sites still can't change anything: every change needs the
+    X-HACoap header, which they can't add."""
+    response.set_cookie(remote.COOKIE, token, max_age=remote.SESSION_DAYS * DAY_S, httponly=True, samesite="lax")
+
+
 def _link_key(request):
     return request.headers.get(remote.KEY_HEADER) or request.query_params.get("key")
 
@@ -375,6 +383,9 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
             response = await call_next(request)
         finally:
             current_actor.reset(token)
+        if access == "remote" and path == "/" and response.status_code == 200:
+            # 30 days after its last use, as the server counts them (not after signing in)
+            _session_cookie(response, request.cookies.get(remote.COOKIE))
         if request.url.path.startswith(("/static/", "/v/")):
             # The browser checks with the app each time (a 304 when unchanged), so a new
             # version's page is never run with an older cached script.
@@ -1923,14 +1934,19 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
     @app.post("/api/login")
     async def login(request: Request, body: dict):
         if request.state.access != "sign-in":
-            return {"signed_in": True}
+            # Signed in already (its cookie came with this request, but not with the page's: one
+            # from before it was Lax, on an app opened from the home screen): kept, as Lax now
+            response = JSONResponse({"signed_in": True})
+            if request.state.access == "remote":
+                _session_cookie(response, request.cookies.get(remote.COOKIE))
+            return response
         try:
             token = await asyncio.to_thread(s.remote.sign_in, request.client.host, str(body.get("password", "")),
                                             request.headers.get("user-agent", ""))
         except remote.RemoteError as exc:
             raise HTTPException(status_code=401, detail=str(exc))
         response = JSONResponse({"signed_in": True})
-        response.set_cookie(remote.COOKIE, token, max_age=remote.SESSION_DAYS * DAY_S, httponly=True, samesite="strict")
+        _session_cookie(response, token)
         return response
 
     @app.post("/api/logout")

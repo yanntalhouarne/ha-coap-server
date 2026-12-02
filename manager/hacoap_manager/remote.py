@@ -3,7 +3,7 @@
 The main server only listens on 127.0.0.1: this computer, and SSH tunnels to it, need no
 password. With other devices allowed, the app also listens on this computer's own addresses
 in the networks chosen (the home network, ZeroTier...), and a device there must sign in with
-the password first. Its session is a random token in a cookie (HttpOnly, SameSite=Strict),
+the password first. Its session is a random token in a cookie (HttpOnly, SameSite=Lax: see app._session_cookie),
 kept here only as a hash, and ends after 30 days without use or when signed out.
 
 Dashboard links open the app without the password, for a page that shows it in a frame (Home
