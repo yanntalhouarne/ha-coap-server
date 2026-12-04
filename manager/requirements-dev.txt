@@ -2,6 +2,7 @@
 -r requirements.txt
 pytest~=9.1
 pytest-asyncio~=1.4
+pytest-xdist~=3.8      # the tests in parallel: python -m pytest -n 8 (1.5 min instead of 5)
 pytest-github-actions-annotate-failures~=0.4  # in CI: each failing test as an annotation
 httpx~=0.28
 pyinstaller~=6.22

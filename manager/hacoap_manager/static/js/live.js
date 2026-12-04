@@ -1,13 +1,13 @@
 // Live events from the app, the status bar, and the app's status.
 
 import { refreshGrafanaCards } from './grafana.js';
-import { api, notify, state, withKey } from './core.js';
+import { api, h, linkMode, notify, state, withKey } from './core.js';
 import { currentRoute } from './tabs.js';
 import { loadAlerts, loadDashboard, onAlert } from './dashboard.js';
-import { loadDevices, removing, renderDevices } from './devices.js';
+import { loadDevices, removing, renderDevices, renderUpdateBadges } from './devices.js';
 import { pulse } from './motion.js';
 import { loadHistory, loadJobs, renderJobs } from './updates.js';
-import { loadNetwork, net, pulseBoard, showNodeDetails } from './network.js';
+import { loadNetwork, net, onUpdateStates, pulseBoard, showNodeDetails } from './network.js';
 import { trafficPulse, updateTraffic } from './netlive.js';
 import { onlineLine, trafficLine } from './netplus.js';
 import { loadWallSoon } from './pages.js';
@@ -16,20 +16,21 @@ import { onConsoleLine, onConsoleState } from './console.js';
 import { renderDevicePhoto, renderDeviceStatus, updateDeviceControls } from './device.js';
 import { refreshSimple } from './simple.js';
 import { borderRouterChanged } from './borderrouter.js';
+import { loadNewBuild, renderNewBuild } from './newbuild.js';
 
 // ------------------------------------------------------------------ live events
 
 export function connectEvents(delay = 1000) {
   const indicator = document.getElementById('connection');
   // wss from the secure address (a page over HTTPS may not open a plain ws one)
-  const socket = new WebSocket(withKey(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/events`));
+  const socket = new WebSocket(withKey(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/events?v=${PAGE_VERSION}`));
   socket.addEventListener('open', () => {
     indicator.className = 'live';
     indicator.title = 'Connected to the app';
     document.getElementById('connection-text').textContent = 'live';
     delay = 1000;
     loadDevices().catch(() => {});
-    loadJobs().catch(() => {});
+    loadJobs().then(() => { renderUpdateBadges(); onUpdateStates(); }, () => {});
     loadStatus().catch(() => {});
     loadAlerts().catch(() => {});
     api('GET', '/api/setup').then((setup) => { state.setup = setup.current; renderActivity(); }, () => {});
@@ -76,6 +77,7 @@ export function connectEvents(delay = 1000) {
       onBuildLog(event);
     } else if (event.type === 'build') {
       onBuild(event);
+      if (event.build.result === 'done' && state.build?.result !== 'done') loadNewBuild(true).catch(() => {});  // a new image: its notice
       state.build = event.build;
       renderActivity();
     } else if (event.type === 'traffic') {
@@ -87,8 +89,12 @@ export function connectEvents(delay = 1000) {
       state.jobs.set(event.job.id, event.job);
       renderJobs();
       renderActivity();
+      renderUpdateBadges();  // the boards' rows and cards: updating, restarting...
+      onUpdateStates();      // the network map: a board that starts or stops updating, or restarts
+      renderNewBuild();      // its button, not while an update runs
       if (finished) {
-        loadHistory().catch(() => {});
+        loadNewBuild(true).catch(() => {});  // the boards it updated aren't behind any more
+        if (!linkMode()) loadHistory().catch(() => {});  // a dashboard link may not read the history
         notify(`Update ${event.job.state}`, event.job.state === 'done' ? 'success' : 'warning');
       }
     }
@@ -119,9 +125,12 @@ export function renderActivity() {
   if (job && job.state === 'paused') {
     text = 'update paused: check the first device';
   } else if (job) {
-    const target = job.targets.find((t) => t.status === 'running');
+    // Two at once while one restarts into the new image: the newest is the one shown
+    const running = job.targets.filter((t) => t.status === 'running');
+    const target = running[running.length - 1];
     const done = job.targets.filter((t) => !['queued', 'running'].includes(t.status)).length;
-    text = `updating ${done + 1}/${job.targets.length}` + (target ? ` · ${target.label} · ${target.step}` : '') +
+    text = `updating ${done + Math.max(running.length, 1)}/${job.targets.length}` + (target ? ` · ${target.label} · ${target.step}` : '') +
+      (running.length > 1 ? ` · ${running[0].label} restarting` : '') +
       (target && target.step === 'uploading' ? ` ${Math.round(target.progress * 100)}%` : '') +
       (target && target.waiting_until ? ' · no answer, waiting' : '');
   } else if (state.build && state.build.result === 'running') {
@@ -143,6 +152,7 @@ export function renderClock() {
 
 export async function loadStatus() {
   state.status = await api('GET', '/api/status', undefined, { quiet: true });
+  newCode(state.status.code);
   document.getElementById('demo-banner').classList.toggle('d-none', !state.status.demo);
   document.getElementById('sign-out').classList.toggle('d-none', state.status.access !== 'remote');
   // Grafana, served by the app under /grafana/ while it answers on this computer
@@ -153,4 +163,27 @@ export async function loadStatus() {
   document.documentElement.classList.toggle('link-view', Boolean(state.status.view_only));
   document.title = state.status.demo ? 'Demo · HA-CoAP Fleet Manager' : 'HA-CoAP Fleet Manager';
   return state.status;
+}
+
+// ------------------------------------------------------------------ new code after a deploy
+
+// The app restarted with other code for the page (a deploy): this page loads again, at once when
+// nothing is being typed or open in a dialog; otherwise a bar says so, with Reload. A page left
+// open (in Home Assistant, on a wall tablet) would otherwise run the old code for days. The page's
+// own version is in its scripts' address (/v/<version>/js/...), the app's in its status.
+const PAGE_VERSION = (import.meta.url.match(/\/v\/([^/]+)\//) || [])[1] || '';
+
+function busyTyping() {
+  const el = document.activeElement;
+  const typing = el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
+  return typing || Boolean(document.querySelector('.modal.show'));
+}
+
+function newCode(code) {
+  if (!code || !PAGE_VERSION || code === PAGE_VERSION) return;
+  if (!busyTyping()) { location.reload(); return; }
+  if (document.getElementById('app-updated')) return;
+  document.body.append(h('div', { id: 'app-updated', class: 'app-updated', role: 'status' },
+    'The app was updated.',
+    h('button', { class: 'btn btn-sm btn-primary', type: 'button', onclick: () => location.reload() }, 'Reload')));
 }

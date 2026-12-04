@@ -252,12 +252,17 @@ LINK_ALLOWED = [
     (("POST",), re.compile(r"^/api/devices/[^/]+/(pump|ping|tank/refilled)$")),
     (("GET", "HEAD"), re.compile(r"^/api/devices/[^/]+/care$")),
     (("GET", "HEAD"), re.compile(r"^/api/(weather|devices/[^/]+/weather)$")),  # (where the plants are left out)
+    (("GET", "HEAD"), re.compile(r"^/api/firmware/newest$")),  # the notice of a newer build
+    # Updating the boards behind to the image the fleet should run, with the default options (never
+    # another image, never other options), and cancelling it: not from a view-only link
+    (("POST",), re.compile(r"^/api/firmware/update-all$")),
+    (("POST",), re.compile(r"^/api/updates/[^/]+/cancel$")),
     (("POST",), re.compile(r"^/api/care/\d+/done$")),  # a care task done (adding or removing them: the full app)
     (("POST",), re.compile(r"^/api/network/refresh$")),  # reading the network again (it changes nothing)
     (("POST",), re.compile(r"^/api/alerts/(dismiss|\d+/dismiss)$")),
     (("PATCH",), re.compile(r"^/api/devices/[^/]+$")),  # its plant's name only (edit_device)
 ]
-LINK_EVENTS = {"device", "devices", "alert", "alerts", "network", "traffic"}  # what its page is told live
+LINK_EVENTS = {"device", "devices", "alert", "alerts", "network", "traffic", "job"}  # what its page is told live
 # What a view-only link may still ask with a POST: it only looks
 VIEW_ONLY_POSTS = {"/api/network/refresh"}
 LINK_NETWORK_GAP_S = 60  # from a link, a network reading this soon after the last one is that one
@@ -404,6 +409,7 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
     async def status(request: Request):
         return {
             "version": __version__,
+            "code": static_version(),  # the page's code (its /v/<version>/): a page with another loads again
             "demo": s.demo,
             "access": request.state.access,  # "remote" on another device (signed in)
             "view_only": request.state.view_only,  # a view-only dashboard link
@@ -791,6 +797,29 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
     @app.get("/api/dashboard")
     async def dashboard():
         return await asyncio.to_thread(fleet.dashboard, s.db, s.inventory, s.network.last(), s.weather)
+
+    @app.get("/api/firmware/newest")
+    async def newest_firmware():
+        """The newest build, and the boards not running it yet (null when every board runs it):
+        the dashboard's and the Devices view's notice, with its Update button."""
+        return await asyncio.to_thread(fleet.newest_build, s.db, s.inventory.devices())
+
+    @app.post("/api/firmware/update-all")
+    async def update_all_firmware(body: dict = None):
+        """Updates the boards not running the image the fleet should run (fleet_image) to it, with
+        the default options: one after the other, stopping at the first failure, low batteries
+        skipped, a test the bootloader takes back if it fails. 'image_hash', when given, must be
+        that image (what the page showed, not a newer build since). A dashboard link may ask this,
+        not for another image or other options."""
+        newest = await asyncio.to_thread(fleet.newest_build, s.db, s.inventory.devices())
+        if newest is None:
+            raise _bad_request("Every board runs the newest firmware already")
+        wanted = str((body or {}).get("image_hash", "") or "")
+        if wanted and wanted != newest["image_hash"]:
+            raise HTTPException(409, f"The firmware to update to is now {newest['version']}: look again")
+        return await start_update({"image_hash": newest["image_hash"],
+                                   "targets": [{"device_id": b["device_id"]} for b in newest["boards"]],
+                                   "stop_on_failure": True, "staged": False, "ignore_battery": False, "permanent": False})
 
     @app.get("/api/wall")
     async def wall():
@@ -1259,8 +1288,10 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
 
     @app.get("/api/ha/firmware")
     async def ha_firmware():
-        """The release image, and what each board runs (with its last update's state)."""
-        release = s.db.release_image()
+        """The image the fleet should run ('release': the release image when one is marked, otherwise
+        the newest battery build: what HA offers to install), and what each board runs (with its last
+        update's state)."""
+        release = await asyncio.to_thread(fleet.fleet_image, s.db)
         commits = {i["hash"]: i["git_commit"] for i in s.db.images()}
         return {
             "release": {"hash": release["hash"], "version": release["version"], "git_commit": release["git_commit"],
@@ -1314,15 +1345,16 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
 
     @app.post("/api/ha/update")
     async def ha_update(body: dict):
-        """Updates one board to the release image (as the Updates tab does, one board). Its
-        signature isn't checked against this computer's key: the release is the image chosen
-        for the fleet (a board whose bootloader refuses it stays on the image it runs)."""
+        """Updates one board to the image the fleet should run (the release image, otherwise the
+        newest battery build), as the Updates tab does, one board. Its signature isn't checked
+        against this computer's key: it's the image chosen for the fleet (a board whose bootloader
+        refuses it stays on the image it runs)."""
         device_id = str(body.get("device_id", ""))
         if s.db.device(device_id) is None:
             raise HTTPException(404, "Unknown device")
-        release = s.db.release_image()
+        release = await asyncio.to_thread(fleet.fleet_image, s.db)
         if release is None:
-            raise _bad_request("No release image: choose one in the fleet manager's Images")
+            raise _bad_request("No firmware to update to: build one, or choose a release image in the fleet manager's Images")
         return await start_update({"image_hash": release["hash"], "targets": [{"device_id": device_id}],
                                    "allow_unverified": True})
 
@@ -2109,6 +2141,12 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
             return
         token = websocket.cookies.get(remote.COOKIE)
         await websocket.accept()
+        if access == "link":
+            # Which page code a dashboard link runs (a page left open in Home Assistant, say)
+            page, now = websocket.query_params.get("v") or "older than Dec 4", static_version()
+            link = s.remote.link(key, websocket.client.host) or {}
+            log.info("live events: link %r from %s, page %s%s", link.get("name", "?"), websocket.client.host, page,
+                     "" if page == now else f" (the app's is {now}: it reloads)")
         with s.events.subscribe() as queue:
             try:
                 while True:

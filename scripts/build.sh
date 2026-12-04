@@ -60,9 +60,12 @@ else
 fi
 
 # Reproducible: the compiler's __DATE__ and __TIME__ (in OpenThread's version string) are the
-# commit's, not the clock's, so the same sources and settings always make the same image
+# firmware's last commit's, not the clock's, so the same sources and settings always make the
+# same image. The firmware's own last commit (as in application/CMakeLists.txt, FIRMWARE_PATHS):
+# a commit to the fleet manager alone doesn't change the image.
+FIRMWARE_PATHS=(application ":(exclude)application/tests" scripts/build.sh scripts/build.ps1)
 if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
-    if SOURCE_DATE_EPOCH="$(git -C "$REPO" log -1 --format=%ct 2>/dev/null)" && [ -n "$SOURCE_DATE_EPOCH" ]; then
+    if SOURCE_DATE_EPOCH="$(git -C "$REPO" log -1 --format=%ct -- "${FIRMWARE_PATHS[@]}" 2>/dev/null)" && [ -n "$SOURCE_DATE_EPOCH" ]; then
         export SOURCE_DATE_EPOCH
     else
         unset SOURCE_DATE_EPOCH

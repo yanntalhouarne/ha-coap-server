@@ -21,8 +21,14 @@ endif()
 
 # Firmware version, from the VERSION file (Zephyr's format), into the MCUboot image header:
 # what mcumgr's image list and the fleet manager show. VERSION_TWEAK is the build number. The
-# patch level is the number of commits (git rev-list --count HEAD), so every commit has its own
-# version, the same wherever it's built (VERSION's PATCHLEVEL without git).
+# patch level is the number of commits up to the firmware's own last commit: the last one that
+# changed what goes into the image (FIRMWARE_PATHS: this folder but its unit tests, and the build
+# scripts). A commit to the fleet manager alone makes no new version. The count keeps going up
+# (a later firmware commit has more commits before it), and it's the same wherever it's built
+# (VERSION's PATCHLEVEL without git). The same paths in scripts/generate_version.cmake (the
+# commit's ID), scripts/build.sh and build.ps1 (the build's timestamp), and the fleet manager's
+# builds.py (FIRMWARE_PATHS: whether anything changed since a build).
+set(FIRMWARE_PATHS application ":(exclude)application/tests" scripts/build.sh scripts/build.ps1)
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/VERSION version_file)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/VERSION)
 foreach(field VERSION_MAJOR VERSION_MINOR PATCHLEVEL VERSION_TWEAK)
@@ -31,7 +37,12 @@ foreach(field VERSION_MAJOR VERSION_MINOR PATCHLEVEL VERSION_TWEAK)
     endif()
     set(${field} ${CMAKE_MATCH_1})
 endforeach()
-execute_process(COMMAND git rev-list --count HEAD WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+execute_process(COMMAND git log -1 --format=%H -- ${FIRMWARE_PATHS} WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/..
+    OUTPUT_VARIABLE firmware_commit OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(NOT firmware_commit)
+    set(firmware_commit HEAD)
+endif()
+execute_process(COMMAND git rev-list --count ${firmware_commit} WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     OUTPUT_VARIABLE commit_count OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE git_result)
 if(git_result EQUAL 0 AND commit_count MATCHES "^[0-9]+$" AND commit_count LESS 65536)
     set(PATCHLEVEL ${commit_count})

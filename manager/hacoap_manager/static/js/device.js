@@ -3,7 +3,8 @@
 import { ago, api, busy, h, notify, onUsb, pct, photoUrl, powerText, shortHash, state, svg, when, withKey } from './core.js';
 import { daysText, renderDeviceDrain } from './dashboard.js';
 import { detailsTable, waterIn } from './network.js';
-import { bootKeyBadge, deviceName, devicePath, deviceTags, otherName, pingDevice, refreshDevice, removeDevice, runDoctor, showSlots, soilGauge } from './devices.js';
+import { bootKeyBadge, deviceName, devicePath, deviceTags, otherName, pingDevice, refreshDevice, removeDevice, runDoctor, showSlots, soilGauge,
+  updateBadge } from './devices.js';
 import { lineChart } from './charts.js';
 import { prepareUpdate, statusClass } from './updates.js';
 import { renderBoardSettings, renderDeviceHealth } from './board.js';
@@ -136,7 +137,8 @@ export function renderDeviceStatus(device) {
   grafana.classList.toggle('d-none', !(state.status && state.status.grafana));
   grafana.href = `/grafana/d/hacoap-fleet/ha-coap-fleet?var-board=${encodeURIComponent(deviceName(device))}`;
   document.getElementById('device-title').replaceChildren(deviceName(device),
-    otherName(device) ? h('small', { class: 'device-title-board' }, otherName(device)) : '');
+    otherName(device) ? h('small', { class: 'device-title-board' }, otherName(device)) : '',
+    updateBadge(device.device_id, ' device-title-update'));  // in an update: queued, updating 42 %, restarting...
   document.getElementById('device-badges').replaceChildren(
     h('span', { class: `online-dot ${device.online ? 'on' : 'off'}` }), device.online ? 'online' : 'offline',
     ...deviceTags(device).map((t) => h('span', { class: 'tag ms-2' }, t)));

@@ -154,6 +154,22 @@ async def test_low_battery_devices_are_skipped(client, services, start_sim):
 
 # ---------------------------------------------------------------- water, alerts
 
+async def test_new_firmware_is_an_alert_until_every_board_runs_it(client, services):
+    services.db.upsert_device("aa", name="basil", address="fd00::a", image_hash=OLD_HASH, image_version="1.0.0",
+                              soil_moisture=50, battery=80, last_seen=time.time())
+    assert services.alerts.scan() == []                                    # no build yet
+    services.images.add(NEW_IMAGE, "app_update.bin")
+    build = services.db.add_build("Production", "battery", {})
+    services.db.update_build(build, result="done", image_hash=NEW_HASH, finished=time.time())
+    new = services.alerts.scan()
+    assert [(a["kind"], a["device_id"]) for a in new] == [("firmware", "")]
+    assert "the newest build" in new[0]["message"] and services.db.image(NEW_HASH)["version"] in new[0]["message"]
+    assert services.alerts.scan() == []                                    # raised once
+    services.db.upsert_device("aa", image_hash=NEW_HASH, image_version=services.db.image(NEW_HASH)["version"])
+    services.alerts.scan()
+    assert (await client.get("/api/alerts")).json()["open"] == []          # every board runs it: cleared
+
+
 async def test_needs_water_and_alerts(client, services):
     services.db.upsert_device("aa", name="basil", soil_moisture=18, battery=80, last_seen=time.time())
     device = (await client.get("/api/devices")).json()[0]

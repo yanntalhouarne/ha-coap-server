@@ -2,7 +2,7 @@
 
 A cross-platform application (Windows, Linux, macOS) to manage, maintain and update the firmware on a fleet of ha-coap devices: find them, commission new ones, configure them, build firmware and update it over USB or over the air.
 
-Status (2026-11-13): **every phase is built** in `manager/` (see `manager/README.md`, and `manager/CHANGELOG.md` for everything added along the way). Since November 2026 it runs on a server with the real boards and the border router, and Home Assistant's integration uses it. Where things stand overall, and what to do next: `docs/NEXT-STEPS.md`. This plan is kept as it was written; the decisions below were the first ones (it runs on a server now, with sign-in for other devices and links for dashboards). Decisions so far:
+Status (2026-12-04): **every phase is built** in `manager/`, and version 0.2.0 was released on 2026-12-01 (see `manager/README.md`, and `manager/CHANGELOG.md` for everything added along the way). Since November 2026 it runs on a server with the real boards and the border router, and Home Assistant's integration uses it. Where things stand overall, and what to do next: `docs/NEXT-STEPS.md`. This plan is kept as it was written; the decisions below were the first ones. Since then: it runs always on a server (remote access was built after all: sign-in for other devices, HTTPS and an installable app for phones, links for dashboards and for Home Assistant's integration); the border router moved into Docker on that server, managed from the app; and Prometheus with Grafana keep months of history (`monitoring/`). Decisions so far:
 - **Form:** a local web app (Python backend, browser UI), packaged as one download per OS.
 - **Where it runs:** on your PC when you need it, listening only on that computer (no login needed). Remote access: not for now (decided 2026-10-25), maybe later.
 - **Settings:** build-time (Kconfig) and runtime (changed on a running device, no reflash).
@@ -78,7 +78,7 @@ Each phase ends with a working, tested app. Tests run in CI on Linux, macOS and 
 
 | Phase | Delivers | State |
 |---|---|---|
-| **0. Foundations** | New `manager/` app skeleton, simulated device, CI packaging into executables for the 3 OSes, firmware version numbers | Done. Firmware version numbers: in the image header from `application/VERSION` (build only); in `info`, a firmware change, still to do |
+| **0. Foundations** | New `manager/` app skeleton, simulated device, CI packaging into executables for the 3 OSes, firmware version numbers | Done. Firmware version numbers: in the image header (`application/VERSION`'s major and minor, the firmware's own commit count as the patch level since December 2026) and in the boards' SRP TXT record (`ver`); `info` keeps the commit |
 | **1. Inventory** | Discovery, inventory, live status (version, battery, sensors, online), device pages | Done |
 | **2. Updates** | USB and over-the-air updates through smpclient, an image library, test, verify, confirm, staged rollout, history. Replaces `firmware-updater/` (removed 2026-11-13) | Done, and updating the real boards over the air since November 2026 (USB not tried yet) |
 | **3. Runtime settings** | Firmware settings and the `hacoap` mcumgr group. Settings pages for one device or the fleet | Done (2026-10-29): sampling period, pump run time, poll period and soil calibration, in the group's commands 0 (settings) and 1 (sample now); a device's page, and several boards at once. Used on the real boards |
@@ -113,7 +113,7 @@ Also added (2026-10-25 and 26):
 - a redesigned **network map** (hop rings, photo avatars with soil gauges, hover tracing, a sliding details panel) and **floor plan** (photo pins, drag-on list, banded heatmap), icons throughout, and 7-day charts in the dashboard's tiles; then (2026-10-29) the Network page redesigned: figures, a node list, the backbone-only map, a tree view, and a floor plan tinted to the theme
 - a **simulated fleet** (`simdevice --count N`) with a simulated border router, to try all of it without boards
 
-**What the first hardware test should check** (phases 1–2): Find devices lists every board; status refreshes; Firmware slots answers; an over-the-air update of one board goes through upload, reset, return and confirm; a USB update of one board does too (the USB path has no simulated test); flashing a board over SWD with **Keep its network** brings it back on the network (no real J-Link test yet either). Also note how long an over-the-air upload takes.
+**What the first hardware test should check** (phases 1–2): Find devices lists every board; status refreshes; Firmware slots answers; an over-the-air update of one board goes through upload, reset, return and confirm; a USB update of one board does too (the USB path has no simulated test); flashing a board over SWD with **Keep its network** brings it back on the network (no real J-Link test yet either). Also note how long an over-the-air upload takes. *Checked in November 2026 on nine boards, except the USB update and the app's SWD flashing (the boards were flashed with `scripts/flash-swd.ps1`). An over-the-air update takes about 3 min 40 s per board on a good link (December 2026).*
 
 ## Open questions
 
@@ -125,4 +125,4 @@ Also added (2026-10-25 and 26):
   ```
   If the REST API only listens on the border router itself, it needs `--rest-listen-address` (`otbr-agent` option) set to its LAN address. If the endpoints are missing, the fallbacks are updating ot-br-posix, or the app showing the `ot-ctl` commands to run.
 - **EUI-64 or wildcard joiner.** Adding each board's own EUI-64 to the border router, rather than `*`, means only that board can join with its PSKd. That needs the EUI-64 from the board over USB (firmware change 3), which is the plan.
-- **Hardware testing.** *Since November 2026 the boards run this firmware.* Every phase that changes firmware needs a board to confirm it. The current pull request (#6) should be tested and merged first, so the fleet manager starts from firmware known to work.
+- **Hardware testing.** *Answered: since November 2026 the boards run this firmware, and pull request #6 was replaced by the `fleet-manager` branch's, merged into `main` (2026-11-13, then 0.2.0 and #10 in December).* Every phase that changes firmware needs a board to confirm it.

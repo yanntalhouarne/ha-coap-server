@@ -54,13 +54,15 @@ GROUPS = (
     ("restart", "A board crashed or was restarted by its watchdog", ("restart",), False),
     ("sensor", "A sensor that doesn't measure, a board that stopped sampling", ("sensor", "sampling"), False),
     ("backup", "The daily backup couldn't be copied", ("backup",), False),
+    ("firmware", "New firmware some boards don't run yet", ("firmware",), False),
 )
 DEFAULT_GROUPS = [g for g, _, _, on in GROUPS if on]
 GROUP_OF = {kind: g for g, _, kinds, _ in GROUPS for kind in kinds}
 SERVICES = {"apple": "Apple", "googleapis": "Google", "mozilla": "Mozilla", "windows": "Microsoft"}
 TITLES = {"dry": "Needs water", "tank": "Water tank", "battery": "Low battery", "offline": "Not answering",
           "update": "Update failed", "network": "Network", "border-router": "Border router",
-          "restart": "Board restarted", "sensor": "Sensor", "sampling": "Not sampling", "backup": "Backup"}
+          "restart": "Board restarted", "sensor": "Sensor", "sampling": "Not sampling", "backup": "Backup",
+          "firmware": "New firmware"}
 
 
 class PushError(Exception):

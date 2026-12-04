@@ -343,13 +343,13 @@ What they need:
 - **Tests:** `scripts/tests/test-scripts.sh` runs them against a fake `mcumgr`. CI runs it on all three systems.
 
 ### Versions
-Each image carries a version in its MCUboot header: `VERSION_MAJOR` and `VERSION_MINOR` from `application/VERSION` (Zephyr's format), and as the patch level the number of commits (`git rev-list --count HEAD`; `PATCHLEVEL` without git), so every commit has its own version, the same wherever it's built (`Image version: 1.0.290+0`). `mcumgr image list` and the fleet manager show it. Raise `VERSION_MINOR` or `VERSION_MAJOR` for a bigger change. It's informational: MCUboot doesn't refuse older versions here, so a downgrade still works. The git commit stays in `info`, as before.
+Each image carries a version in its MCUboot header: `VERSION_MAJOR` and `VERSION_MINOR` from `application/VERSION` (Zephyr's format), and as the patch level the number of commits up to the firmware's own last commit: the last one that changed what goes into the image (`application/` but its unit tests, and `scripts/build.sh` / `build.ps1`; `PATCHLEVEL` without git). So each firmware change has its own version, the same wherever it's built (`Image version: 1.1.345+0`), and a commit to the fleet manager alone makes no new one: the commit ID in `info` (and the SRP TXT record `fw`) and the build's timestamp come from that commit too, and the fleet manager's **Build** says there's nothing new to build. The count keeps going up: a later firmware commit has more commits before it. Until December 2026 it was the whole repository's count, which made a new version at every commit (1.0.344 was the last of those); `VERSION_MINOR` went to 1 with the change, so 1.1.x follows 1.0.x. `mcumgr image list` and the fleet manager show it. Raise `VERSION_MINOR` or `VERSION_MAJOR` for a bigger change. It's informational: MCUboot doesn't refuse older versions here, so a downgrade still works.
 
 ### Keeping updates compatible
 - MCUboot itself can't be updated with mcumgr. A new application image must fit the bootloader already on the boards: sign it with the same key, keep the same partition layout, and don't change MCUboot's size or the partition settings.
 - An image signed with a different key uploads without error, but MCUboot refuses to boot it and keeps running the old image. To change keys, reflash over SWD (see [Moving existing boards to your own key](#-flashing-over-swd)).
 - An update only works over the air if the image running on the device includes mcumgr over UDP. All variants of this firmware do.
-- **Speed over the air:** the first mcumgr command can take up to one poll period (3 s) to reach the device. From then on, the device polls every 100 ms until 30 s after the last command, so the long poll period doesn't slow uploads down. Images built before this change don't do that, so the update that replaces them is slower.
+- **Speed over the air:** the first mcumgr command can take up to one poll period (3 s) to reach the device. From then on, the device polls every 100 ms until 30 s after the last command, so the long poll period doesn't slow uploads down. Images built before this change don't do that, so the update that replaces them is slower. On the boards in December 2026, through the fleet manager: the 417 KB image uploads in about 2 min 20 s (1.2 KB chunks, about 0.4 s each) on a good link, then MCUboot's swap and the restart take about 70 s; a weak link that loses chunks takes longer (6½ minutes on the weakest board). A shorter `CONFIG_HACOAP_MCUMGR_POLL_PERIOD_MS` (20 ms) would save about 15 s per board: only the first radio frame of each chunk waits for a poll.
 
 ## 🔒 Security
 
@@ -380,7 +380,8 @@ Older versions of this repository had a Thread network key and network name in `
 | `scripts/` | Setup, key generation, build, SWD flashing and firmware update scripts, and the fleet manager's server setup (`install-server.sh`, `connect-to-server`; see its README) |
 | `manager/` | The fleet manager app (inventory, updates, builds, network map, plants; see its README) |
 | `monitoring/` | Prometheus and Grafana for the fleet manager's numbers: install script, dashboard, nightly backup (see its README) |
-| `docs/` | Schematic, code and power reviews (PDF), the fleet manager plan, and where things stand (`NEXT-STEPS.md`) |
+| `docs/` | Where things stand and what's next (`NEXT-STEPS.md`), the schematic, code and power reviews (PDF, October 2026), the fleet manager plan, and the logo (`branding/`) |
+| `HA-CoAP System Map.html` | The whole setup on one page: the boards, the border router, the server, Home Assistant, the backups, and how an update travels |
 | `external/` | The SDK, fetched by the setup script (not in git) |
 
 ### Source layout

@@ -1,4 +1,7 @@
-"""Firmware updates: upload, trial boot, check, confirm, one device after the other.
+"""Firmware updates: upload, trial boot, check, confirm, one device after the other, except that
+the next device starts while one restarts into the new image (once a first device came back
+with it, and not for a permanent update): seeing it back and confirming it overlaps the next
+upload. A failure there stops the devices not started yet (stop_on_failure), not the one updating.
 
 Each device goes through:
   1. connect, read its slots (already running this image: nothing to do). A board that doesn't
@@ -13,15 +16,17 @@ A device whose battery was last read under the limit (settings.min_battery_for_u
 skipped over the air, unless it's on USB power: a flat battery mid-update leaves it running the old image, but costs
 a battery change. An update job stops at the first failure unless asked to go on, so a bad
 image reaches one device, not the whole fleet. A staged job also pauses after the first device, until
-asked to continue. Cancelling skips the devices not started yet; the one in progress
-finishes, so it's never left half-way.
+asked to continue. Cancelling skips the devices not started yet, and stops the one in progress
+while it's still connecting or uploading (at its next chunk: it runs its firmware as before, the
+partial image unused); once it's restarting into the new image, it finishes, so it's never left
+half-way.
 """
 
 import asyncio
 import logging
 import time
 import uuid
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 
 from .fleet import ON_USB
 from .mcumgr import DeviceLink, McumgrError
@@ -35,6 +40,16 @@ SILENT_POLL_S = 2      # how often the wait looks whether the board was heard (a
 
 class UpdateError(Exception):
     pass
+
+
+class Cancelled(UpdateError):
+    """The update was cancelled before the board's restart: it still runs its previous firmware."""
+
+
+@dataclass
+class Restarted:
+    """A device reset into the new image: what's left is to see it back, and confirm it."""
+    old_hash: str
 
 
 @dataclass
@@ -161,8 +176,9 @@ class UpdateManager:
         self.events.publish("job", job=job.as_dict())
 
     async def _run(self, job, data):
-        failed = False
+        finishing = []  # devices restarting into the new image while the next one updates
         for target in job.targets:
+            failed = any(t.status == "failed" for t in job.targets)
             if job.cancel_requested:
                 target.status, target.message = "cancelled", "Cancelled before it started"
             elif failed and job.stop_on_failure:
@@ -172,17 +188,25 @@ class UpdateManager:
                     f"Skipped: battery at {low} %, under {self.settings.min_battery_for_update} %. Replace or "
                     "charge it, or start the update with \"update low batteries too\"")
             else:
-                await self._update_target(job, target, data)
-                failed = failed or target.status == "failed"
-            if target.status in ("cancelled", "skipped"):
+                # The next device starts while this one restarts, once a device runs the image:
+                # the first is seen back before any other starts, so a bad image stops at it. Not
+                # for a permanent update, which nothing could take back.
+                proven = any(t.status in ("updated", "already-current") for t in job.targets)
+                task = await self._update_target(job, target, data, overlap=proven and not job.permanent)
+                if task is not None:
+                    finishing.append(task)
+            if target.status in ("cancelled", "skipped") and target.started is None:  # never started (those that did: recorded)
                 self._record(job, target)
             self._publish(job)
+            failed = any(t.status == "failed" for t in job.targets)
             if job.staged and target is job.targets[0] and not failed and not job.cancel_requested:
                 job.state = "paused"  # check the first device, then continue
                 self._publish(job)
                 await job.resume.wait()
                 job.state = "running"
                 self._publish(job)
+        await asyncio.gather(*finishing)
+        failed = any(t.status == "failed" for t in job.targets)
         job.state = "cancelled" if job.cancel_requested else ("failed" if failed else "done")
         self._publish(job)
 
@@ -206,16 +230,43 @@ class UpdateManager:
         target.step = step
         self._publish(job)
 
-    async def _update_target(self, job, target, data):
+    async def _update_target(self, job, target, data, overlap=False):
+        """Updates one device. With 'overlap', returns once it's reset into the new image: a task
+        sees it back and confirms it (or None when it's already over)."""
         target.status = "running"
         target.started = time.time()
         try:
-            target.status, target.message = await self._update_when_heard(job, target, data)
-        except (McumgrError, UpdateError, OSError) as exc:
-            target.status, target.message, target.failed_at = "failed", str(exc), target.step
-        except Exception as exc:  # noqa: BLE001 - reported, and the next device can go on
-            log.exception("update of %s", target.label)
-            target.status, target.message, target.failed_at = "failed", f"Unexpected error: {exc}", target.step
+            result = await self._update_when_heard(job, target, data)
+        except Exception as exc:  # noqa: BLE001 - reported (_failed), and the next device can go on
+            self._failed(target, exc)
+        else:
+            if isinstance(result, Restarted):
+                finishing = self._finish_target(job, target, result.old_hash)
+                if overlap:
+                    return asyncio.create_task(finishing)
+                await finishing
+                return None
+            target.status, target.message = result
+        await self._target_done(job, target)
+        return None
+
+    async def _finish_target(self, job, target, old_hash):
+        try:
+            target.status, target.message = await self._finish_steps(job, target, old_hash)
+        except Exception as exc:  # noqa: BLE001 - as above
+            self._failed(target, exc)
+        await self._target_done(job, target)
+
+    def _failed(self, target, exc):
+        if isinstance(exc, Cancelled):
+            target.status, target.message = "cancelled", str(exc)
+            return
+        if not isinstance(exc, (McumgrError, UpdateError, OSError)):
+            log.error("update of %s", target.label, exc_info=exc)
+            exc = f"Unexpected error: {exc}"
+        target.status, target.message, target.failed_at = "failed", str(exc), target.step
+
+    async def _target_done(self, job, target):
         target.step = ""
         target.finished = time.time()
         self._record(job, target)
@@ -265,7 +316,7 @@ class UpdateManager:
         try:
             while time.time() < next_try:
                 if job.cancel_requested:
-                    raise UpdateError("Cancelled while waiting for the board to answer")
+                    raise Cancelled("Cancelled while waiting for the board to answer: it runs its firmware as before")
                 if self._last_seen(target) > seen_before:
                     break   # it answered something: try now
                 await asyncio.sleep(min(SILENT_POLL_S, max(0.0, next_try - time.time())))
@@ -281,6 +332,7 @@ class UpdateManager:
         return (device["last_seen"] or 0) if device is not None else 0
 
     async def _update_steps(self, job, target, data):
+        """Steps 1 to 3, to the reset: Restarted, or (status, message) when there's nothing to do."""
         settings = self.settings.link_settings()
         self._step(job, target, "connecting")
         async with DeviceLink(target.transport, target.address, settings) as link:
@@ -291,11 +343,16 @@ class UpdateManager:
             old_hash = running.hash if running is not None else ""
 
             staged = slots.get(1)
+            if job.cancel_requested:
+                raise Cancelled("Cancelled before its upload: it runs its firmware as before")
             if staged is None or staged.hash != job.image_hash:
                 self._step(job, target, "uploading")
                 last = [0.0]
 
                 def progress(offset, size):
+                    if job.cancel_requested and offset < size:  # before its restart: stopping changes nothing on it
+                        raise Cancelled(f"Cancelled during its upload ({round(100 * offset / size)} %): it runs its "
+                                        "firmware as before")
                     target.progress = offset / size
                     if target.waiting_until:
                         target.waiting_until = 0.0
@@ -306,7 +363,8 @@ class UpdateManager:
 
                 def waiting(offset, pause_s):
                     if job.cancel_requested:
-                        raise UpdateError(f"Cancelled: the board had stopped answering at {offset} of {len(data)} bytes")
+                        raise Cancelled(f"Cancelled: the board had stopped answering at {offset} of {len(data)} bytes; "
+                                        "it runs its firmware as before")
                     target.waiting_until = time.time() + pause_s
                     self._publish(job)
 
@@ -315,12 +373,19 @@ class UpdateManager:
                 if slots.get(1) is None or slots[1].hash != job.image_hash:
                     raise UpdateError("The image isn't in slot 1 after the upload")
             target.progress = 1.0
+            if job.cancel_requested:  # the last moment it changes nothing: the image waits, unused
+                raise Cancelled("Cancelled before its restart: it runs its firmware as before (the new image "
+                                "is on it, unused)")
 
             self._step(job, target, "making it permanent" if job.permanent else "testing")
             await link.test(job.image_hash, permanent=job.permanent)
             self._step(job, target, "rebooting")
             await link.reset()
+        return Restarted(old_hash)
 
+    async def _finish_steps(self, job, target, old_hash):
+        """Steps 4 and 5: back with the new image, and confirmed."""
+        settings = self.settings.link_settings()
         self._step(job, target, "waiting for the device")
         await self._wait_for_new_image(target, job.image_hash, old_hash, settings)
 
@@ -332,18 +397,21 @@ class UpdateManager:
         return "updated", "Updated (permanent)" if job.permanent else "Updated and confirmed"
 
     async def _wait_for_new_image(self, target, image_hash, old_hash, settings):
-        """Waits until the device runs the new image (slot 0) after the reset."""
+        """Waits until the device runs the new image (slot 0) after the reset. It's asked often,
+        each time briefly (probe_timeout_s), on a new link: while it swaps the images and joins
+        the network again, a long wait for each answer only noticed it was back half a minute late."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.settings.reboot_timeout_s
+        probe = replace(settings, timeout_s=min(settings.timeout_s, settings.probe_timeout_s))
         await asyncio.sleep(1.0)  # the device takes a moment to reset
         last_error = "no answer"
         while loop.time() < deadline:
             try:
-                async with DeviceLink(target.transport, target.address, settings) as link:
-                    slots = {s.slot: s for s in await link.image_states()}
+                async with DeviceLink(target.transport, target.address, probe) as link:
+                    slots = {s.slot: s for s in await link.image_states(retries=0)}
             except McumgrError as exc:
                 last_error = str(exc)
-                await asyncio.sleep(2.0)
+                await asyncio.sleep(1.0)
                 continue
             running, staged = slots.get(0), slots.get(1)
             if running is not None and running.hash == image_hash:

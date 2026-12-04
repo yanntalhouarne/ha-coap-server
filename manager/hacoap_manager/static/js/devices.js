@@ -9,6 +9,7 @@ import { renderConsoleBoards } from './console.js';
 import { openFleetSettings } from './board.js';
 import { renderUpdateDevices, statusClass } from './updates.js';
 import { daysText } from './dashboard.js';
+import { loadNewBuild } from './newbuild.js';
 import { loadRoundTrips, loadSignalHistory, signalSpark } from './netplus.js';
 
 // ------------------------------------------------------------------ devices
@@ -89,6 +90,7 @@ async function loadForecasts() {
 // ------------------------------------------------------------------ what needs a look
 
 const LOW_BATTERY = 20;   // as the alerts (fleet.LOW_BATTERY)
+const LOW_BATTERY_DAYS = 30;  // ...or less than this left at its rate: the dashboard's "low battery" (fleet.dashboard)
 const WEAK_DB = 10;       // a link under this: weak (the Network tab's red)
 
 const lastSignal = (id) => { const points = (net.signalHistory || {})[id]; return points && points.length ? points[points.length - 1][1] : null; };
@@ -102,6 +104,10 @@ export function attention(device) {
   const failed = device.online ? device.sensors_failed || 0 : 0;
   if (failed & 2 || (device.battery === 0 && device.online && !onUsb(device))) found.push({ text: 'battery not measured', level: 'bad' });
   else if (!missing(device.battery) && !onUsb(device) && device.battery <= LOW_BATTERY) found.push({ text: 'low battery', level: 'bad' });
+  else if (!onUsb(device)) {
+    const forecast = (deviceView.forecasts.get(device.device_id) || {}).battery_forecast;
+    if (forecast && forecast.days_left < LOW_BATTERY_DAYS) found.push({ text: `low battery (${daysText(forecast)})`, level: 'bad' });
+  }
   if (failed & 4) found.push({ text: 'soil sensor not read', level: 'warn' });
   if (failed & 1) found.push({ text: 'air sensor not read', level: 'warn' });
   if (device.needs_water) found.push({ text: 'needs water', level: 'warn' });
@@ -239,6 +245,7 @@ function deviceCard(device) {
           h('div', { class: `card-water${device.needs_water ? ' now' : ''}` }, water))),
       h('div', { class: 'card-foot' }, h('span', { class: `online-dot ${device.online ? 'on' : 'off'}` }), ago(device.last_seen),
         bootKeyBadge(device),
+        updateBadge(id, ' ms-auto'),
         status === 'outdated' ? h('span', { class: 'badge text-bg-warning ms-auto' }, 'behind') : null,
         fwChanged && status === 'current' ? h('span', { class: 'badge text-bg-success ms-auto flip' }, 'updated') : null)));
 }
@@ -291,7 +298,9 @@ export function renderDevices() {
     const container = document.getElementById('device-cards');
     slide(container, () => container.replaceChildren(...visible.map(deviceCard)));
   }
+  renderUpdateBadges();
   if (mode === 'health') renderFleetHealth(visible);
+  if (currentRoute() === 'devices') loadNewBuild().catch(() => {});  // a newer build than some boards run
   showPumping();
   document.getElementById('devices-empty').classList.toggle('d-none', state.devices.size > 0);
   document.querySelector('.empty-logo').classList.toggle('d-none', state.devices.size > 0);
@@ -320,6 +329,45 @@ export async function showDeviceHistory(device) {
 }
 
 // The key a board's bootloader takes (from the image it runs): yours, or still MCUboot's development key
+// ------------------------------------------------------------------ a board being updated
+
+const RESTART_STEPS = new Set(['testing', 'making it permanent', 'rebooting', 'waiting for the device']);
+
+// What the running update does with this board: {text, title, busy}, or null
+export function updateActivity(id) {
+  const job = [...state.jobs.values()].find((j) => ['running', 'paused'].includes(j.state));
+  const target = job && job.targets.find((t) => t.device_id === id);
+  if (!target || !['queued', 'running'].includes(target.status)) return null;
+  const to = job.image_version ? ` to v${job.image_version}` : '';
+  if (target.status === 'queued') return { text: 'update queued', title: `Its turn comes: update${to}`, busy: false };
+  if (target.waiting_until) return { text: 'update: no answer', title: 'It stopped answering: tried again shortly', busy: true };
+  if (target.step === 'uploading') return { text: `updating ${Math.round(target.progress * 100)} %`, title: `Receiving the image${to}`, busy: true };
+  if (RESTART_STEPS.has(target.step)) return { text: 'restarting', title: `Restarting into the new image${to}`, busy: true };
+  if (target.step === 'confirming') return { text: 'confirming', title: `Back with the new image: making it stay${to}`, busy: true };
+  return { text: 'update starting', title: `Updating${to}`, busy: true };
+}
+
+// A place for it in a row or card (the Devices list, the simple view's plants): filled as it's
+// made, then by renderUpdateBadges at each update event, without drawing the list again
+export function updateBadge(id, extra = '') {
+  const badge = h('span', { class: `update-badge d-none${extra}`, 'data-update-badge': id });
+  fillUpdateBadge(badge);
+  return badge;
+}
+
+function fillUpdateBadge(badge) {
+  const activity = updateActivity(badge.dataset.updateBadge);
+  badge.classList.toggle('d-none', !activity);
+  if (!activity) return;
+  if (badge.textContent !== activity.text) badge.textContent = activity.text;
+  badge.title = activity.title;
+  badge.classList.toggle('busy', activity.busy);
+}
+
+export function renderUpdateBadges() {
+  for (const badge of document.querySelectorAll('[data-update-badge]')) fillUpdateBadge(badge);
+}
+
 export function bootKeyBadge(device, long = false) {
   if (!device.boot_key) return null;
   const yours = device.boot_key === 'yours';
@@ -338,6 +386,7 @@ export function deviceRow(device) {
     status ? h('span', { class: `badge text-bg-${imageStatusClass[status]} ms-2`,
       title: 'Compared with the release image (Images tab)' }, status) : null,
     bootKeyBadge(device),
+    updateBadge(id),
     device.image_version ? h('div', { class: 'small text-body-secondary', title: `Image ${device.image_hash}` },
       `v${device.image_version} · ${shortHash(device.image_hash)}`) : null);
   const action = (label, handler) => h('li', {}, h('a', { class: 'dropdown-item', href: '#', onclick: (e) => { e.preventDefault(); handler(device); } }, label));

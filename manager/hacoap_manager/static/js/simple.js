@@ -5,9 +5,10 @@
 import { ago, api, busy, h, linkMode, linkView, notify, onUsb, pct, powerText, state, svg } from './core.js';
 import { batteryRing } from './pages.js';
 import { linkMargin, waterIn } from './network.js';
+import { firmwareSection, loadNewBuild } from './newbuild.js';
 import { daysText, alertAction, dismissAlert, dismissAllAlerts, notificationsOn, toggleNotifications } from './dashboard.js';
 import { lineChart } from './charts.js';
-import { devicePath, pingDevice } from './devices.js';
+import { devicePath, pingDevice, updateBadge } from './devices.js';
 import { showPumping, startPumping, waitForBoard } from './motion.js';
 import { setTheme } from './themes.js';
 import { refillTank, tankBar, tankLasts, tankText, wateringReport } from './watering.js';
@@ -181,6 +182,7 @@ function renderPlants() {
       batteryRing(p, 'plant-ring'),
       h('div', { class: 'plant-card-name' }, title(p)),
       h('div', { class: 'plant-card-board' }, boardName(p)),
+      h('div', { class: 'plant-card-update' }, updateBadge(p.device_id)),  // updating, restarting: its own line (the name above can be cut off)
       h('div', { class: 'plant-card-soil' }, has(p.soil_moisture) ? `${p.soil_moisture} %` : '–', h('small', {}, ' soil')),
       h('div', { class: 'plant-card-note' }, plantNote(p)),
       batteryLasts(p) ? h('div', { class: `plant-card-battery${onUsb(p) ? ' usb' : has(p.battery) && p.battery <= 20 ? ' low' : ''}`,
@@ -271,7 +273,8 @@ function renderToday(plants) {
 function plantRow(p, note = boardName(p) || plantNote(p)) {
   return h('li', {},
     h('a', { class: `plant-row${p.needs_water ? ' thirsty' : ''}${p.online ? '' : ' offline'}`, href: plantHref(p.device_id) },
-      h('div', { class: 'plant-row-name' }, h('b', {}, title(p)), h('span', {}, note)),
+      h('div', { class: 'plant-row-name' }, h('b', {}, title(p)), h('span', {}, note),
+        h('div', { class: 'plant-row-update' }, updateBadge(p.device_id))),
       h('div', { class: 'plant-row-soil' }, h('span', {}, has(p.soil_moisture) ? `${p.soil_moisture} %` : '–'),
         h('div', { class: 'soil-bar' }, h('i', { style: `width: ${has(p.soil_moisture) ? Math.max(0, Math.min(100, p.soil_moisture)) : 0}%` }),
           p.water_target ? h('b', { style: `left: ${p.water_target}%` }) : null)),
@@ -405,7 +408,8 @@ function renderPlant(details) {
       batteryRing(device, 'plant-hero-ring'),
       h('h1', {}, name),
       h('div', { class: 'plant-sub' }, [boardName(device), device.location].filter(Boolean).join(' · '),
-        boardName(device) || device.location ? ' · ' : '', h('span', { class: device.online ? 'text-success' : 'text-body-secondary' }, device.online ? 'online' : 'offline')),
+        boardName(device) || device.location ? ' · ' : '', h('span', { class: device.online ? 'text-success' : 'text-body-secondary' }, device.online ? 'online' : 'offline'),
+        updateBadge(device.device_id)),
       h('div', { class: 'plant-name-actions' },
         h('button', { class: 'btn btn-sm btn-link plant-rename link-action', type: 'button', onclick: () => renamePlant(device) },
           device.plant ? 'Rename' : 'Give it a name'),
@@ -484,7 +488,7 @@ export function renderSimpleAlerts() {
     h('ul', { class: 'simple-list' }, alerts.map((a) => h('li', { class: 'warn' }, icon('triangle-alert'),
       a.device_id ? h('a', { href: plantHref(a.device_id) }, a.message) : h('span', {}, a.message),
       h('time', {}, ago(a.raised)),
-      alertAction(a),
+      alertAction(a, true),
       h('button', { type: 'button', class: 'alert-dismiss link-action', title: 'Dismiss', 'aria-label': `Dismiss: ${a.message}`,
         onclick: () => dismissAlert(a) }, icon('x'))))),
     alerts.length > 1 ? h('button', { type: 'button', class: 'btn btn-sm btn-outline-secondary mt-2 link-action', onclick: dismissAllAlerts },
@@ -531,6 +535,8 @@ function renderSimpleMore() {
         row('Wall display', 'Every plant big, for a spare screen', h('a', { class: 'btn btn-sm btn-outline-secondary', href: '#wall' }, 'Open'))),
       h('h2', { class: 'simple-h' }, 'Going away'),
       h('div', { id: 'simple-away' }),
+      h('h2', { class: 'simple-h', id: 'simple-firmware' }, 'Firmware'),
+      h('div', { id: 'simple-firmware-body' }),
       h('h2', { class: 'simple-h' }, 'Colours'),
       h('div', { class: 'theme-pick' }, themes.map((t) => h('button', {
         class: `btn btn-sm ${t.id === current ? 'btn-primary' : 'btn-outline-secondary'}`, type: 'button', 'aria-pressed': String(t.id === current),
@@ -538,6 +544,8 @@ function renderSimpleMore() {
       h('p', { class: 'small text-body-secondary mt-3' }, 'Opened with a dashboard link: the plants only. The rest of the app opens on its ',
         'computer, or after signing in on a network it allows.'));
     renderAway().catch(() => {});
+    renderSimpleFirmware();
+    loadNewBuild().catch(() => {});
     return;
   }
   document.getElementById('simple-more').replaceChildren(
@@ -549,6 +557,8 @@ function renderSimpleMore() {
       row('Weekly summary', 'To read or print', h('a', { class: 'btn btn-sm btn-outline-secondary', href: '#summary' }, 'Open'))),
     h('h2', { class: 'simple-h' }, 'Going away'),
     h('div', { id: 'simple-away' }),
+    h('h2', { class: 'simple-h', id: 'simple-firmware' }, 'Firmware'),
+    h('div', { id: 'simple-firmware-body' }),
     h('h2', { class: 'simple-h' }, 'Notifications'),
     h('ul', { class: 'simple-list' },
       row('Alerts pop up on this device', notifications ? 'On, in this browser' : 'Off',
@@ -566,4 +576,15 @@ function renderSimpleMore() {
       signOut.classList.contains('d-none') ? null : row('Signed in from another network', 'This device stays signed in until you sign it out',
         h('button', { class: 'btn btn-sm btn-outline-secondary', type: 'button', onclick: () => signOut.click() }, 'Sign out'))));
   renderAway().catch(() => {});
+  renderSimpleFirmware();
+  loadNewBuild().catch(() => {});
 }
+
+// Settings -> Firmware: the boards not on the newest firmware and Update, or the update running
+// (each board's progress, Cancel); drawn again at each update event and each new build
+function renderSimpleFirmware() {
+  const body = document.getElementById('simple-firmware-body');
+  if (body) body.replaceChildren(firmwareSection());
+}
+
+document.addEventListener('hacoap-firmware', renderSimpleFirmware);

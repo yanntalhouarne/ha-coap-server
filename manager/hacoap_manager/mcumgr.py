@@ -2,12 +2,16 @@
 confirm and reset, and the board's settings (the firmware's own 'hacoap' group, 64).
 
 The upload resumes from the device's offset after a timeout, instead of starting over:
-over Thread, a lost packet is not unusual.
+over Thread, a lost packet is not unusual. A lost chunk is sent again after a few of its usual
+round trips (2 s, say), not after the full request timeout: a board that answers each chunk in
+0.4 s and lost one in eight spent most of its update waiting.
 """
 
 import asyncio
 import hashlib
 import logging
+import statistics
+from collections import deque
 from dataclasses import dataclass
 
 from smp import error as smperror
@@ -55,6 +59,14 @@ class LinkSettings:
     upload_retries: int = 5      # timeouts in a row before an upload pauses for the board
     upload_stall_s: float = 300.0  # how long an upload that stopped mid-way waits for the board, in pauses
     upload_pause_s: float = 15.0   # its first pause (then twice as long each time, a minute at most)
+    # A chunk's answer is waited for this many times its recent round trips, this long at least
+    # (twice as long after each timeout in a row, timeout_s at most)
+    upload_timeout_factor: float = 4.0
+    upload_timeout_min_s: float = 2.0
+    # After a reset: how long each "are you back?" waits. A board just back polls its parent
+    # every few seconds (3 s) until the first request makes it poll fast: a request that times
+    # out still reaches it, and the next one is answered at once.
+    probe_timeout_s: float = 4.0
 
 
 class _UDPTransport(SMPUDPTransport):
@@ -182,9 +194,11 @@ class DeviceLink:
             return _UDPTransport(self.settings.udp_port, self.settings.udp_mtu)
         return SMPSerialTransport(BufferSize(buf_size=self.settings.serial_buffer), baudrate=115200)
 
-    async def connect(self):
+    async def connect(self, parameters_timeout_s=None):
+        """Opens the link. smpclient asks the board for its parameters then, and goes on without
+        them after 'parameters_timeout_s' (timeout_s): over UDP, the MTU sets the message size."""
         self._transport = self._new_transport()
-        self._client = SMPClient(self._transport, self.address, timeout_s=self.settings.timeout_s)
+        self._client = SMPClient(self._transport, self.address, timeout_s=parameters_timeout_s or self.settings.timeout_s)
         try:
             await self._client.connect(connect_timeout_s=self.settings.timeout_s)
         except Exception as exc:
@@ -199,10 +213,10 @@ class DeviceLink:
                 pass
             self._client = None
 
-    async def reconnect(self):
+    async def reconnect(self, parameters_timeout_s=None):
         """A new socket or port: drops any late answer to a timed-out request."""
         await self.disconnect()
-        await self.connect()
+        await self.connect(parameters_timeout_s)
 
     async def __aenter__(self):
         await self.connect()
@@ -215,6 +229,7 @@ class DeviceLink:
         """Sends a request, again after a timeout or a late answer to an earlier request (such
         as the parameters request at connect, from a board still waking up after a reset):
         these requests are all idempotent."""
+        timeout_s = timeout_s or self.settings.timeout_s
         for attempt in range(retries + 1):
             try:
                 response = await self._client.request(request, timeout_s=timeout_s)
@@ -233,8 +248,8 @@ class DeviceLink:
         response = await self._request(EchoWrite(d=text))
         return response.r
 
-    async def image_states(self):
-        response = await self._request(ImageStatesRead())
+    async def image_states(self, retries=2):
+        response = await self._request(ImageStatesRead(), retries=retries)
         return [_slot_state(image) for image in response.images]
 
     async def test(self, image_hash, permanent=False):
@@ -299,9 +314,11 @@ class DeviceLink:
         pause = self.settings.upload_pause_s
         response = None
         loop = asyncio.get_running_loop()
+        round_trips = deque(maxlen=16)  # the last chunks' (not the first's: it erases the slot)
         while offset < len(image):
             request = self._upload_request(image, offset, sha)
-            timeout = self.settings.first_upload_timeout_s if offset == 0 else self.settings.timeout_s
+            timeout = self.settings.first_upload_timeout_s if offset == 0 else self._chunk_timeout(round_trips, timeouts)
+            sent = loop.time()
             try:
                 response = await self._client.request(request, timeout_s=timeout)
             except (TimeoutError, SMPBadSequence):  # a late answer: the board says where it is at the next one
@@ -316,9 +333,13 @@ class DeviceLink:
                     await asyncio.sleep(pause)
                     pause = min(pause * 2, max(60.0, self.settings.upload_pause_s))
                 else:
-                    log.info("upload to %s: no answer at offset %d, retrying (%d)", self.address, offset, timeouts)
-                await self.reconnect()
+                    log.info("upload to %s: no answer at offset %d within %.1f s, retrying (%d)",
+                             self.address, offset, timeout, timeouts)
+                # The parameters smpclient asks for at connect don't matter over UDP: not worth a full timeout
+                await self.reconnect(min(timeout, self.settings.timeout_s))
                 continue
+            if offset > 0:
+                round_trips.append(loop.time() - sent)
             if _failed(response):
                 raise McumgrError(f"upload to {self.address} refused: {_describe(response)}")
             if not success(response) or response.off is None:
@@ -332,6 +353,15 @@ class DeviceLink:
                 progress(offset, len(image))
         if response is not None and response.match is False:
             raise McumgrError(f"upload to {self.address}: the device's SHA-256 doesn't match the image")
+
+    def _chunk_timeout(self, round_trips, timeouts):
+        """How long to wait for a chunk's answer: a few of its recent round trips (the full
+        timeout before any is known), twice as long after each timeout in a row, timeout_s at most."""
+        s = self.settings
+        if not round_trips:
+            return s.timeout_s
+        base = max(s.upload_timeout_min_s, s.upload_timeout_factor * statistics.median(round_trips))
+        return min(s.timeout_s, base * 2 ** timeouts)
 
 
 def _slot_state(image):

@@ -566,6 +566,51 @@ def restarts(db, names, days=7):
     return sorted(by_device.values(), key=lambda e: (-e["bad"], -e["count"]))
 
 
+def _version(text):
+    """'1.1.346+0' or '1.0.339': (1, 1, 346), for comparing; () when it isn't one."""
+    parts = re.findall(r"\d+", (text or "").split("+")[0])[:3]
+    return tuple(int(p) for p in parts)
+
+
+def fleet_image(db):
+    """The image the fleet should run: the release image when one is marked (Images), otherwise
+    the newest battery build (the boards' variant, not a debug one) whose image is still in the
+    library: the image with {"source": "release"} or {"source": "build", "build": the build},
+    or None."""
+    release = db.release_image()
+    if release is not None:
+        return {**release, "source": "release", "build": None}
+    build = next((b for b in db.builds(limit=50) if b["result"] == "done" and b["variant"] == "battery"
+                  and b["image_hash"] and db.image(b["image_hash"]) is not None), None)
+    if build is None:
+        return None
+    return {**db.image(build["image_hash"]), "source": "build", "build": build}
+
+
+def newest_build(db, devices):
+    """The image the fleet should run (fleet_image) and the boards not running it yet:
+    {source, build_id, profile, image_hash, version, built, boards: [{device_id, name,
+    image_version}], total}, or None when every board runs it (or there's none). A board on a
+    newer version (flashed from elsewhere) doesn't count, nor one without an address (over the
+    air: no way to reach it)."""
+    image = fleet_image(db)
+    if image is None:
+        return None
+    version = _version(image["version"])
+    reachable = [d for d in devices if d.get("address")]
+    behind = [d for d in reachable if d.get("image_hash") != image["hash"]
+              and not (version and _version(d.get("image_version")) > version)]
+    if not behind:
+        return None
+    build = image["build"] or {}
+    return {"source": image["source"], "build_id": build.get("id"), "profile": build.get("profile", ""),
+            "image_hash": image["hash"], "version": image["version"],
+            "built": build.get("finished") or build.get("started") or image.get("added"),
+            "boards": [{"device_id": d["device_id"], "name": display_name(d), "image_version": d.get("image_version") or ""}
+                       for d in sorted(behind, key=display_name)],
+            "total": len(reachable)}
+
+
 def dashboard(db, inventory, topology, weather=None):
     devices = inventory.devices()
     release = db.release_image()

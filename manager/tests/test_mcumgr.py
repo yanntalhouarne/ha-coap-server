@@ -51,6 +51,28 @@ async def test_upload_resumes_after_lost_packets(start_sim):
     assert server.device.slots[1].info.hash == NEW_HASH
 
 
+async def test_a_lost_chunk_is_sent_again_after_a_few_round_trips(start_sim):
+    # The simulator answers in about a millisecond: a lost chunk is sent again after the
+    # shortest wait (upload_timeout_min_s), not after the full timeout (10 s here)
+    server = await start_sim(drop_smp_every=6)
+    settings = settings_for(server, timeout_s=10.0, upload_timeout_min_s=0.05)
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    async with DeviceLink("udp", "127.0.0.1", settings) as link:
+        await link.upload(NEW_IMAGE)
+    assert server.device.slots[1].info.hash == NEW_HASH
+    assert loop.time() - start < 5.0  # 10 s for each lost chunk before
+
+
+def test_the_chunk_wait_follows_the_round_trips():
+    link = DeviceLink("udp", "::1", LinkSettings(timeout_s=10.0))
+    assert link._chunk_timeout([], 0) == 10.0                # nothing known yet: the full timeout
+    assert link._chunk_timeout([0.4] * 5, 0) == 2.0          # 4 x 0.4 s is under the 2 s floor
+    assert link._chunk_timeout([1.0, 1.0, 9.0], 0) == 4.0    # the median: one slow answer doesn't count
+    assert link._chunk_timeout([0.4] * 5, 1) == 4.0          # twice as long after each timeout in a row
+    assert link._chunk_timeout([0.4] * 5, 3) == 10.0         # timeout_s at most
+
+
 async def test_a_late_answer_is_not_an_error(start_sim):
     # A board waking up after a reset answers an earlier request late, on the same socket
     server = await start_sim()
