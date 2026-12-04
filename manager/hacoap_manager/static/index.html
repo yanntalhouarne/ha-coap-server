@@ -106,6 +106,7 @@
   <symbol id="i-upload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /> <polyline points="17 8 12 3 7 8" /> <line x1="12" x2="12" y1="3" y2="15" /></symbol>
   <symbol id="i-wifi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h.01" /> <path d="M2 8.82a15 15 0 0 1 20 0" /> <path d="M5 12.859a10 10 0 0 1 14 0" /> <path d="M8.5 16.429a5 5 0 0 1 7 0" /></symbol>
   <symbol id="i-wifi-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h.01" /><path d="M8.5 16.429a5 5 0 0 1 7 0" /><path d="M5 12.859a10 10 0 0 1 5.17-2.69" /><path d="M19 12.859a10 10 0 0 0-2.007-1.523" /><path d="M2 8.82a15 15 0 0 1 4.177-2.643" /><path d="M22 8.82a15 15 0 0 0-11.288-3.764" /><path d="m2 2 20 20" /></symbol>
+  <symbol id="i-pencil" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /> <path d="m15 5 4 4" /></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="20" y1="12" y2="12" /> <line x1="4" x2="20" y1="6" y2="6" /> <line x1="4" x2="20" y1="18" y2="18" /></symbol>
   <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18" /> <path d="m6 6 12 12" /></symbol>
 </svg>
@@ -178,6 +179,14 @@
   <span><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span id="status-clock"></span></span>
 </footer>
 
+<!-- A board from the Devices list (a click on its row): its essentials and quick actions, its page one click further -->
+<div class="offcanvas offcanvas-end device-panel" tabindex="-1" id="device-panel" aria-labelledby="device-panel-title">
+  <div class="offcanvas-header">
+    <h5 class="offcanvas-title" id="device-panel-title">Board</h5>
+    <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+  </div>
+  <div class="offcanvas-body" id="device-panel-body"></div>
+</div>
 <!-- On a phone: the main pages at the bottom, and Menu for the others (the sidebar, as a drawer) -->
 <nav class="bottom-nav" id="simple-nav" aria-label="Main">
   <a href="#plants" data-route="plants"><svg class="icon" aria-hidden="true"><use href="#i-sprout"/></svg>Plants</a>
@@ -288,7 +297,7 @@
         <div class="card mb-4 device-section" id="sec-firmware"><div class="card-header">Firmware</div><div class="card-body" id="device-firmware"></div></div>
         <div class="card mb-4 device-section" id="sec-board-settings"><div class="card-header">Settings on the board</div><div class="card-body" id="device-board-settings"></div></div>
         <div class="card device-section" id="sec-about"><div class="card-header">About this device</div><div class="card-body">
-          <form id="device-form" class="row g-2"></form></div></div>
+          <div id="device-about"></div></div></div>
       </div>
       <div class="col-xl-8">
         <div class="card mb-4 device-section" id="sec-history">

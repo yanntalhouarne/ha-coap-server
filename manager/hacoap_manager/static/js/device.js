@@ -12,6 +12,7 @@ import { loadDeviceTimeline } from './timeline.js';
 import { countTo, pumping, showPumping, startPumping, waitForBoard } from './motion.js';
 import { renderWatering } from './watering.js';
 import { renderGrafanaCard } from './grafana.js';
+import { facts, readFirst } from './readfirst.js';
 import { dryingAndWeather } from './weather.js';
 
 // ------------------------------------------------------------------ one device
@@ -286,7 +287,7 @@ export function renderDeviceForm(device) {
       type: attrs.type || null, min: attrs.min ?? null, max: attrs.max ?? null },
     attrs.textarea ? value : null));
   const defaultTarget = state.status ? state.status.settings.water_below_default : null;
-  const form = document.getElementById('device-form');
+  const form = h('form', { id: 'device-form', class: 'row g-2' });
   form.replaceChildren(
     field('name', 'Name', device.name || ''),
     field('plant', 'Plant', device.plant || '', { placeholder: 'basil' }),
@@ -301,6 +302,12 @@ export function renderDeviceForm(device) {
         await removeDevice(device);
         location.hash = '#devices';
       } }, 'Remove from the list')));
+  const summary = facts([
+    ['Name', device.name || ''], ['Plant', device.plant || ''], ['Location', device.location || ''], ['Groups', device.tags || ''],
+    ['Needs water below', device.water_below !== null && device.water_below !== undefined && device.water_below !== ''
+      ? `${device.water_below} %` : defaultTarget ? `${defaultTarget} % (the default)` : 'off (the default)'],
+    device.notes ? ['Notes', device.notes] : null]);
+  document.getElementById('device-about').replaceChildren(readFirst(summary, form));
   const suggest = () => renderPlantSuggestion(form.elements.plant.value, form.elements.water_below);
   form.elements.plant.addEventListener('input', suggest);
   form.elements.water_below.addEventListener('input', suggest);

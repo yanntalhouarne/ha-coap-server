@@ -2,6 +2,7 @@
 // how full it is, "I refilled it") and its automatic watering.
 
 import { api, busy, h, notify, state, svg } from './core.js';
+import { editing, facts, readFirst } from './readfirst.js';
 import { devicePath } from './devices.js';
 
 // "about 60 % full · 1200 ml left · lasts about 9 days"
@@ -59,8 +60,9 @@ export function renderWatering(device, autowater, report) {
   const box = document.getElementById('device-watering');
   if (!box) return;
   if (autowater) Object.assign(explained, { id: device.device_id, why: autowater.why, report: report || null });
-  // A live update while one of its forms is being filled in: only the tank's level
-  if (box.dataset.id === device.device_id && box.contains(document.activeElement) && document.activeElement.matches('input, select')) {
+  // A live update while one of its forms is open or being filled in: only the tank's level
+  if (box.dataset.id === device.device_id && (editing(box)
+      || (box.contains(document.activeElement) && document.activeElement.matches('input, select')))) {
     const level = box.querySelector('.tank-level');
     if (level) level.replaceWith(tankLevel(device));
     return;
@@ -68,7 +70,28 @@ export function renderWatering(device, autowater, report) {
   box.dataset.id = device.device_id;
   const summary = explained.id === device.device_id ? wateringReport(explained.report) : null;
   box.replaceChildren(...[summary ? h('div', { class: 'mb-3' }, h('div', { class: 'fw-bold mb-1' }, 'Last 30 days'), summary) : null,
-    tankLevel(device), tankForm(device), h('hr'), ruleForm(device)].filter(Boolean));
+    tankLevel(device), readFirst(tankSummary(device), tankForm(device)), h('hr'),
+    h('div', { class: 'fw-bold mb-1' }, 'Automatic watering'), readFirst(ruleSummary(device), ruleForm(device))].filter(Boolean));
+}
+
+// The tank's settings, in words
+function tankSummary(device) {
+  const defaultFlow = (state.status && state.status.settings.pump_flow_ml_s) || null;
+  return facts([
+    ['Tank size', device.tank_ml ? `${device.tank_ml} ml` : 'not tracked'],
+    ['Pump flow', device.pump_ml_s ? `${device.pump_ml_s} ml per second` : defaultFlow ? `${defaultFlow} ml per second (the default)` : 'the default'],
+  ]);
+}
+
+// Its automatic watering, in words, with what it's doing now
+function ruleSummary(device) {
+  const rule = device.watering_rule || {};
+  const why = explained.id === device.device_id ? explained.why : '';
+  const text = !rule.on ? 'Off' : `On: when its soil is under ${device.water_target ? `${device.water_target} %` : 'its target'}, ` +
+    `at most ${rule.max_per_day ?? 2} times a day, between ${rule.from_hour ?? 7}:00 and ${rule.to_hour ?? 21}:00, ` +
+    `at least ${rule.wait_h ?? 3} hours apart, for ${rule.seconds ? `${rule.seconds} s` : `its run time${device.pump_s ? ` (${device.pump_s} s)` : ''}`}`;
+  return h('div', {}, h('div', {}, text),
+    why && rule.on ? h('div', { class: `small mt-1 ${/^Paused/.test(why) ? 'text-warning' : 'text-body-secondary'}` }, `Now: ${why}.`) : null);
 }
 
 // Its automatic watering: when its soil is under its target, within limits
@@ -87,7 +110,6 @@ function ruleForm(device) {
   const wait = number('wait_h', rule.wait_h, { min: 0.5, max: 72, step: 0.5, 'aria-label': 'Hours apart, at least' });
   const why = explained.id === device.device_id ? explained.why : '';
   const form = h('form', { class: 'rule-form' },
-    h('div', { class: 'fw-bold mb-1' }, 'Automatic watering'),
     h('div', { class: 'form-check' }, on, h('label', { class: 'form-check-label', for: 'rule-on' },
       target ? `Water it when its soil is under its target (${target} %)` : 'Water it when its soil is under its target (set one first, in About this device)')),
     h('div', { class: 'small mt-2 rule-line' }, 'At most', maxPerDay, 'times a day, between', fromHour, ':00 and', toHour,

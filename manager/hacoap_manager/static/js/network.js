@@ -909,7 +909,9 @@ export function boardCard(device) {
       stat('Temperature', has(device.temperature) ? `${device.temperature} °C` : '–')),
     device.last_error ? h('div', { class: 'small text-danger mt-2' }, device.last_error) : null,
     h('div', { class: 'd-flex flex-wrap gap-2 mt-2' },
-      h('a', { class: 'btn btn-sm btn-primary', href: `#${linkMode() ? 'plant' : 'device'}/${encodeURIComponent(device.device_id)}` }, 'Open its page'),
+      h('a', { class: 'btn btn-sm btn-primary', href: `#${linkMode() ? 'plant' : 'device'}/${encodeURIComponent(device.device_id)}`,
+        onclick: () => { const panel = document.getElementById('device-panel'); if (panel.classList.contains('show')) bootstrap.Offcanvas.getInstance(panel)?.hide(); } },
+      'Open its page'),
       device.needs_water ? h('button', { class: 'btn btn-sm btn-outline-primary link-action', type: 'button',
         onclick: (e) => waitForBoard(e.currentTarget, async () => {
           const result = await api('POST', devicePath(device, '/pump'), { on: true });

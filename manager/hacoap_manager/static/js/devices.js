@@ -3,7 +3,7 @@
 import { ago, api, busy, h, notify, onUsb, pct, photoUrl, powerIcon, shortHash, state, svg, undoable, when } from './core.js';
 import { changedFrom, countTo, pulse, reducedMotion, showPumping, slide, waitForBoard } from './motion.js';
 import { currentRoute, showTab } from './tabs.js';
-import { net, redrawNetwork } from './network.js';
+import { boardCard, net, redrawNetwork } from './network.js';
 import { renderStatusDevices } from './live.js';
 import { renderConsoleBoards } from './console.js';
 import { openFleetSettings } from './board.js';
@@ -368,6 +368,42 @@ export function renderUpdateBadges() {
   for (const badge of document.querySelectorAll('[data-update-badge]')) fillUpdateBadge(badge);
 }
 
+// ------------------------------------------------------------------ a board in a side panel
+
+// A row of the Devices list, clicked: the board's photo and readings (as on the network map), its
+// firmware and where it is, and quick actions; its page one click further. It follows the board's
+// new readings while it's open.
+let panelId = null;
+
+export function openDevicePanel(id) {
+  panelId = id;
+  renderDevicePanel();
+  const panel = document.getElementById('device-panel');
+  bootstrap.Offcanvas.getOrCreateInstance(panel).show();
+}
+
+export function refreshDevicePanel(id) {
+  if (id === panelId && document.getElementById('device-panel').classList.contains('show')) renderDevicePanel();
+}
+
+function renderDevicePanel() {
+  const device = state.devices.get(panelId);
+  if (!device) return;
+  document.getElementById('device-panel-title').textContent = deviceName(device);
+  const status = imageStatus(device);
+  document.getElementById('device-panel-body').replaceChildren(boardCard(device),
+    h('dl', { class: 'read-facts mt-3' },
+      h('dt', {}, 'Firmware'), h('dd', {}, device.image_version ? `v${device.image_version}` : device.fw_version || '–',
+        status ? h('span', { class: `badge text-bg-${imageStatusClass[status]} ms-2` }, status) : null),
+      h('dt', {}, 'Location'), h('dd', {}, device.location || '–'),
+      h('dt', {}, 'Last seen'), h('dd', {}, h('span', { class: `online-dot ${device.online ? 'on' : 'off'}` }), ago(device.last_seen)),
+      h('dt', {}, 'Address'), h('dd', { class: 'mono small text-break' }, device.address || '–')),
+    h('div', { class: 'd-flex flex-wrap gap-2 mt-3' },
+      h('button', { class: 'btn btn-sm btn-outline-secondary', type: 'button', onclick: (e) => busy(e.currentTarget, () => refreshDevice(device)) }, 'Refresh'),
+      h('a', { class: 'btn btn-sm btn-outline-secondary', href: `#device/${encodeURIComponent(device.device_id)}`,
+        onclick: () => bootstrap.Offcanvas.getOrCreateInstance(document.getElementById('device-panel')).hide() }, 'Settings, history, timeline…')));
+}
+
 export function bootKeyBadge(device, long = false) {
   if (!device.boot_key) return null;
   const yours = device.boot_key === 'yours';
@@ -393,8 +429,12 @@ export function deviceRow(device) {
   const found = attention(device);
   const shownElsewhere = new Set(['needs water', 'offline', 'firmware behind']);  // a badge, the last seen dot, the firmware badge
   const reasons = found.filter((f) => !shownElsewhere.has(f.text));
-  return h('tr', { 'data-id': id, 'data-board': id, class: found.length ? `attn-${attentionLevel(found)}` : null,
-    title: found.length ? `Needs a look: ${found.map((f) => f.text).join(', ')}` : null },
+  return h('tr', { 'data-id': id, 'data-board': id, class: `device-row${found.length ? ` attn-${attentionLevel(found)}` : ''}`,
+    title: found.length ? `Needs a look: ${found.map((f) => f.text).join(', ')}` : null,
+    onclick: (event) => {  // the board in a side panel, unless the click was on its checkbox, a link, a button or its menu
+      if (event.target.closest('a, button, input, label, select, .dropdown, .dropdown-menu')) return;
+      openDevicePanel(device.device_id);
+    } },
     h('td', {}, h('input', { class: 'form-check-input', type: 'checkbox', checked: state.selected.has(id),
       onchange: (e) => { e.target.checked ? state.selected.add(id) : state.selected.delete(id); renderDevices(); } })),
     h('td', {}, h('div', { class: 'd-flex align-items-center gap-2' },

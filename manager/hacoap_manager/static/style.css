@@ -855,6 +855,19 @@ body.map-big-open { overflow: hidden; }
 .boot-key .icon { width: .8rem; height: .8rem; }
 .boot-key.yours { color: var(--t-green); }
 .boot-key.development { color: var(--t-yellow); opacity: .85; }
+/* Read first, edit on demand (js/readfirst.js): a card's values, Edit; its form in place */
+.read-view { display: flex; align-items: flex-start; gap: .75rem; }
+.read-summary { flex: 1; min-width: 0; }
+.read-edit { flex: none; display: inline-flex; align-items: center; gap: .3rem; }
+.read-edit .icon { width: .85rem; height: .85rem; }
+.read-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .3rem 1rem; margin: 0; font-size: .88rem; }
+.read-facts dt { font-weight: 400; color: var(--t-text-muted); }
+.read-facts dd { margin: 0; overflow-wrap: anywhere; }
+.read-first.editing form { margin-top: .25rem; }
+/* The Devices list: a row opens its board in a side panel */
+tr.device-row { cursor: pointer; }
+.device-panel { --bs-offcanvas-width: min(26rem, 100vw); background: var(--t-bg); color: var(--t-text); border-left: 1px solid var(--t-border-subtle); }
+.device-panel .offcanvas-header { border-bottom: 1px solid var(--t-border-subtle); }
 /* The dashboard's cards with nothing to report, named in one line */
 .all-good { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; padding: .55rem .85rem; border-radius: .5rem;
   color: var(--t-text-muted); border: 1px solid color-mix(in srgb, var(--t-green) 35%, transparent);
