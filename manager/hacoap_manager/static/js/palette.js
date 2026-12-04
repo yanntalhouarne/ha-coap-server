@@ -46,7 +46,7 @@ export function paletteItems() {
   action('Keyboard shortcuts', '?', () => showShortcuts());
   action('Follow the computer\'s light or dark theme', 'System theme', () => setTheme('auto'));
   action(notificationsOn() ? 'Turn off notifications' : 'Turn on notifications', 'alerts in the browser', toggleNotifications);
-  action('Check for an app update', 'GitHub', () => { location.hash = '#settings'; checkAppUpdate(true).catch(() => {}); });
+  action('Check for an app update', 'GitHub', () => { location.hash = '#settings/general'; checkAppUpdate(true).catch(() => {}); });
   return items;
 }
 

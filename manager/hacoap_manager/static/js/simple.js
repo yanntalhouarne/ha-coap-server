@@ -5,7 +5,7 @@
 import { ago, api, busy, h, linkMode, linkView, notify, onUsb, pct, photoUrl, powerText, state, svg } from './core.js';
 import { linkMargin, waterIn } from './network.js';
 import { firmwareSection, loadNewBuild } from './newbuild.js';
-import { daysText, alertItem, dismissAllAlerts, notificationsOn, toggleNotifications } from './dashboard.js';
+import { daysText, alertItem, dismissAllAlerts } from './dashboard.js';
 import { lineChart } from './charts.js';
 import { devicePath, pingDevice, updateBadge } from './devices.js';
 import { showPumping, startPumping, waitForBoard } from './motion.js';
@@ -246,7 +246,7 @@ function renderPlants() {
         title: 'How long its battery lasts at the pace it went down over two weeks' },
         icon(onUsb(p) ? (p.power === 'charging' ? 'battery-charging' : 'plug') : has(p.battery) && p.battery <= 20 ? 'battery-low' : 'battery-medium'),
         ` ${batteryLasts(p)}`) : null))
-    : [h('div', { class: 'simple-empty' }, h('p', {}, 'No plants yet. Find your boards in the advanced view, then give each one a name and a plant.'),
+    : [h('div', { class: 'simple-empty' }, h('p', {}, 'No plants yet. Find your boards (Devices → Find devices), then give each one a name and a plant.'),
       h('a', { class: 'btn btn-primary', href: '#devices' }, 'Find my boards'))]));
 }
 
@@ -418,7 +418,7 @@ function renderPlant(details) {
   const status = !device.online ? `Offline: last heard ${ago(device.last_seen)}`
     : device.needs_water ? `Needs water now${target ? ` (target ${target} %)` : ''}`
       : target ? (forecast && has(forecast.days) ? `Water ${waterIn(forecast)} (target ${target} %)` : `Waters under ${target} %`)
-        : 'No watering target yet (set one in the advanced view)';
+        : 'No watering target yet (set one on its board’s page)';
   const selfWatering = device.watering_rule && device.watering_rule.on && target
     ? ` · it waters itself (up to ${device.watering_rule.max_per_day} times a day)` : '';
   // Water now: how long (1 to 9 s, the board's last run time marked), then a confirmation
@@ -538,9 +538,11 @@ async function moveToRoom(device) {
 // The open alerts, and their count on the Alerts tab (also when another tab is shown)
 export function renderSimpleAlerts() {
   const alerts = state.alerts || [];
-  const badge = document.getElementById('simple-alert-count');
-  badge.textContent = alerts.length;
-  badge.classList.toggle('d-none', !alerts.length);
+  for (const id of ['simple-alert-count', 'side-alert-count']) {  // the phone's bottom bar, the sidebar
+    const badge = document.getElementById(id);
+    badge.textContent = alerts.length;
+    badge.classList.toggle('d-none', !alerts.length);
+  }
   document.getElementById('simple-alerts').replaceChildren(...(alerts.length ? [
     h('ul', { class: 'alert-list boxed' }, alerts.map((a) => alertItem(a, true))),
     alerts.length > 1 ? h('button', { type: 'button', class: 'btn btn-sm btn-outline-secondary mt-2 link-action', onclick: dismissAllAlerts },
@@ -555,7 +557,7 @@ const FEED_ICONS = { update: 'upload', alert: 'triangle-alert', parent: 'network
 
 // What the plants view's "Recently" shows: what happened to the plants, in plain words. Not the
 // alerts (their own list is above), nor the network's and the boards' own events (routers, short
-// addresses, restarts, board settings): those are in the advanced view's activity
+// addresses, restarts, board settings): those are in the dashboard's activity
 const PLANT_KINDS = new Set(['pump', 'tank', 'care', 'photo', 'update', 'edit', 'ping']);
 
 async function loadSimpleFeed() {
@@ -570,79 +572,65 @@ async function loadSimpleFeed() {
 
 // ------------------------------------------------------------------ settings
 
-function renderSimpleMore() {
+// The plants' settings: the layout, the wall display, Going away, the colours. In the full app on
+// Settings -> General (renderGeneralSettings); from a dashboard link, on its own Settings page
+// (#more), with Firmware and the way to the full app
+function plantsSettingsParts(rerender, extraRows = []) {
   const current = document.documentElement.getAttribute('data-theme-choice');
   const themes = [{ id: 'auto', name: 'System' }, ...window.HACOAP_THEMES];
-  const row = (title, note, ...actions) => h('li', {}, h('div', {}, h('div', {}, title), note ? h('div', { class: 'small text-body-secondary' }, note) : null),
-    h('div', { class: 'd-flex flex-wrap gap-2 justify-content-end flex-grow-0' }, ...actions));
-  const notifications = notificationsOn();
-  const signOut = document.getElementById('sign-out');
   const layout = plantsLayout();
-  const layoutRow = row('Plants as', { today: 'Today: what to do, then a row per plant', rooms: 'Rooms: the plants by room, with what needs doing in each',
+  const layoutRow = settingsRow('Plants as', { today: 'Today: what to do, then a row per plant', rooms: 'Rooms: the plants by room, with what needs doing in each',
     cards: 'Cards: a card per plant' }[layout],
     ...[['cards', 'Cards'], ['today', 'Today list'], ['rooms', 'Rooms']].map(([id, label]) => h('button', {
       class: `btn btn-sm ${id === layout ? 'btn-primary' : 'btn-outline-secondary'}`, type: 'button', 'aria-pressed': String(id === layout),
-      onclick: () => { setPlantsLayout(id); renderSimpleMore(); } }, label)));
-  if (linkMode()) {
-    // A dashboard link: the plants only, so nothing that leads elsewhere
-    document.getElementById('simple-more').replaceChildren(
-      h('h2', { class: 'simple-h' }, 'View'),
-      h('ul', { class: 'simple-list' }, layoutRow,
-        row('The full app', 'Devices, network, updates, settings… In a new tab: sign in there once, it’s remembered',
-          h('a', { class: 'btn btn-sm btn-outline-secondary', ...fullApp('#dashboard') }, 'Open')),
-        row('Wall display', 'Every plant big, for a spare screen', h('a', { class: 'btn btn-sm btn-outline-secondary', href: '#wall' }, 'Open'))),
-      h('h2', { class: 'simple-h' }, 'Going away'),
-      h('div', { id: 'simple-away' }),
-      h('h2', { class: 'simple-h', id: 'simple-firmware' }, 'Firmware'),
-      h('div', { id: 'simple-firmware-body' }),
-      h('h2', { class: 'simple-h' }, 'Colours'),
+      onclick: () => { setPlantsLayout(id); rerender(); } }, label)));
+  return {
+    view: [h('h2', { class: 'simple-h' }, 'View'), h('ul', { class: 'simple-list' }, layoutRow, ...extraRows,
+      settingsRow('Wall display', 'Every plant big, for a spare screen', h('a', { class: 'btn btn-sm btn-outline-secondary', href: '#wall' }, 'Open')))],
+    away: [h('h2', { class: 'simple-h' }, 'Going away'), h('div', { id: 'simple-away' })],
+    colours: [h('h2', { class: 'simple-h' }, 'Colours'),
       h('div', { class: 'theme-pick' }, themes.map((t) => h('button', {
         class: `btn btn-sm ${t.id === current ? 'btn-primary' : 'btn-outline-secondary'}`, type: 'button', 'aria-pressed': String(t.id === current),
-        onclick: () => { setTheme(t.id); renderSimpleMore(); } }, t.name))),
-      h('p', { class: 'small text-body-secondary mt-3' }, 'Opened with a dashboard link: the plants only. The rest of the app opens on its ',
-        'computer, or after signing in on a network it allows.'));
-    renderAway().catch(() => {});
-    renderSimpleFirmware();
-    loadNewBuild().catch(() => {});
-    return;
-  }
+        onclick: () => { setTheme(t.id); rerender(); } }, t.name)))],
+  };
+}
+
+const settingsRow = (title, note, ...actions) => h('li', {}, h('div', {}, h('div', {}, title), note ? h('div', { class: 'small text-body-secondary' }, note) : null),
+  h('div', { class: 'd-flex flex-wrap gap-2 justify-content-end flex-grow-0' }, ...actions));
+
+function renderSimpleMore() {
+  if (!linkMode()) { renderGeneralSettings(); return; }  // the full app: Settings -> General
+  // A dashboard link: the plants only, so nothing that leads elsewhere
+  const parts = plantsSettingsParts(renderSimpleMore, [settingsRow('The full app', 'Devices, network, updates, settings… In a new tab: sign in there once, it’s remembered',
+    h('a', { class: 'btn btn-sm btn-outline-secondary', ...fullApp('#dashboard') }, 'Open'))]);
   document.getElementById('simple-more').replaceChildren(
-    h('h2', { class: 'simple-h' }, 'View'),
-    h('ul', { class: 'simple-list' }, layoutRow,
-      row('Simple or advanced', 'Advanced is the whole tool: devices, network, updates, builds, console…',
-        h('a', { class: 'btn btn-sm btn-outline-secondary', href: '#dashboard' }, 'Advanced view')),
-      row('Wall display', 'Every plant big, for a spare screen', h('a', { class: 'btn btn-sm btn-outline-secondary', href: '#wall' }, 'Open')),
-      row('Weekly summary', 'To read or print', h('a', { class: 'btn btn-sm btn-outline-secondary', href: '#summary' }, 'Open'))),
-    h('h2', { class: 'simple-h' }, 'Going away'),
-    h('div', { id: 'simple-away' }),
+    ...parts.view, ...parts.away,
     h('h2', { class: 'simple-h', id: 'simple-firmware' }, 'Firmware'),
     h('div', { id: 'simple-firmware-body' }),
-    h('h2', { class: 'simple-h' }, 'Notifications'),
-    h('ul', { class: 'simple-list' },
-      row('Alerts pop up on this device', notifications ? 'On, in this browser' : 'Off',
-        h('button', { class: 'btn btn-sm btn-outline-secondary', type: 'button', onclick: async () => { await toggleNotifications(); renderSimpleMore(); } },
-          notifications ? 'Turn off' : 'Turn on'))),
-    h('h2', { class: 'simple-h' }, 'Colours'),
-    h('div', { class: 'theme-pick' }, themes.map((t) => h('button', {
-      class: `btn btn-sm ${t.id === current ? 'btn-primary' : 'btn-outline-secondary'}`, type: 'button', 'aria-pressed': String(t.id === current),
-      onclick: () => { setTheme(t.id); renderSimpleMore(); } }, t.name))),
-    h('h2', { class: 'simple-h' }, 'Everything else'),
-    h('ul', { class: 'simple-list' },
-      row('All the settings', 'Watering targets, the border router, backups, Home Assistant…',
-        h('a', { class: 'btn btn-sm btn-outline-secondary', href: '#settings' }, 'Open')),
-      // Signed in from another network (remote access): the advanced view's sign-out button, here too
-      signOut.classList.contains('d-none') ? null : row('Signed in from another network', 'This device stays signed in until you sign it out',
-        h('button', { class: 'btn btn-sm btn-outline-secondary', type: 'button', onclick: () => signOut.click() }, 'Sign out'))));
+    ...parts.colours,
+    h('p', { class: 'small text-body-secondary mt-3' }, 'Opened with a dashboard link: the plants only. The rest of the app opens on its ',
+      'computer, or after signing in on a network it allows.'));
   renderAway().catch(() => {});
   renderSimpleFirmware();
   loadNewBuild().catch(() => {});
 }
 
+// Settings -> General in the full app: the plants' settings, and the weekly summary
+export function renderGeneralSettings() {
+  const box = document.getElementById('settings-general');
+  const parts = plantsSettingsParts(renderGeneralSettings,
+    [settingsRow('Weekly summary', 'To read or print', h('a', { class: 'btn btn-sm btn-outline-secondary', href: '#summary' }, 'Open'))]);
+  box.replaceChildren(h('div', { class: 'simple-page settings-plants' }, ...parts.view, ...parts.away, ...parts.colours));
+  renderAway().catch(() => {});
+}
+
 // Settings -> Firmware: the boards not on the newest firmware and Update, or the update running
 // (each board's progress, Cancel); drawn again at each update event and each new build
-function renderSimpleFirmware() {
-  const body = document.getElementById('simple-firmware-body');
-  if (body) body.replaceChildren(firmwareSection());
+export function renderSimpleFirmware() {
+  for (const id of ['simple-firmware-body', 'settings-firmware-body']) {  // a dashboard link's Settings, the full app's Settings -> Firmware
+    const body = document.getElementById(id);
+    if (body) body.replaceChildren(firmwareSection());
+  }
 }
 
 document.addEventListener('hacoap-firmware', renderSimpleFirmware);

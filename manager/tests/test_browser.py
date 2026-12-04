@@ -272,8 +272,8 @@ def test_simple_view(page):
     assert ">null" not in plant_page                                 # nothing left out shows as "null"
     dom = page("alerts")
     assert "basil" in dom and "simple-list" in dom and 'class="alert-dismiss link-action"' in dom   # each one can be dismissed
-    dom = page("more")
-    assert "Advanced view" in dom and "Tokyo Night" in dom
+    dom = page("more")                                               # the full app: Settings -> General, with the plants' settings
+    assert "settings-plants" in dom and "Plants as" in dom and "Tokyo Night" in dom
 
 
 def test_the_today_list(page):
@@ -283,10 +283,12 @@ def test_the_today_list(page):
     assert "plant-card" not in dom
 
 
-def test_simple_and_advanced_routes(page):
-    page("plants")
-    dom = page("")                                                   # nothing: the view last used (simple)
-    assert "plant-card" in dom
-    page("devices")                                                  # an advanced tab switches to the advanced view
-    dom = page("")
-    assert "simple-mode" not in dom.split("<body")[0] and 'id="tab-dashboard" class="tab"' in dom
+def test_one_frame_for_every_page(page):
+    dom = page("")                                                   # nothing: the plants, in the same frame as the rest
+    assert "plant-card" in dom and 'id="sidebar"' in dom and 'id="menu-button"' in dom
+    dom = page("devices")                                            # another page: the same sidebar, Devices lit, the wide layout
+    assert re.search(r'<a href="#devices" data-tab="devices" class="link-hide active"', dom)
+    assert "simple-mode" not in dom.split("<body")[0]
+    dom = page("settings/advanced")                                  # a page of Settings: its cards, the others hidden
+    assert 'class="settings-nav-link active" aria-current="page">Advanced' in dom
+    assert re.search(r'class="card mb-4" data-page="advanced"><div class="card-header">Ports', dom)

@@ -1,6 +1,6 @@
 // The tabs, and which page the address shows.
 
-import { loadAutostart, loadBackups, loadHomeAssistant, loadRemoteAccess, loadSettings, loadStorage, renderSimulatedCount } from './settings.js';
+import { loadAutostart, loadBackups, loadHomeAssistant, loadRemoteAccess, loadSettings, loadStorage, renderSimulatedCount, showSettingsPage } from './settings.js';
 import { loadBuilds, loadImages } from './images.js';
 import { loadBuildsTab } from './builds.js';
 import { loadCoapTab } from './coap.js';
@@ -17,7 +17,8 @@ import { loadSummary, loadWall, stopWall, wall } from './pages.js';
 import { setNetworkView } from './floorplan.js';
 import { LINK_ROUTES, SIMPLE_ROUTES, homeRoute, setMode } from './mode.js';
 import { linkMode } from './core.js';
-import { loadSimple } from './simple.js';
+import { loadSimple, renderGeneralSettings, renderSimpleFirmware } from './simple.js';
+import { loadNewBuild } from './newbuild.js';
 
 // ------------------------------------------------------------------ tabs
 
@@ -36,6 +37,10 @@ let fromWall = false;
 export function showTab(route) {
   if (route === 'home' || route === '') route = homeRoute();
   if (linkMode() && !LINK_ROUTES.includes(route.split('/')[0])) route = 'plants';  // a dashboard link: the plants only
+  if (!linkMode() && route === 'more') {  // the plants' settings: Settings -> General in the full app
+    history.replaceState(null, '', '#settings/general');
+    route = 'settings/general';
+  }
   const [name, ...rest] = route.split('/');
   if (SIMPLE_ROUTES.includes(name)) setMode('simple');
   else if (name === 'device' || TABS.includes(name)) setMode('advanced');
@@ -45,12 +50,12 @@ export function showTab(route) {
   fromWall = ['device', 'plant'].includes(tab) && (fromWall || previousTab === 'wall');
   document.getElementById('device-to-wall').classList.toggle('d-none', !(fromWall && tab === 'device'));
   previousTab = tab;
-  for (const link of document.querySelectorAll('#tabs a')) {
-    link.classList.toggle('active', link.dataset.tab === (tab === 'device' ? 'devices' : tab));
-  }
-  for (const link of document.querySelectorAll('#simple-nav a')) {
-    link.classList.toggle('active', link.dataset.route === (tab === 'plant' ? 'plants' : tab));
-  }
+  const sideTab = { device: 'devices', plant: 'plants' }[tab] || tab;
+  for (const link of document.querySelectorAll('#tabs a[data-tab]')) link.classList.toggle('active', link.dataset.tab === sideTab);
+  for (const link of document.querySelectorAll('#simple-nav a')) link.classList.toggle('active', link.dataset.route === bottomTab(tab));
+  const current = document.querySelector('#tabs a.active > span');
+  document.getElementById('page-title').textContent = current ? current.textContent : tab === 'summary' ? 'Weekly summary' : '';
+  closeMenu();
   for (const section of document.querySelectorAll('.tab')) section.classList.toggle('d-none', section.id !== `tab-${tab}`);
   if (SIMPLE_ROUTES.includes(tab)) loadSimple(tab, rest, fromWall).catch(() => {});
   document.body.classList.toggle('wall-mode', tab === 'wall');
@@ -68,8 +73,36 @@ export function showTab(route) {
   if (tab === 'network') {
     loadNetwork().then(() => setNetworkView(['mesh', 'tree', 'floorplan'].includes(rest[0]) ? rest[0] : net.view || 'mesh'), () => {});
   }
-  if (name === 'settings') { loadSettings(); loadBackups(); loadStorage().catch(() => {}); loadAutostart().catch(() => {}); loadHomeAssistant().catch(() => {}); loadRemoteAccess().catch(() => {}); loadPush().catch(() => {}); loadWeather().catch(() => {}); renderSimulatedCount(); }
+  if (name === 'settings') { showSettingsPage(rest[0]); renderGeneralSettings(); renderSimpleFirmware(); loadNewBuild().catch(() => {}); loadSettings(); loadBackups(); loadStorage().catch(() => {}); loadAutostart().catch(() => {}); loadHomeAssistant().catch(() => {}); loadRemoteAccess().catch(() => {}); loadPush().catch(() => {}); loadWeather().catch(() => {}); renderSimulatedCount(); }
 }
+
+// The phone's bottom bar: which of its pages a route belongs to (the others are in Menu)
+function bottomTab(tab) {
+  if (['plants', 'plant'].includes(tab)) return 'plants';
+  if (linkMode()) return tab;
+  if (['dashboard', 'devices', 'device', 'charts'].includes(tab)) return 'dashboard';
+  if (['network', 'border-router'].includes(tab)) return 'network';
+  return tab;
+}
+
+// Menu (a phone): the sidebar slides in over the page; a page chosen, the backdrop or Esc closes it
+const sidebar = document.getElementById('sidebar');
+const backdrop = document.getElementById('sidebar-backdrop');
+const menuButton = document.getElementById('menu-button');
+function closeMenu() {
+  sidebar.classList.remove('open');
+  backdrop.classList.remove('open');
+  menuButton.setAttribute('aria-expanded', 'false');
+}
+menuButton.addEventListener('click', () => {
+  const open = !sidebar.classList.contains('open');
+  sidebar.classList.toggle('open', open);
+  backdrop.classList.toggle('open', open);
+  menuButton.setAttribute('aria-expanded', String(open));
+});
+backdrop.addEventListener('click', closeMenu);
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeMenu(); });
+document.getElementById('mobile-search').addEventListener('click', () => document.getElementById('palette-button').click());
 
 for (const link of document.querySelectorAll('#tabs a[data-tab]')) {
   link.addEventListener('click', (event) => { event.preventDefault(); history.replaceState(null, '', `#${link.dataset.tab}`); showTab(link.dataset.tab); });

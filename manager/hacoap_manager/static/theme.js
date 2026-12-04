@@ -68,9 +68,10 @@ if (window.matchMedia) {
   window.hacoapApplyTheme(asked || saved);
 })();
 
-// Simple or advanced (js/mode.js): marked before the page is drawn, so the other one never flashes
-try {
-  if (localStorage.getItem('hacoap-mode') !== 'advanced') document.documentElement.classList.add('simple-mode');
-} catch (error) {
-  document.documentElement.classList.add('simple-mode');
-}
+// A plants page (js/mode.js), from the address: marked before the page is drawn, so its layout never jumps
+(function () {
+  var route = location.hash.slice(1).split('/')[0];
+  if (!route || route === 'home' || ['plants', 'plant', 'alerts', 'more'].indexOf(route) >= 0) {
+    document.documentElement.classList.add('simple-mode');
+  }
+})();

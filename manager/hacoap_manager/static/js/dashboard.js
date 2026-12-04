@@ -417,7 +417,7 @@ export async function renderGuide(d) {
     [!!d.network_read, 'Read the network', 'needs the border router\'s address', runOnTab('network', 'network-refresh')],
     [!!d.release, 'Mark the release', 'the image your fleet should run (Images tab)', () => { location.hash = '#images'; }],
     [anyPhoto, 'Add a plant photo', 'on a device\'s page', () => { location.hash = '#devices'; }],
-    [autostart.enabled, 'Start with this computer', 'so history builds up (Settings)', () => { location.hash = '#settings'; }],
+    [autostart.enabled, 'Start with this computer', 'so history builds up (Settings)', () => { location.hash = '#settings/data'; }],
   ];
   const done = steps.filter(([ok]) => ok).length;
   if (done === steps.length) { box.classList.add('d-none'); return; }

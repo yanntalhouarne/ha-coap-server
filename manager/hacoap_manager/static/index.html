@@ -106,6 +106,7 @@
   <symbol id="i-upload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /> <polyline points="17 8 12 3 7 8" /> <line x1="12" x2="12" y1="3" y2="15" /></symbol>
   <symbol id="i-wifi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h.01" /> <path d="M2 8.82a15 15 0 0 1 20 0" /> <path d="M5 12.859a10 10 0 0 1 14 0" /> <path d="M8.5 16.429a5 5 0 0 1 7 0" /></symbol>
   <symbol id="i-wifi-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h.01" /><path d="M8.5 16.429a5 5 0 0 1 7 0" /><path d="M5 12.859a10 10 0 0 1 5.17-2.69" /><path d="M19 12.859a10 10 0 0 0-2.007-1.523" /><path d="M2 8.82a15 15 0 0 1 4.177-2.643" /><path d="M22 8.82a15 15 0 0 0-11.288-3.764" /><path d="m2 2 20 20" /></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="20" y1="12" y2="12" /> <line x1="4" x2="20" y1="6" y2="6" /> <line x1="4" x2="20" y1="18" y2="18" /></symbol>
   <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18" /> <path d="m6 6 12 12" /></symbol>
 </svg>
 <!-- The ha-coap logo's tree, drawn bolder so it reads at node size (the Network tab's boards) -->
@@ -117,32 +118,51 @@
     <path d="M256 168V397M163 282V322H256M349 242V281H256" fill="none" stroke-width="34"/>
   </symbol>
 </svg>
-<header class="topbar">
-  <span class="brand"><span class="logo" aria-hidden="true"></span>ha-coap<span>::fleet</span></span>
-  <ul class="tabs" id="tabs">
-    <li><a class="active" href="#dashboard" data-tab="dashboard"><kbd>1</kbd><svg class="icon" aria-hidden="true"><use href="#i-layout-dashboard"/></svg>dashboard</a></li>
-    <li><a href="#devices" data-tab="devices"><kbd>2</kbd><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg>devices</a></li>
-    <li><a href="#network" data-tab="network"><kbd>3</kbd><svg class="icon" aria-hidden="true"><use href="#i-network"/></svg>network</a></li>
-    <li><a href="#border-router" data-tab="border-router"><svg class="icon" aria-hidden="true"><use href="#i-router"/></svg>border router</a></li>
-    <li><a href="#charts" data-tab="charts"><kbd>4</kbd><svg class="icon" aria-hidden="true"><use href="#i-spline"/></svg>charts</a></li>
-    <li class="d-none" id="grafana-tab"><a href="/grafana/" target="_blank" rel="noopener"
-        title="Grafana: the fleet over months, from Prometheus (a new tab)"><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg>grafana</a></li>
-    <li><a href="#updates" data-tab="updates"><kbd>5</kbd><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>updates</a></li>
-    <li><a href="#images" data-tab="images"><kbd>6</kbd><svg class="icon" aria-hidden="true"><use href="#i-package"/></svg>images</a></li>
-    <li><a href="#builds" data-tab="builds"><kbd>7</kbd><svg class="icon" aria-hidden="true"><use href="#i-hammer"/></svg>builds</a></li>
-    <li><a href="#console" data-tab="console"><kbd>8</kbd><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg>console</a></li>
-    <li><a href="#coap" data-tab="coap"><kbd>9</kbd><svg class="icon" aria-hidden="true"><use href="#i-radio-tower"/></svg>coap</a></li>
-    <li><a href="#settings" data-tab="settings"><kbd>0</kbd><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>settings</a></li>
-  </ul>
-  <a class="btn btn-sm btn-outline-secondary ms-auto" href="#plants" title="The simple view: your plants, for a phone">simple view</a>
-  <button class="btn btn-sm btn-outline-secondary palette-button" type="button" id="palette-button"
-          title="Search for a tab, a device or an action (Ctrl+K)"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>search <kbd>Ctrl K</kbd></button>
-  <div class="dropdown">
-    <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown"
-            id="theme-button" title="Colour theme (T cycles)">theme</button>
-    <ul class="dropdown-menu dropdown-menu-end" id="theme-menu"></ul>
+<!-- The app's navigation (js/tabs.js): a sidebar on a computer, a drawer from the bottom bar's Menu on a phone.
+     A dashboard link (link-mode) only has the plants, the alerts, the network map and the charts -->
+<aside class="sidebar" id="sidebar" aria-label="Main">
+  <a class="brand" href="#plants"><span class="logo" aria-hidden="true"></span>ha-coap<span>::fleet</span></a>
+  <nav class="side-nav" id="tabs">
+    <a href="#plants" data-tab="plants"><svg class="icon" aria-hidden="true"><use href="#i-sprout"/></svg><span>Plants</span></a>
+    <a href="#alerts" data-tab="alerts"><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><span>Alerts</span><span class="nav-count d-none" id="side-alert-count"></span></a>
+    <div class="side-group link-hide">Fleet</div>
+    <a href="#dashboard" data-tab="dashboard" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-layout-dashboard"/></svg><span>Dashboard</span><kbd>1</kbd></a>
+    <a href="#devices" data-tab="devices" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg><span>Devices</span><kbd>2</kbd></a>
+    <div class="side-group link-only">More</div>
+    <a href="#charts" data-tab="charts"><svg class="icon" aria-hidden="true"><use href="#i-spline"/></svg><span>Charts</span><kbd>4</kbd></a>
+    <a href="/grafana/" target="_blank" rel="noopener" class="d-none link-hide" id="grafana-tab"
+       title="Grafana: the fleet over months, from Prometheus (a new tab)"><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg><span>Grafana</span></a>
+    <div class="side-group link-hide">Network</div>
+    <a href="#network" data-tab="network"><svg class="icon" aria-hidden="true"><use href="#i-network"/></svg><span>Map</span><kbd>3</kbd></a>
+    <a href="#border-router" data-tab="border-router" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-router"/></svg><span>Border router</span></a>
+    <div class="side-group link-hide">Firmware</div>
+    <a href="#updates" data-tab="updates" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg><span>Updates</span><kbd>5</kbd></a>
+    <a href="#images" data-tab="images" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-package"/></svg><span>Images</span><kbd>6</kbd></a>
+    <a href="#builds" data-tab="builds" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-hammer"/></svg><span>Builds</span><kbd>7</kbd></a>
+    <div class="side-group link-hide">Tools</div>
+    <a href="#console" data-tab="console" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg><span>Console</span><kbd>8</kbd></a>
+    <a href="#coap" data-tab="coap" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-radio-tower"/></svg><span>CoAP</span><kbd>9</kbd></a>
+    <div class="side-group"></div>
+    <a href="#settings" data-tab="settings" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span><kbd>0</kbd></a>
+    <a href="#more" data-tab="more" class="link-only"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></a>
+  </nav>
+  <div class="side-foot">
+    <button class="btn btn-sm btn-outline-secondary palette-button" type="button" id="palette-button"
+            title="Search for a page, a device or an action (Ctrl+K)"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>search <kbd>Ctrl K</kbd></button>
+    <div class="dropdown dropup">
+      <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown"
+              id="theme-button" title="Colour theme (T cycles)">theme</button>
+      <ul class="dropdown-menu" id="theme-menu"></ul>
+    </div>
+    <button class="btn btn-sm btn-outline-secondary d-none" type="button" id="sign-out" title="Sign this device out">sign out</button>
   </div>
-  <button class="btn btn-sm btn-outline-secondary d-none" type="button" id="sign-out" title="Sign this device out">sign out</button>
+</aside>
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+<!-- On a phone: the page's name and search at the top -->
+<header class="mobile-top">
+  <a class="brand" href="#plants"><span class="logo" aria-hidden="true"></span></a>
+  <span class="mobile-title" id="page-title">Plants</span>
+  <button class="btn btn-sm btn-link mobile-search" type="button" id="mobile-search" aria-label="Search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg></button>
 </header>
 
 <footer class="statusbar">
@@ -150,7 +170,7 @@
   <span><span id="connection" title="Live updates from the app">●</span><span id="connection-text">connecting</span></span>
   <span><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg><span id="status-devices">– devices</span></span>
   <span><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg><span id="status-activity">idle</span></span>
-  <span id="status-alerts" class="d-none"><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><a href="#dashboard" id="status-alerts-link"></a></span>
+  <span id="status-alerts" class="d-none"><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><a href="#alerts" id="status-alerts-link"></a></span>
   <span id="status-app-update" class="d-none"><a id="status-app-update-link" target="_blank" rel="noopener"></a></span>
   <span class="spacer"></span>
   <span class="d-none d-md-flex"><kbd>1</kbd>–<kbd>0</kbd> tabs <kbd>T</kbd> theme <kbd>Ctrl K</kbd> search <kbd>?</kbd> keys</span>
@@ -158,20 +178,15 @@
   <span><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span id="status-clock"></span></span>
 </footer>
 
-<!-- The simple view (js/mode.js, js/simple.js): its header, and its tabs at the bottom -->
-<header class="simple-top" id="simple-top">
-  <a class="simple-brand" href="#plants"><span class="logo" aria-hidden="true"></span>my plants</a>
-  <div class="mode-switch" role="group" aria-label="View">
-    <a href="#plants" class="on" aria-current="true">Simple</a>
-    <a href="#dashboard">Advanced</a>
-  </div>
-</header>
-<nav class="simple-nav" id="simple-nav" aria-label="Main">
+<!-- On a phone: the main pages at the bottom, and Menu for the others (the sidebar, as a drawer) -->
+<nav class="bottom-nav" id="simple-nav" aria-label="Main">
   <a href="#plants" data-route="plants"><svg class="icon" aria-hidden="true"><use href="#i-sprout"/></svg>Plants</a>
   <a href="#alerts" data-route="alerts"><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg>Alerts<span class="nav-badge d-none" id="simple-alert-count"></span></a>
-  <a href="#network" data-route="network" class="link-only"><svg class="icon" aria-hidden="true"><use href="#i-network"/></svg>Network</a>
+  <a href="#dashboard" data-route="dashboard" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-layout-dashboard"/></svg>Fleet</a>
+  <a href="#network" data-route="network"><svg class="icon" aria-hidden="true"><use href="#i-network"/></svg>Network</a>
   <a href="#charts" data-route="charts" class="link-only"><svg class="icon" aria-hidden="true"><use href="#i-spline"/></svg>Charts</a>
-  <a href="#more" data-route="more"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>Settings</a>
+  <a href="#more" data-route="more" class="link-only"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>Settings</a>
+  <button type="button" class="link-hide" id="menu-button" aria-controls="sidebar" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg>Menu</button>
 </nav>
 
 <main class="container-fluid pt-3">
@@ -1111,16 +1126,22 @@
   </section>
 
   <section id="tab-settings" class="tab d-none">
+    <!-- Pages (js/settings.js): #settings/<page>; each card says which with data-page. The search box looks in every page -->
     <div class="settings-layout">
-      <nav class="settings-nav" id="settings-nav" aria-label="Settings sections"></nav>
+      <div class="settings-side">
+        <input class="form-control form-control-sm settings-search" id="settings-search" type="search" placeholder="Search the settings"
+               aria-label="Search the settings">
+        <nav class="settings-nav" id="settings-nav" aria-label="Settings pages"></nav>
+      </div>
       <div class="settings-main">
-        <div class="card mb-4">
-          <div class="card-header">Settings</div>
-          <div class="card-body">
-            <form id="settings-form" class="row g-3"></form>
-          </div>
+        <p class="text-body-secondary d-none" id="settings-no-match">No setting matches.</p>
+        <div id="settings-general" data-page="general"></div>
+        <div id="settings-fields"></div>
+        <div class="card mb-4" data-page="firmware">
+          <div class="card-header">The boards' firmware</div>
+          <div class="card-body" id="settings-firmware-body"></div>
         </div>
-        <div class="card mb-4" id="section-notifications" data-nav="Notifications">
+        <div class="card mb-4" id="section-notifications" data-page="notifications" data-nav="Notifications">
           <div class="card-header">Notifications and app updates</div>
           <div class="card-body">
             <h6>Browser notifications</h6>
@@ -1136,7 +1157,7 @@
               alert comes at most once every 6 hours, and alerts raised together come as one.</p>
             <div id="push-section" class="small mb-3"></div>
             <h6>App updates</h6>
-            <p class="small text-body-secondary mb-2">With <b>Check GitHub for app updates</b> on (above), the app asks
+            <p class="small text-body-secondary mb-2">With <b>Check GitHub for app updates</b> on (Settings → General), the app asks
               GitHub once a day whether a newer fleet manager is out, and says so in the status bar. Nothing else is sent.</p>
             <div class="d-flex align-items-center gap-2">
               <button class="btn btn-outline-secondary" id="app-update-check" type="button">Check now</button>
@@ -1144,7 +1165,7 @@
             </div>
           </div>
         </div>
-        <div class="card mb-4" id="section-weather" data-nav="Weather">
+        <div class="card mb-4" id="section-weather" data-page="plants" data-nav="Weather">
           <div class="card-header">Weather</div>
           <div class="card-body">
             <p class="small text-body-secondary mb-2">The weather where the plants are, from Open-Meteo (open-meteo.com:
@@ -1162,7 +1183,7 @@
             <div id="weather-results" class="small" style="max-width: 30rem"></div>
           </div>
         </div>
-        <div class="card mb-4" id="section-background" data-nav="Background">
+        <div class="card mb-4" id="section-background" data-page="data" data-nav="Background">
           <div class="card-header">Running in the background</div>
           <div class="card-body">
             <p class="small text-body-secondary mb-2">History, alerts and network readings only build up while the app
@@ -1177,7 +1198,7 @@
             <div class="form-text">Stops collecting until it starts again. It waits for an update, build or setup step to finish.</div>
           </div>
         </div>
-        <div class="card mb-4" id="section-home-assistant" data-nav="Home Assistant">
+        <div class="card mb-4" id="section-home-assistant" data-page="homeassistant" data-nav="Home Assistant">
           <div class="card-header">Home Assistant history</div>
           <div class="card-body">
             <p class="small text-body-secondary mb-2">Home Assistant already has your boards' readings from before the app
@@ -1211,7 +1232,7 @@
               this page. Importing twice adds nothing new.</div>
           </div>
         </div>
-        <div class="card mb-4" id="section-other-devices" data-nav="Other devices">
+        <div class="card mb-4" id="section-other-devices" data-page="devices" data-nav="Other devices">
           <div class="card-header">Other devices</div>
           <div class="card-body">
             <p class="small text-body-secondary mb-2">By default only this computer opens the app (and SSH tunnels to
@@ -1282,7 +1303,7 @@
             </div>
           </div>
         </div>
-        <div class="card mb-4" id="section-data-and-backups" data-nav="Data and backups">
+        <div class="card mb-4" id="section-data-and-backups" data-page="data" data-nav="Data and backups">
           <div class="card-header">Data</div>
           <div class="card-body">
             <h6>Space used</h6>
@@ -1355,7 +1376,7 @@
             <a class="btn btn-outline-secondary" href="/api/report" download>Download a problem report</a>
           </div>
         </div>
-        <div class="card mb-4" id="section-demo" data-nav="Demo">
+        <div class="card mb-4" id="section-demo" data-page="advanced" data-nav="Demo">
           <div class="card-header">Try the demo</div>
           <div class="card-body">
             <p class="small text-body-secondary mb-2">Opens a second fleet manager, in a new tab, with 9 simulated
@@ -1364,7 +1385,7 @@
             <button class="btn btn-outline-primary" id="demo-start" type="button"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg> Start the demo</button>
           </div>
         </div>
-        <div class="card mb-4" id="section-about" data-nav="About">
+        <div class="card mb-4" id="section-about" data-page="general" data-nav="About">
           <div class="card-header">About</div>
           <div class="card-body"><dl class="row mb-0" id="about"></dl></div>
         </div>

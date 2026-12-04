@@ -71,8 +71,9 @@ export function renderNewBuild() {
 // Firmware; in the advanced view, Update all
 export function firmwareAction(simpleView = false) {
   if (simpleView) {
-    return h('a', { class: 'btn btn-sm btn-outline-primary text-nowrap', href: '#more',
-      onclick: () => setTimeout(() => document.getElementById('simple-firmware')?.scrollIntoView({ block: 'start' }), 50) },
+    // From a dashboard link, its Settings page (Firmware in it); in the full app, Settings -> Firmware
+    return h('a', { class: 'btn btn-sm btn-outline-primary text-nowrap', href: linkMode() ? '#more' : '#settings/firmware',
+      onclick: () => linkMode() && setTimeout(() => document.getElementById('simple-firmware')?.scrollIntoView({ block: 'start' }), 50) },
     'Settings → Firmware');
   }
   if (linkView() || runningJob()) return null;
