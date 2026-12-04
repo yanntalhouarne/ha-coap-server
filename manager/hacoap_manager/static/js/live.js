@@ -1,7 +1,7 @@
 // Live events from the app, the status bar, and the app's status.
 
 import { refreshGrafanaCards } from './grafana.js';
-import { api, notify, state, withKey } from './core.js';
+import { api, h, notify, state, withKey } from './core.js';
 import { currentRoute } from './tabs.js';
 import { loadAlerts, loadDashboard, onAlert } from './dashboard.js';
 import { loadDevices, removing, renderDevices, renderUpdateBadges } from './devices.js';
@@ -152,6 +152,7 @@ export function renderClock() {
 
 export async function loadStatus() {
   state.status = await api('GET', '/api/status', undefined, { quiet: true });
+  newCode(state.status.code);
   document.getElementById('demo-banner').classList.toggle('d-none', !state.status.demo);
   document.getElementById('sign-out').classList.toggle('d-none', state.status.access !== 'remote');
   // Grafana, served by the app under /grafana/ while it answers on this computer
@@ -162,4 +163,28 @@ export async function loadStatus() {
   document.documentElement.classList.toggle('link-view', Boolean(state.status.view_only));
   document.title = state.status.demo ? 'Demo · HA-CoAP Fleet Manager' : 'HA-CoAP Fleet Manager';
   return state.status;
+}
+
+// ------------------------------------------------------------------ new code after a deploy
+
+// The app restarted with other code for the page (a deploy): this page loads again, at once when
+// nothing is being typed or open in a dialog; otherwise a bar says so, with Reload. A page left
+// open (in Home Assistant, on a wall tablet) would otherwise run the old code for days.
+let loadedCode = null;
+
+function busyTyping() {
+  const el = document.activeElement;
+  const typing = el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
+  return typing || Boolean(document.querySelector('.modal.show'));
+}
+
+function newCode(code) {
+  if (!code) return;
+  if (loadedCode === null) { loadedCode = code; return; }
+  if (code === loadedCode) return;
+  if (!busyTyping()) { location.reload(); return; }
+  if (document.getElementById('app-updated')) return;
+  document.body.append(h('div', { id: 'app-updated', class: 'app-updated', role: 'status' },
+    'The app was updated.',
+    h('button', { class: 'btn btn-sm btn-primary', type: 'button', onclick: () => location.reload() }, 'Reload')));
 }

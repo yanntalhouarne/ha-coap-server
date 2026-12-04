@@ -406,6 +406,10 @@ def test_a_dashboard_links_live_events(services, monkeypatch):
             services.events.publish("build-log", line="secret build output")  # not for a link
             services.events.publish("devices")
             assert ws.receive_json()["type"] == "devices"
+            # Updates too: its plants show which boards are updating (their page, in Home Assistant)
+            services.events.publish("job", job={"id": "j1", "state": "running", "targets": []})
+            assert ws.receive_json()["type"] == "job"
+            assert dashboard.get("/api/updates", headers={remote.KEY_HEADER: key}).status_code == 200
             link_id = next(iter(services.remote.describe()["links"]))["id"]
             services.remote.revoke_link(link_id)
             with pytest.raises(WebSocketDisconnect) as closed:

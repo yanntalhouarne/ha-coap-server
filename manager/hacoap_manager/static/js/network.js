@@ -5,7 +5,7 @@
 import { ago, api, busy, h, linkMode, notify, onUsb, pct, photoUrl, powerText, state, svg, when } from './core.js';
 import { currentRoute } from './tabs.js';
 import { daysText } from './dashboard.js';
-import { deviceName, devicePath, imageStatus, otherName, pingDevice, updateActivity } from './devices.js';
+import { deviceName, devicePath, imageStatus, otherName, pingDevice, updateActivity, updateBadge } from './devices.js';
 import { startPumping, waitForBoard } from './motion.js';
 import { renderChannelScan, renderFloorplan } from './floorplan.js';
 import { renderNetFrame, renderNetworkEvents } from './netframe.js';
@@ -900,7 +900,8 @@ export function boardCard(device) {
     h('div', { class: 'net-board-name' }, deviceName(device)),
     otherName(device) ? h('div', { class: 'net-board-plant' }, otherName(device)) : null,
     h('div', { class: 'text-body-secondary mb-2' }, h('span', { class: `online-dot ${device.online ? 'on' : 'off'}` }),
-      device.online ? 'online' : 'offline', device.last_seen ? ` · read ${ago(device.last_seen)}` : ''),
+      device.online ? 'online' : 'offline', device.last_seen ? ` · read ${ago(device.last_seen)}` : '',
+      updateBadge(device.device_id)),  // in an update: queued, updating 42 %, restarting...
     h('div', { class: 'net-stats' },
       stat('Battery', pct(device.battery), forecast),
       stat('Soil', pct(device.soil_moisture), water),

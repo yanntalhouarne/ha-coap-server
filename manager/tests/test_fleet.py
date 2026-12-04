@@ -376,3 +376,10 @@ async def test_the_newest_build_and_the_boards_behind_it(services, client):
     services.images.delete(NEW_HASH)  # its image gone from the library: no notice
     db.upsert_device("aa", image_hash=OLD_HASH)
     assert (await client.get("/api/firmware/newest")).json() is None
+
+
+async def test_the_status_says_which_code_the_page_runs(client):
+    # A page that loaded other code (before a deploy) loads again when it reconnects
+    from hacoap_manager import app as app_module
+    code = (await client.get("/api/status")).json()["code"]
+    assert len(code) == 16 and code == app_module.page_code_id()

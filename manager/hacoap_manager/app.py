@@ -49,6 +49,17 @@ from .updates import UpdateError, UpdateManager
 log = logging.getLogger(__name__)
 
 STATIC = Path(__file__).parent / "static"
+
+
+def page_code_id():
+    """A fingerprint of the page's code (every file under static/: path, size, time), made at
+    start: an open page that finds another one after the app restarted (a deploy) loads again."""
+    digest = hashlib.sha256(__version__.encode())
+    for path in sorted(STATIC.rglob("*")):
+        if path.is_file():
+            stat = path.stat()
+            digest.update(f"{path.relative_to(STATIC).as_posix()}:{stat.st_size}:{stat.st_mtime_ns}".encode())
+    return digest.hexdigest()[:16]
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 CHANGE_HEADER = "x-hacoap"
 SIGNED_OUT_PATHS = ("/login", "/api/login", "/static/", "/v/", "/ca.crt")  # the sign-in page and what it loads, the
@@ -405,10 +416,13 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         samples = await asyncio.to_thread(metrics.collect, s.db, s.inventory, s.db.open_alerts(), __version__)
         return Response(metrics.render(samples), media_type="text/plain; version=0.0.4; charset=utf-8")
 
+    code_id = page_code_id()
+
     @app.get("/api/status")
     async def status(request: Request):
         return {
             "version": __version__,
+            "code": code_id,  # the page's code: a page that loaded other code loads again
             "demo": s.demo,
             "access": request.state.access,  # "remote" on another device (signed in)
             "view_only": request.state.view_only,  # a view-only dashboard link

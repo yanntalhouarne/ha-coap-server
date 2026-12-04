@@ -782,6 +782,10 @@ body.map-big-open { overflow: hidden; }
 .boot-key .icon { width: .8rem; height: .8rem; }
 .boot-key.yours { color: var(--t-green); }
 .boot-key.development { color: var(--t-yellow); opacity: .85; }
+/* The app was updated (a deploy) while this page was being used: Reload */
+.app-updated { position: fixed; left: 50%; bottom: 3.5rem; transform: translateX(-50%); z-index: 2000; display: flex; gap: .75rem;
+  align-items: center; padding: .5rem .75rem; border-radius: .5rem; background: var(--t-bg-deep); color: var(--t-text);
+  border: 1px solid var(--t-blue); box-shadow: 0 6px 24px rgb(0 0 0 / 35%); }
 /* A newer firmware build than some boards run (dashboard, Devices view), with its Update button */
 .new-build { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; padding: .6rem .85rem; border-radius: .5rem;
   border: 1px solid color-mix(in srgb, var(--t-blue) 45%, transparent); background: color-mix(in srgb, var(--t-blue) 10%, transparent); }
