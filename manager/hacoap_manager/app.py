@@ -21,6 +21,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.routing import Route
 
 import re
 
@@ -28,6 +29,7 @@ from . import (__version__, aiproviders, assistant, autostart, backup, coap, con
                homeassistant, housekeeping,
                grafana, kconfig, keybackup, mcuboot, metrics, naming, otctl, push, remote, report, serial_ports, signing, summary,
                swd, tls, weather)
+from . import mcpserver
 from .alerts import AlertService
 from .autowater import AutoWatering, RuleError, checked_rule, rule_of
 from .autowater import watch as autowater_watch
@@ -307,6 +309,7 @@ def _link_key(request):
 def create_app(services, background_tasks=True, on_quit=None, port=None):
     listener = None
     grafana_proxy = grafana.GrafanaProxy(services.settings.grafana_url)
+    mcp_endpoint = mcpserver.Endpoint(services, __version__)  # /mcp: Claude Desktop, Claude Code (mcpserver.py)
 
     async def follow_remote_access():
         """Listens for other devices on this computer's addresses in the chosen networks, as
@@ -338,6 +341,7 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         if listener is not None:
             await listener.stop()
         await grafana_proxy.close()
+        await mcp_endpoint.close()
         if services.push is not None:
             await services.push.close()
         if services.weather is not None:
@@ -350,9 +354,32 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
     s = services
     app.state.grafana = grafana_proxy  # the tests swap its client for a fake Grafana
 
+    async def mcp_guard(request, call_next):
+        """An AI client (/mcp, mcpserver.py): its key as a bearer token (an MCP client can't send the
+        app's header, and doesn't need to: a page from another site can't send the key), from this
+        computer or a chosen network. Never a browser's session: the key says which client it is."""
+        auth = request.headers.get("authorization", "")
+        key = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
+        address = request.client.host if request.client else ""
+        access = _access(s, request.client, request.headers.get("host", ""), {}, key)
+        if access is None:
+            return JSONResponse({"detail": "This app only answers on this computer (127.0.0.1)"}, status_code=403)
+        link = s.remote.link(key, address, even_off=access == "local")             if s.remote is not None and access in ("local", "link") else None
+        if (link or {}).get("kind") != "ai":
+            # 403, not 401: a 401 sends MCP clients looking for an OAuth sign-in the app doesn't have
+            return JSONResponse({"detail": "This needs an AI client key: Settings → AI assistant, in the app"},
+                                status_code=403)
+        request.state.access = "ai"
+        request.state.view_only = False
+        request.state.mcp_actor = f"the AI client “{link['name']}”"
+        request.state.base_url = f"{request.url.scheme}://{request.headers.get('host', '')}"
+        return await call_next(request)
+
     @app.middleware("http")
     async def guard(request: Request, call_next):
         path = request.url.path
+        if path == mcpserver.PATH:
+            return await mcp_guard(request, call_next)
         key = _link_key(request)
         access = _access(s, request.client, request.headers.get("host", ""), request.cookies, key)
         if access is None:
@@ -363,6 +390,8 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
                 return JSONResponse({"detail": "This dashboard link doesn't work any more"}, status_code=401)
             return HTMLResponse(LINK_REVOKED_PAGE, status_code=401)
         link = s.remote.link(key, request.client.host if request.client else "") if access == "link" else None
+        if access == "link" and (link or {}).get("kind") == "ai":
+            return JSONResponse({"detail": "An AI client key only opens /mcp"}, status_code=403)
         if access == "link" and (link or {}).get("kind") == "home_assistant":
             if not _ha_link_allows(request.method, path):
                 return JSONResponse({"detail": "A Home Assistant link only reads and updates the boards' firmware"},
@@ -2230,7 +2259,10 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
                                           str(body.get("kind") or "dashboard"))
         except remote.RemoteError as exc:
             raise _bad_request(exc)
-        addresses = [f"http://{a}:{port}/?key={key}#plants" for a in s.remote.addresses()] if port else []
+        if body.get("kind") == "ai":  # where an AI client reaches the app (mcpserver.py): here, and on the networks
+            addresses = [f"http://{a}:{port}{mcpserver.PATH}" for a in ["127.0.0.1", *s.remote.addresses()]] if port else []
+        else:
+            addresses = [f"http://{a}:{port}/?key={key}#plants" for a in s.remote.addresses()] if port else []
         return {**(await remote_access(request)), "link": {"key": key, "addresses": addresses}}
 
     @app.delete("/api/remote-access/links/{link_id}")
@@ -2250,6 +2282,8 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         host = websocket.headers.get("host", "")
         key = websocket.query_params.get("key")
         access = _access(s, websocket.client, host, websocket.cookies, key)
+        if access == "link" and (s.remote.link(key, websocket.client.host) or {}).get("kind") == "ai":
+            access = None  # an AI client's key only opens /mcp
         if access not in ("local", "remote", "link") or (origin and origin.split("//", 1)[-1] != host):
             await websocket.close(code=1008)
             return
@@ -2279,6 +2313,8 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
                 pass
 
     # ------------------------------------------------------------ the page
+
+    app.router.routes.append(Route(mcpserver.PATH, endpoint=mcp_endpoint, methods=["GET", "POST", "DELETE"]))
 
     @app.get("/")
     async def index():

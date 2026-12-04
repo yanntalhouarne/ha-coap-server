@@ -31,5 +31,6 @@ PyInstaller.__main__.run([
     "--collect-submodules", "smpclient",
     "--collect-submodules", "smp",
     "--collect-submodules", "anthropic",  # imported when the assistant first asks Claude
+    "--collect-submodules", "mcp", "--collect-submodules", "mcp_types",  # /mcp, loaded at its first request
 ])
 print(f"Built {HERE / 'dist' / ('hacoap-manager.exe' if sys.platform == 'win32' else 'hacoap-manager')}")

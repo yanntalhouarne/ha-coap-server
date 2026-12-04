@@ -9,3 +9,4 @@ platformdirs~=4.13
 cryptography~=50.0
 httpx~=0.28            # Grafana under /grafana/ (grafana.py), the AI services (aiproviders.py)
 anthropic~=2.17        # Claude, for the AI assistant (aiproviders.py)
+mcp~=2.3               # the MCP server for Claude Desktop and Claude Code (mcpserver.py)

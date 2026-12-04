@@ -369,6 +369,34 @@ async def test_a_dashboard_link_has_no_assistant(services):
     assert services.settings.ai_service == ""
 
 
+async def test_an_ai_client_key_opens_the_mcp_server_only(services):
+    pytest.importorskip("mcp")
+    await allow_home_network(services)
+    async with client_for(services) as local:
+        made = (await local.post("/api/remote-access/links", json={"name": "Claude Code", "kind": "ai"}, headers=CHANGE)).json()
+    key = made["link"]["key"]
+    assert made["link"]["addresses"] == ["http://127.0.0.1:8710/mcp", "http://192.168.50.178:8710/mcp"]
+    initialize = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}}
+    mcp_headers = {"Accept": "application/json, text/event-stream", "Authorization": f"Bearer {key}"}
+    async with client_for(services, "192.168.50.30", SERVER) as laptop:
+        response = await laptop.post("/mcp", json=initialize, headers=mcp_headers)
+        assert response.status_code == 200 and response.json()["result"]["serverInfo"]["name"] == "ha-coap-fleet"
+        # Not a dashboard link: no page, no plants, no live events
+        for path in ("/", "/api/devices", "/api/wall"):
+            assert (await laptop.get(path, headers={remote.KEY_HEADER: key})).status_code == 403, path
+            assert (await laptop.get(f"{path}?key={key}")).status_code == 403, path
+    # Another device that isn't signed in, or other devices turned off: nothing
+    async with client_for(services, "192.168.50.30", SERVER) as laptop:
+        assert (await laptop.post("/mcp", json=initialize, headers={**mcp_headers, "Authorization": "Bearer x"})).status_code == 403
+    async with client_for(services) as local:
+        assert (await local.put("/api/remote-access", json={"enabled": False}, headers=CHANGE)).status_code == 200
+    async with client_for(services, "192.168.50.30", SERVER) as laptop:
+        assert (await laptop.post("/mcp", json=initialize, headers=mcp_headers)).status_code == 403
+    async with client_for(services) as local:  # on this computer the key still works
+        assert (await local.post("/mcp", json=initialize, headers=mcp_headers)).status_code == 200
+
+
 async def test_links_from_another_device_take_the_password_again(services):
     await allow_home_network(services)
     key = (await make_link(services))["link"]["key"]

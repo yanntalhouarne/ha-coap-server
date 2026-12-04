@@ -392,7 +392,7 @@ def _named_alert(services, alert, clock):
         ("dismissed" if named["dismissed"] else "cleared")
     if named.get("snoozed_until") and named["snoozed_until"] > clock.now:
         state = "snoozed"
-    return {"title": named["title"], "level": named["level"], "message": named["message"], "state": state,
+    return {"id": named["id"], "title": named["title"], "level": named["level"], "message": named["message"], "state": state,
             "raised": named["raised"], "cleared": named["cleared"],
             "page": f"#device/{named['device_id']}" if named["device_id"] else None}
 

@@ -1336,6 +1336,35 @@
               or this page. The conversation is kept in the app for a day, not on disk.</div>
           </div>
         </div>
+        <div class="card mb-4" id="section-mcp" data-page="ai" data-nav="Claude Desktop and Claude Code">
+          <div class="card-header">Claude Desktop and Claude Code</div>
+          <div class="card-body">
+            <p class="small text-body-secondary mb-2">Use the fleet from Claude Desktop or Claude Code on your computers,
+              with your Claude subscription: no API key, nothing billed by the app. Claude gets the same look-ups as
+              <a href="#ask">Ask</a>, and can also water a plant (its usual run), beep a board or read it again, and
+              snooze or dismiss an alert. Claude asks you before each of those, and each goes in the activity log under
+              the key's name. It can't update, rename or change settings.</p>
+            <form id="mcp-form" class="row g-2 mb-2">
+              <div class="col-sm-6">
+                <label class="form-label small mb-1" for="mcp-name">A name for the key</label>
+                <input class="form-control form-control-sm" id="mcp-name" maxlength="60" autocomplete="off"
+                       placeholder="Claude on my laptop">
+              </div>
+              <div class="col-sm-6 d-none" id="mcp-password-col">
+                <label class="form-label small mb-1" for="mcp-password">Your password (this is another device)</label>
+                <input class="form-control form-control-sm" id="mcp-password" type="password" autocomplete="current-password">
+              </div>
+              <div class="col-12"><button class="btn btn-sm btn-primary" type="submit">Make a key</button></div>
+            </form>
+            <div id="mcp-new"></div>
+            <div class="small mb-2" id="mcp-keys"></div>
+            <div class="form-text">A key only opens this, from this computer or the networks chosen in
+              <a href="#settings/devices">Phone &amp; other devices</a> (on another computer, turn those on first).
+              It's shown once; revoke it here. Between computers the app speaks plain HTTP: fine at home or over
+              ZeroTier, not over the internet. claude.ai in a browser and the Claude phone app can't reach it: their
+              connectors call from Anthropic's servers.</div>
+          </div>
+        </div>
         <div class="card mb-4" id="section-other-devices" data-page="devices" data-nav="Other devices">
           <div class="card-header">Other devices</div>
           <div class="card-body">

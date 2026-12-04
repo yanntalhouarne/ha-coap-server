@@ -1,10 +1,11 @@
 // The AI assistant: the Ask page (questions about the fleet, answered by an AI service with the
-// user's own key, assistant.py on the app's side) and its card in Settings → AI assistant.
+// user's own key, assistant.py on the app's side) and its card in Settings → AI assistant; and the
+// keys for Claude Desktop and Claude Code (the app's MCP server, mcpserver.py), in the card under it.
 // The answers are the model's: drawn from a little markdown by building elements (text only ever as
 // text), with links only to the app's own pages (#…) or to https:// addresses.
 
-import { api, busy, h, notify } from './core.js';
-import { ask } from './dialog.js';
+import { api, busy, h, notify, state, when } from './core.js';
+import { ask, showText } from './dialog.js';
 
 const STORE = 'hacoap-chat';  // this tab's conversation (sessionStorage): the page reloaded keeps it
 const EXAMPLES = [
@@ -312,6 +313,7 @@ export async function loadAssistantSettings() {
   showService();
   field('ai-state').textContent = info.ready ? 'Ready: ask on the Ask page.' : info.service ? 'Not ready yet: a key and a model.' : '';
   renderUsage(info.usage || []);
+  loadMcpKeys().catch(() => {});
 }
 
 function typed() {
@@ -339,4 +341,76 @@ field('ai-forget').addEventListener('click', async () => {
   if (!await ask(`Remove the saved key for ${label}? The app forgets it; the key still works at the service until you delete it there.`,
     { ok: 'Remove', danger: true })) return;
   await api('PUT', '/api/assistant', { ...typed(), model: field('ai-model').value.trim(), key: '' }).then(() => { notify('Key removed', 'success', 2000); loadAssistantSettings().catch(() => {}); }, () => {});
+});
+
+// ------------------------------------------------------------------ Settings → Claude Desktop and Claude Code
+
+const local = () => !state.status || state.status.access === 'local';
+const withPassword = () => (local() ? {} : { headers: { 'X-HACoap-Password': field('mcp-password').value } });
+
+async function loadMcpKeys() {
+  field('mcp-password-col').classList.toggle('d-none', local());
+  const st = await api('GET', '/api/remote-access', undefined, { quiet: true });
+  const keys = (st.links || []).filter((link) => link.kind === 'ai');
+  field('mcp-keys').replaceChildren(!keys.length ? h('span', { class: 'text-body-secondary' }, 'No key yet.')
+    : h('ul', { class: 'list-unstyled mb-0' }, keys.map((key) => h('li', { class: 'd-flex align-items-center gap-2 py-1' },
+      h('div', { class: 'flex-grow-1 text-truncate' }, h('b', {}, key.name),
+        h('div', { class: 'text-body-secondary' }, `made ${when(key.created)}, `,
+          key.last_used ? `last used ${when(key.last_used)} from ${key.address}` : 'never used yet')),
+      h('button', { class: 'btn btn-sm btn-outline-danger text-nowrap', type: 'button', onclick: async (event) => {
+        if (!await ask(`Revoke the key "${key.name}"? Claude stops reaching the fleet with it at once.`, { ok: 'Revoke', danger: true })) return;
+        busy(event.target, async () => {
+          await api('DELETE', `/api/remote-access/links/${encodeURIComponent(key.id)}`, undefined, withPassword());
+          field('mcp-new').replaceChildren();
+          loadMcpKeys().catch(() => {});
+        });
+      } }, 'Revoke')))));
+}
+
+// How to add it: Claude Code's command, and Claude Desktop's config (through the mcp-remote bridge,
+// as Claude Desktop's own connectors call from Anthropic's servers, which can't reach a home network)
+function mcpSetup(url, key) {
+  const code = `claude mcp add --transport http --scope user ha-coap ${url} --header "Authorization: Bearer ${key}"`;
+  const desktop = JSON.stringify({ mcpServers: { 'ha-coap': { command: 'npx',
+    args: ['-y', 'mcp-remote', url, '--allow-http', '--transport', 'http-only', '--header', 'Authorization:${AUTH_HEADER}'],
+    env: { AUTH_HEADER: `Bearer ${key}` } } } }, null, 2);
+  const copy = (text) => h('button', { class: 'btn btn-sm btn-outline-secondary', type: 'button', onclick: async () => {
+    try { await navigator.clipboard.writeText(text); notify('Copied', 'success', 2000); } catch { await showText('Copy it from here:', text); }
+  } }, 'Copy');
+  return [
+    h('div', { class: 'mt-2 mb-1' }, h('b', {}, 'Claude Code'), ': run this once, in a terminal:'),
+    h('div', { class: 'd-flex gap-2 align-items-start' }, h('pre', { class: 'mcp-snippet flex-grow-1 mb-0' }, code), copy(code)),
+    h('div', { class: 'mt-2 mb-1' }, h('b', {}, 'Claude Desktop'), ': in Settings → Developer → Edit Config, put this in ',
+      h('code', {}, 'claude_desktop_config.json'), ' (next to what\'s there already, under "mcpServers"), then quit and open ',
+      'Claude Desktop again. It needs Node.js (nodejs.org) for the bridge, mcp-remote.'),
+    h('div', { class: 'd-flex gap-2 align-items-start' }, h('pre', { class: 'mcp-snippet flex-grow-1 mb-0' }, desktop), copy(desktop)),
+    h('div', { class: 'mt-2 text-body-secondary' }, 'Then ask Claude about your plants: "which plants need water?". ',
+      'In Claude Code, /mcp shows whether it connected.'),
+  ];
+}
+
+field('mcp-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const name = field('mcp-name').value.trim();
+  if (!name) { notify('Name the key: which computer or app it\'s for', 'warning'); return; }
+  busy(event.submitter, async () => {
+    const made = await api('POST', '/api/remote-access/links', { name, kind: 'ai' }, withPassword());
+    field('mcp-name').value = '';
+    const key = made.link.key;
+    const addresses = made.link.addresses.length ? made.link.addresses : [`${location.origin}/mcp`];
+    // From another computer, its address on the network (the first other than this computer's own)
+    const choice = h('select', { class: 'form-select form-select-sm w-auto', 'aria-label': 'The address Claude uses' },
+      addresses.map((url) => h('option', { value: url }, url)));
+    choice.value = addresses.find((url) => !url.includes('//127.0.0.1')) || addresses[0];
+    const steps = h('div');
+    const show = () => steps.replaceChildren(...mcpSetup(choice.value, key));
+    choice.addEventListener('change', show);
+    show();
+    field('mcp-new').replaceChildren(h('div', { class: 'alert alert-info py-2 small' },
+      h('div', { class: 'mb-2' }, h('b', {}, 'Copy it now: '), 'the key isn\'t shown again (make another if it\'s lost).'),
+      h('div', { class: 'd-flex flex-wrap gap-2 align-items-center' }, 'Where Claude runs:', choice,
+        h('span', { class: 'text-body-secondary' }, '(127.0.0.1: on this computer; the others: from another one)')),
+      steps));
+    loadMcpKeys().catch(() => {});
+  });
 });
