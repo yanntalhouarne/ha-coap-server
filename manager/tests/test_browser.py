@@ -296,3 +296,10 @@ def test_one_frame_for_every_page(page):
     dom = page("settings/advanced")                                  # a page of Settings: its cards, the others hidden
     assert 'class="settings-nav-link active" aria-current="page">Advanced' in dom
     assert re.search(r'class="card mb-4" data-page="advanced"><div class="card-header">Ports', dom)
+
+
+def test_the_reading_font(page):
+    dom = page("settings/general")                               # off by default: mono everywhere, the choice offered
+    assert "data-font=" not in dom.split("<body")[0] and "Mono: JetBrains Mono everywhere" in dom
+    dom = page("?font=reading#settings/general")                 # on: marked before the page is drawn
+    assert 'data-font="reading"' in dom.split("<body")[0] and "Reading: sentences in this device" in dom

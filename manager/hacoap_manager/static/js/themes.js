@@ -12,6 +12,16 @@ export function showShortcuts() {
   bootstrap.Modal.getOrCreateInstance(document.getElementById('keys-modal')).show();
 }
 
+// The reading font, or mono everywhere (the default): remembered on this device, like the colours
+export const fontChoice = () => (document.documentElement.getAttribute('data-font') === 'reading' ? 'reading' : 'mono');
+export function setFont(font) {
+  // As theme.js does at the start (here too: an older cached theme.js doesn't have it)
+  if (font === 'reading') document.documentElement.setAttribute('data-font', 'reading');
+  else document.documentElement.removeAttribute('data-font');
+  try { localStorage.setItem('hacoap-font', font); } catch (error) { /* not remembered */ }
+  if (net.state && net.state.topology) redrawNetwork();  // its labels are measured
+}
+
 export function setTheme(id) {
   const theme = window.hacoapApplyTheme(id === null ? document.documentElement.getAttribute('data-theme-choice') : id);
   try { localStorage.setItem('hacoap-theme', theme.id); } catch (error) { /* not remembered */ }

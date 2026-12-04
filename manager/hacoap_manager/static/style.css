@@ -868,6 +868,17 @@ body.map-big-open { overflow: hidden; }
 tr.device-row { cursor: pointer; }
 .device-panel { --bs-offcanvas-width: min(26rem, 100vw); background: var(--t-bg); color: var(--t-text); border-left: 1px solid var(--t-border-subtle); }
 .device-panel .offcanvas-header { border-bottom: 1px solid var(--t-border-subtle); }
+/* The reading font (Settings -> General, off by default; this device only): sentences in the device's own
+   font, easier to read; the labels, numbers, names of things and code keep JetBrains Mono, and the look */
+[data-theme][data-font="reading"] {
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --bs-body-font-family: var(--sans);
+  --bs-body-font-size: .9rem;
+}
+[data-font="reading"] body { font-variant-numeric: tabular-nums; }
+[data-font="reading"] :is(.brand, .side-group, kbd, code, pre, .mono, .card-header, h5, h6, .h5, .h6, .table > thead th, .badge,
+  .tile-value, .tile-label, .statusbar, .net-stat-label, .net-section, .hero-label, .simple-h, .tl-day, .build-log,
+  fieldset legend) { font-family: var(--mono); }
 /* In-app dialogs (js/dialog.js), in place of the browser's confirm() and prompt() */
 .ask-dialog { padding: 0; width: min(28rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); border: 1px solid var(--t-border-strong);
   border-radius: 2px; background: var(--t-surface); color: var(--t-text); box-shadow: 0 1rem 3rem rgba(0, 0, 0, .45); }

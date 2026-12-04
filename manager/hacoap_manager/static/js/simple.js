@@ -10,7 +10,7 @@ import { daysText, alertItem, dismissAllAlerts } from './dashboard.js';
 import { lineChart } from './charts.js';
 import { devicePath, pingDevice, updateBadge } from './devices.js';
 import { showPumping, startPumping, waitForBoard } from './motion.js';
-import { setTheme } from './themes.js';
+import { fontChoice, setFont, setTheme } from './themes.js';
 import { refillTank, tankBar, tankLasts, tankText, wateringReport } from './watering.js';
 import { byWhom } from './timeline.js';
 import { careDone, careSection, dueText, everyText, isDue } from './care.js';
@@ -593,7 +593,13 @@ function plantsSettingsParts(rerender, extraRows = []) {
     colours: [h('h2', { class: 'simple-h' }, 'Colours'),
       h('div', { class: 'theme-pick' }, themes.map((t) => h('button', {
         class: `btn btn-sm ${t.id === current ? 'btn-primary' : 'btn-outline-secondary'}`, type: 'button', 'aria-pressed': String(t.id === current),
-        onclick: () => { setTheme(t.id); rerender(); } }, t.name)))],
+        onclick: () => { setTheme(t.id); rerender(); } }, t.name))),
+      h('ul', { class: 'simple-list mt-3' }, settingsRow('Text', fontChoice() === 'reading'
+        ? 'Reading: sentences in this device’s own font, easier to read; labels, numbers and code stay mono'
+        : 'Mono: JetBrains Mono everywhere, the terminal look',
+      ...[['mono', 'Mono'], ['reading', 'Reading']].map(([id, label]) => h('button', {
+        class: `btn btn-sm ${id === fontChoice() ? 'btn-primary' : 'btn-outline-secondary'}`, type: 'button',
+        'aria-pressed': String(id === fontChoice()), onclick: () => { setFont(id); rerender(); } }, label))))],
   };
 }
 
