@@ -252,6 +252,7 @@ LINK_ALLOWED = [
     (("POST",), re.compile(r"^/api/devices/[^/]+/(pump|ping|tank/refilled)$")),
     (("GET", "HEAD"), re.compile(r"^/api/devices/[^/]+/care$")),
     (("GET", "HEAD"), re.compile(r"^/api/(weather|devices/[^/]+/weather)$")),  # (where the plants are left out)
+    (("GET", "HEAD"), re.compile(r"^/api/firmware/newest$")),  # the notice of a newer build (its Update button: the full app)
     (("POST",), re.compile(r"^/api/care/\d+/done$")),  # a care task done (adding or removing them: the full app)
     (("POST",), re.compile(r"^/api/network/refresh$")),  # reading the network again (it changes nothing)
     (("POST",), re.compile(r"^/api/alerts/(dismiss|\d+/dismiss)$")),
@@ -792,6 +793,12 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
     async def dashboard():
         return await asyncio.to_thread(fleet.dashboard, s.db, s.inventory, s.network.last(), s.weather)
 
+    @app.get("/api/firmware/newest")
+    async def newest_firmware():
+        """The newest build, and the boards not running it yet (null when every board runs it):
+        the dashboard's and the Devices view's notice, with its Update button."""
+        return await asyncio.to_thread(fleet.newest_build, s.db, s.inventory.devices())
+
     @app.get("/api/wall")
     async def wall():
         return await asyncio.to_thread(fleet.wall, s.db, s.inventory, None, s.weather)
@@ -1259,8 +1266,10 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
 
     @app.get("/api/ha/firmware")
     async def ha_firmware():
-        """The release image, and what each board runs (with its last update's state)."""
-        release = s.db.release_image()
+        """The image the fleet should run ('release': the release image when one is marked, otherwise
+        the newest battery build: what HA offers to install), and what each board runs (with its last
+        update's state)."""
+        release = await asyncio.to_thread(fleet.fleet_image, s.db)
         commits = {i["hash"]: i["git_commit"] for i in s.db.images()}
         return {
             "release": {"hash": release["hash"], "version": release["version"], "git_commit": release["git_commit"],
@@ -1314,15 +1323,16 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
 
     @app.post("/api/ha/update")
     async def ha_update(body: dict):
-        """Updates one board to the release image (as the Updates tab does, one board). Its
-        signature isn't checked against this computer's key: the release is the image chosen
-        for the fleet (a board whose bootloader refuses it stays on the image it runs)."""
+        """Updates one board to the image the fleet should run (the release image, otherwise the
+        newest battery build), as the Updates tab does, one board. Its signature isn't checked
+        against this computer's key: it's the image chosen for the fleet (a board whose bootloader
+        refuses it stays on the image it runs)."""
         device_id = str(body.get("device_id", ""))
         if s.db.device(device_id) is None:
             raise HTTPException(404, "Unknown device")
-        release = s.db.release_image()
+        release = await asyncio.to_thread(fleet.fleet_image, s.db)
         if release is None:
-            raise _bad_request("No release image: choose one in the fleet manager's Images")
+            raise _bad_request("No firmware to update to: build one, or choose a release image in the fleet manager's Images")
         return await start_update({"image_hash": release["hash"], "targets": [{"device_id": device_id}],
                                    "allow_unverified": True})
 

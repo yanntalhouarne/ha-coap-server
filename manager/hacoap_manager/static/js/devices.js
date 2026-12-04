@@ -9,6 +9,7 @@ import { renderConsoleBoards } from './console.js';
 import { openFleetSettings } from './board.js';
 import { renderUpdateDevices, statusClass } from './updates.js';
 import { daysText } from './dashboard.js';
+import { loadNewBuild } from './newbuild.js';
 import { loadRoundTrips, loadSignalHistory, signalSpark } from './netplus.js';
 
 // ------------------------------------------------------------------ devices
@@ -299,6 +300,7 @@ export function renderDevices() {
   }
   renderUpdateBadges();
   if (mode === 'health') renderFleetHealth(visible);
+  if (currentRoute() === 'devices') loadNewBuild().catch(() => {});  // a newer build than some boards run
   showPumping();
   document.getElementById('devices-empty').classList.toggle('d-none', state.devices.size > 0);
   document.querySelector('.empty-logo').classList.toggle('d-none', state.devices.size > 0);

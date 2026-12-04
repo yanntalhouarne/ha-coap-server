@@ -16,6 +16,7 @@ import { onConsoleLine, onConsoleState } from './console.js';
 import { renderDevicePhoto, renderDeviceStatus, updateDeviceControls } from './device.js';
 import { refreshSimple } from './simple.js';
 import { borderRouterChanged } from './borderrouter.js';
+import { loadNewBuild, renderNewBuild } from './newbuild.js';
 
 // ------------------------------------------------------------------ live events
 
@@ -76,6 +77,7 @@ export function connectEvents(delay = 1000) {
       onBuildLog(event);
     } else if (event.type === 'build') {
       onBuild(event);
+      if (event.build.result === 'done' && state.build?.result !== 'done') loadNewBuild(true).catch(() => {});  // a new image: its notice
       state.build = event.build;
       renderActivity();
     } else if (event.type === 'traffic') {
@@ -88,7 +90,9 @@ export function connectEvents(delay = 1000) {
       renderJobs();
       renderActivity();
       renderUpdateBadges();  // the boards' rows and cards: updating, restarting...
+      renderNewBuild();      // its button, not while an update runs
       if (finished) {
+        loadNewBuild(true).catch(() => {});  // the boards it updated aren't behind any more
         loadHistory().catch(() => {});
         notify(`Update ${event.job.state}`, event.job.state === 'done' ? 'success' : 'warning');
       }

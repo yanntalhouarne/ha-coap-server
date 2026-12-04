@@ -257,6 +257,7 @@ async def test_a_dashboard_link_opens_the_plants_only(services):
         # The page with the key in its address (as a Home Assistant card opens it), then the plants' API
         assert (await dashboard.get(f"/?key={key}")).status_code == 200
         assert (await dashboard.get("/api/wall", headers=header)).status_code == 200
+        assert (await dashboard.get("/api/firmware/newest", headers=header)).status_code == 200  # the notice, not its button
         assert (await dashboard.get("/api/devices", headers=header)).status_code == 200
         assert (await dashboard.get("/api/devices/1a2b3c4d/details", headers=header)).status_code == 200
         assert (await dashboard.get("/api/status", headers=header)).json()["access"] == "link"
@@ -502,12 +503,21 @@ async def test_a_home_assistant_link_reads_and_updates_the_firmware_only(service
         assert (await ha.post("/api/ha/update", headers=header, json={"device_id": "nope"})).status_code == 404
         no_release = await ha.post("/api/ha/update", headers=header, json={"device_id": "1a2b3c4d"})
         assert no_release.status_code == 400 and "release" in no_release.json()["detail"]
+        # No release image marked: the newest battery build is what HA offers
+        services.db.add_image("c" * 64, "1.1.346", "app_update.bin", 1000, "", git_commit="5d1f2aa")
+        build = services.db.add_build("Production", "battery", {})
+        services.db.update_build(build, result="done", image_hash="c" * 64, finished=time.time())
+        firmware = (await ha.get("/api/ha/firmware", headers=header)).json()
+        assert firmware["release"]["hash"] == "c" * 64 and firmware["release"]["version"] == "1.1.346"
+        assert (await ha.post("/api/ha/update", headers=header, json={"device_id": "1a2b3c4d"})).status_code == 200
+        # A release image marked: it comes first
         services.db.add_image("b" * 64, "1.0.1", "app_update.bin", 1000, "the release", git_commit="3e0592d")
         services.db.set_release("b" * 64)
         firmware = (await ha.get("/api/ha/firmware", headers=header)).json()
         assert firmware["release"]["git_commit"] == "3e0592d"
         assert (await ha.post("/api/ha/update", headers=header, json={"device_id": "1a2b3c4d"})).status_code == 200
-        assert started == [("b" * 64, [{"device_id": "1a2b3c4d"}])]   # the release, that board only
+        assert started == [("c" * 64, [{"device_id": "1a2b3c4d"}]),
+                           ("b" * 64, [{"device_id": "1a2b3c4d"}])]   # the build, then the release; that board only
     # A dashboard link doesn't reach them
     async with client_for(services, "192.168.50.30", SERVER) as dashboard:
         assert (await dashboard.get("/api/ha/firmware", headers={remote.KEY_HEADER: dashboard_key})).status_code == 403

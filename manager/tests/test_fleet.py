@@ -321,14 +321,17 @@ async def test_whats_new_between_commits(tmp_path, services, client):
     git(repo, "config", "user.email", "test@example.com")
     git(repo, "config", "user.name", "Test")
     commits = []
-    for message in ("First", "Flashing LEDs", "3 s poll"):
-        (repo / "f.txt").write_text(message)
+    # Only the firmware's commits are listed: not one to the app alone
+    for message, path in (("First", "application/src/main.c"), ("Flashing LEDs", "application/src/led.c"),
+                          ("The app's dashboard", "manager/app.py"), ("3 s poll", "application/prj.conf")):
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(message)
         git(repo, "add", ".")
         git(repo, "commit", "-q", "-m", message)
         commits.append(git(repo, "rev-parse", "--short", "HEAD"))
     services.repository = repo
     services.db.upsert_device("aa", fw_version=commits[0])
-    services.images.add(NEW_IMAGE, "app_update.bin", git_commit=commits[2])
+    services.images.add(NEW_IMAGE, "app_update.bin", git_commit=commits[3])
 
     result = (await client.get(f"/api/images/{NEW_HASH}/changes", params={"device_id": "aa"})).json()
     assert [c["subject"] for c in result["added"]] == ["3 s poll", "Flashing LEDs"]
@@ -337,3 +340,39 @@ async def test_whats_new_between_commits(tmp_path, services, client):
     services.db.upsert_device("aa", fw_version="unknown")
     response = await client.get(f"/api/images/{NEW_HASH}/changes", params={"device_id": "aa"})
     assert response.status_code == 400
+
+
+# ---------------------------------------------------------------- a newer build than the boards run
+
+async def test_the_newest_build_and_the_boards_behind_it(services, client):
+    db = services.db
+    assert (await client.get("/api/firmware/newest")).json() is None  # no build yet
+    services.images.add(NEW_IMAGE, "app_update.bin")
+    version = db.image(NEW_HASH)["version"]
+    debug = db.add_build("Debug", "debug", {})  # a debug build isn't for the whole fleet
+    db.update_build(debug, result="done", image_hash=NEW_HASH, finished=time.time())
+    db.upsert_device("aa", address="fd00::a", name="basil", image_hash=OLD_HASH, image_version="1.0.0")
+    assert (await client.get("/api/firmware/newest")).json() is None
+
+    build = db.add_build("Production", "battery", {})
+    db.update_build(build, result="done", image_hash=NEW_HASH, finished=time.time())
+    db.upsert_device("bb", address="fd00::b", name="mint", image_hash=NEW_HASH, image_version=version)  # runs it
+    db.upsert_device("cc", address="fd00::c", name="fern", image_hash="ff" * 32, image_version="9.0.0")  # newer, from elsewhere
+    db.upsert_device("dd", address="", name="cactus", image_hash=OLD_HASH)  # no address: not over the air
+    newest = (await client.get("/api/firmware/newest")).json()
+    assert (newest["build_id"], newest["image_hash"], newest["version"]) == (build, NEW_HASH, version)
+    assert [b["device_id"] for b in newest["boards"]] == ["aa"] and newest["total"] == 3
+
+    assert newest["source"] == "build"
+    # A release image marked (another one): it's the one the boards should run
+    db.add_image("e" * 64, "1.0.5", "app_update.bin", 1000, "", git_commit="")
+    db.set_release("e" * 64)
+    newest = (await client.get("/api/firmware/newest")).json()
+    assert (newest["source"], newest["image_hash"]) == ("release", "e" * 64)
+    assert [b["device_id"] for b in newest["boards"]] == ["aa"]  # mint and fern run newer versions
+    db.set_release(None)
+    db.upsert_device("aa", image_hash=NEW_HASH, image_version=version)  # updated: nothing behind
+    assert (await client.get("/api/firmware/newest")).json() is None
+    services.images.delete(NEW_HASH)  # its image gone from the library: no notice
+    db.upsert_device("aa", image_hash=OLD_HASH)
+    assert (await client.get("/api/firmware/newest")).json() is None

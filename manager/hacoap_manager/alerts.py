@@ -3,7 +3,8 @@ update, a board that crashed (or was restarted by its watchdog), the border rout
 radio unplugged, or off the Thread network), every board silent at once, a board whose link
 stays weak for hours, one that keeps changing routers, one that answers but stopped sampling, a sensor
 that doesn't measure (its battery at 0 % while it runs, its soil stuck at 0 or 100 %), and a router
-boards went through that went away (unplugged, or its PC asleep). They're raised when
+boards went through that went away (unplugged, or its PC asleep), and firmware the boards should run
+that some don't yet. They're raised when
 the condition starts and cleared when it ends (or dismissed), and each new one is sent to the
 page, which can show it as a browser notification.
 
@@ -217,6 +218,14 @@ class AlertService:
                 found[f"missed:{device_id}"] = ("tank", device_id,
                                                 f"{NAME}'s soil didn't rise after its last {fleet.NO_RISE_RUNS} waterings: "
                                                 f"its tank may be empty, or the tube out of the pot")
+        # Firmware the boards should run (the release image, or else the newest battery build) that
+        # some don't yet: one alert per image, cleared once they all run it
+        newest = fleet.newest_build(self.db, devices)
+        if newest:
+            which = "the release image" if newest["source"] == "release" else "the newest build"
+            found[f"firmware:{newest['image_hash'][:16]}"] = (
+                "firmware", "", f"Firmware {newest['version']} ({which}) isn't on every board yet: Update all "
+                                f"updates them (here, on the dashboard or the Devices view)")
         return found
 
     def _one_sided_text(self, link):

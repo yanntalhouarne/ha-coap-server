@@ -9,6 +9,7 @@ import { waterIn } from './network.js';
 import { countTo, startPumping, waitForBoard } from './motion.js';
 import { byWhom } from './timeline.js';
 import { pushOnHere } from './phone.js';
+import { firmwareAction, loadNewBuild } from './newbuild.js';
 
 // ------------------------------------------------------------------ dashboard
 
@@ -54,6 +55,7 @@ export function tile(label, value, kind, hint, icon, series) {
 }
 
 export async function loadDashboard() {
+  loadNewBuild().catch(() => {});  // a newer build than some boards run: its notice
   const d = await api('GET', '/api/dashboard');
   const c = d.counts;
   document.getElementById('dash-tiles').replaceChildren(
@@ -241,6 +243,7 @@ export function dismissAllAlerts() {
 
 // An alert's fix, when the app can do it: a button beside it
 export function alertAction(alert) {
+  if (alert.kind === 'firmware') return firmwareAction();  // Update all: the boards not on it yet
   if (!alert.key || !alert.key.startsWith('srp-dup:')) return null;
   return h('button', { class: 'btn btn-sm btn-outline-primary text-nowrap', type: 'button',
     title: 'The border router forgets every name, and each board registers its own again within a minute',
