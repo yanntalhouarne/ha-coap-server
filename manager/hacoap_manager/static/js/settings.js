@@ -1,6 +1,7 @@
 // The Settings tab: settings, data, background running, Home Assistant, the demo.
 
 import { api, busy, h, notify, state, when } from './core.js';
+import { ask, showText } from './dialog.js';
 import { checkAppUpdate, renderNotificationState } from './dashboard.js';
 import { renderInstall } from './phone.js';
 import { loadDevices } from './devices.js';
@@ -33,59 +34,89 @@ export const settingLabels = {
   backup_copy_dir: ['Copy backups to', 'A folder on this computer (its full path) where each daily backup is also copied: a mounted NAS share or USB disk, such as /mnt/nas/hacoap-backups. Empty: no copies.'],
 };
 export const SETTINGS_ELSEWHERE = new Set(['home_assistant_url', 'grafana_board_panels', 'grafana_network_panels',
-  'weather_place', 'weather_latitude', 'weather_longitude']);  // set in their own cards
-export const SETTING_GROUPS = [
-  ['Devices and plants', ['online_minutes', 'auto_refresh_minutes', 'water_below_default', 'pump_flow_ml_s', 'min_battery_for_update']],
-  ['Network and timing', ['border_router_url', 'border_router_tx_power', 'grafana_url', 'ping_every_minutes', 'coap_port', 'smp_port', 'udp_mtu', 'serial_buffer', 'coap_timeout_s',
-    'mcumgr_timeout_s', 'discovery_timeout_s', 'reboot_timeout_s', 'silent_board_wait_minutes']],
-  ['Keeping data', ['keep_readings_days', 'keep_network_readings', 'keep_backups', 'backup_copy_dir']],
-  ['App', ['check_app_updates']],
+  'weather_place', 'weather_latitude', 'weather_longitude',
+  'border_router_container', 'away_until']);  // set in their own cards (the Border router tab, Going away), never shown raw
+// The pages of Settings (#settings/<page>), in the menu's order. The cards of the page say which
+// page they're on (data-page); the settings below go in a card per page, each with its Save
+export const SETTINGS_PAGES = [
+  ['general', 'General'], ['plants', 'Plants & watering'], ['notifications', 'Notifications'], ['firmware', 'Firmware'],
+  ['devices', 'Phone & other devices'], ['network', 'Network & border router'], ['homeassistant', 'Home Assistant'],
+  ['data', 'Data & backups'], ['advanced', 'Advanced'],
 ];
+// Each setting's page, and the title of its card there (one not listed: Advanced)
+export const SETTING_PAGES = {
+  general: ['App', ['check_app_updates']],
+  plants: ['Watering', ['water_below_default', 'pump_flow_ml_s']],
+  firmware: ['Updates', ['min_battery_for_update', 'silent_board_wait_minutes']],
+  network: ['Network and timing', ['border_router_url', 'border_router_tx_power', 'online_minutes', 'auto_refresh_minutes', 'ping_every_minutes']],
+  data: ['Keeping data', ['keep_readings_days', 'keep_network_readings', 'keep_backups', 'backup_copy_dir']],
+  advanced: ['Ports, timeouts and Grafana', ['grafana_url', 'coap_port', 'smp_port', 'udp_mtu', 'serial_buffer', 'coap_timeout_s',
+    'mcumgr_timeout_s', 'discovery_timeout_s', 'reboot_timeout_s']],
+};
 
-// The side menu: one entry per group of settings and per card, the one in view lit up
-let navWatch = null;
-export function renderSettingsNav() {
-  const targets = [...document.querySelectorAll('#tab-settings [data-nav]')];
-  const links = new Map(targets.map((el) => [el, h('a', { href: `#settings`, class: 'settings-nav-link', onclick: (e) => {
-    e.preventDefault();
-    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  } }, el.dataset.nav)]));
-  document.getElementById('settings-nav').replaceChildren(...links.values());
-  if (navWatch) navWatch.disconnect();
-  navWatch = new IntersectionObserver((seen) => {
-    const visible = seen.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
-    if (!visible) return;
-    for (const [el, link] of links) link.classList.toggle('active', el === visible.target);
-  }, { rootMargin: '-10% 0px -70% 0px' });
-  targets.forEach((el) => navWatch.observe(el));
+let settingsPage = 'general';
+
+// A page of Settings (from the address); the menu shows it, the other pages' cards are hidden
+export function showSettingsPage(page) {
+  settingsPage = SETTINGS_PAGES.some(([id]) => id === page) ? page : 'general';
+  renderSettingsNav();
+  applySettingsView();
 }
+
+export function renderSettingsNav() {
+  const searching = Boolean(document.getElementById('settings-search').value.trim());
+  document.getElementById('settings-nav').replaceChildren(...SETTINGS_PAGES.map(([id, title]) => h('a', {
+    href: `#settings/${id}`, class: `settings-nav-link${!searching && id === settingsPage ? ' active' : ''}`,
+    'aria-current': !searching && id === settingsPage ? 'page' : null }, title)));
+}
+
+// The page's cards, or, while searching, every card and setting that has the words typed, on any page
+function applySettingsView() {
+  const query = document.getElementById('settings-search').value.trim().toLowerCase();
+  const main = document.querySelector('#tab-settings .settings-main');
+  for (const field of main.querySelectorAll('.setting-field')) {
+    field.classList.toggle('d-none', Boolean(query) && !field.textContent.toLowerCase().includes(query));
+  }
+  let shown = 0;
+  for (const block of main.querySelectorAll('[data-page]')) {
+    const show = query ? block.textContent.toLowerCase().includes(query) : block.dataset.page === settingsPage;
+    block.classList.toggle('d-none', !show);
+    if (show) shown += 1;
+  }
+  document.getElementById('settings-no-match').classList.toggle('d-none', shown > 0);
+}
+
+document.getElementById('settings-search').addEventListener('input', () => { renderSettingsNav(); applySettingsView(); });
 
 export async function loadSettings() {
   const status = await api('GET', '/api/status');
   state.status = status;
-  const form = document.getElementById('settings-form');
   const field = ([key, value]) => {
     const [label, help] = settingLabels[key] || [key, ''];
     if (typeof value === 'boolean') {
-      return h('div', { class: 'col-12' }, h('div', { class: 'form-check form-switch' },
+      return h('div', { class: 'col-12 setting-field' }, h('div', { class: 'form-check form-switch' },
         h('input', { class: 'form-check-input', type: 'checkbox', id: `setting-${key}`, name: key, checked: value }),
         h('label', { class: 'form-check-label', for: `setting-${key}` }, label)),
       help ? h('div', { class: 'form-text' }, help) : null);
     }
     const text = typeof value === 'string';
-    return h('div', { class: text ? 'col-12' : 'col-sm-6' }, h('label', { class: 'form-label', for: `setting-${key}` }, label),
+    return h('div', { class: `${text ? 'col-12' : 'col-sm-6'} setting-field` }, h('label', { class: 'form-label', for: `setting-${key}` }, label),
       h('input', { class: 'form-control', id: `setting-${key}`, name: key, type: text ? 'text' : 'number', step: text ? null : 'any', value }),
       help ? h('div', { class: 'form-text' }, help) : null);
   };
-  // In groups, each with its heading (and its entry in the side menu); a setting in no group goes last
+  // A card per page with its settings; one in no page goes to Advanced
   const entries = Object.entries(status.settings).filter(([key]) => !SETTINGS_ELSEWHERE.has(key));
-  const grouped = new Set(SETTING_GROUPS.flatMap(([, keys]) => keys));
-  const groups = [...SETTING_GROUPS, ['Other', entries.map(([k]) => k).filter((k) => !grouped.has(k))]];
-  form.replaceChildren(...groups.filter(([, keys]) => keys.some((k) => k in status.settings)).flatMap(([title, keys]) => [
-    h('h6', { class: 'col-12 settings-group', id: `group-${title.toLowerCase().replace(/[^a-z]+/g, '-')}`, 'data-nav': title }, title),
-    ...entries.filter(([key]) => keys.includes(key)).map(field)]),
-  h('div', { class: 'col-12' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save')));
-  renderSettingsNav();
+  const placed = new Set(Object.values(SETTING_PAGES).flatMap(([, keys]) => keys));
+  const pageKeys = (page) => [...SETTING_PAGES[page][1], ...(page === 'advanced' ? entries.map(([k]) => k).filter((k) => !placed.has(k)) : [])];
+  document.getElementById('settings-fields').replaceChildren(...Object.keys(SETTING_PAGES).map((page) => {
+    const keys = pageKeys(page);
+    const fields = entries.filter(([key]) => keys.includes(key));
+    if (!fields.length) return null;
+    return h('div', { class: 'card mb-4', 'data-page': page }, h('div', { class: 'card-header' }, SETTING_PAGES[page][0]),
+      h('div', { class: 'card-body' }, h('form', { class: 'row g-3 settings-form' }, ...fields.map(field),
+        h('div', { class: 'col-12' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save')))));
+  }).filter(Boolean));
+  applySettingsView();
   const about = [['Version', status.version], ['Data folder', status.data_dir],
     ['Firmware checkout', status.repository || 'not found (builds can still be added as files)'],
     ['Discovery', status.discovery_available ? 'available' : 'unavailable (zeroconf missing)'],
@@ -134,8 +165,9 @@ function renderKeyBackup(key) {
         : `⚠ The backups hold another key (${key.saved.fingerprint}) than this computer's (${key.here}): add this one again.`),
     h('div', { class: 'd-flex flex-wrap gap-2 mb-2' },
       h('a', { class: 'btn btn-sm btn-outline-secondary', href: '/api/signing-key/backup/file', download: '' }, 'Download the encrypted key'),
-      h('button', { class: 'btn btn-sm btn-outline-danger', type: 'button', onclick: (e) => {
-        if (!confirm('Remove the encrypted key from the next backups? (Those already made keep it.)')) return;
+      h('button', { class: 'btn btn-sm btn-outline-danger', type: 'button', onclick: async (e) => {
+        if (!await ask('Remove the encrypted key from the next backups? (Those already made keep it.)',
+          { ok: 'Remove it', danger: true })) return;
         busy(e.target, async () => renderKeyBackup(await api('DELETE', '/api/signing-key/backup')));
       } }, 'Remove it from the backups')));
   }
@@ -167,7 +199,8 @@ export async function loadBackups() {
 document.getElementById('restore').addEventListener('click', (event) => busy(event.target, async () => {
   const file = document.getElementById('restore-file').files[0];
   if (!file) return notify('Choose a backup file first', 'warning');
-  if (!confirm(`Replace all the app's data with ${file.name}? The current data is saved as a backup first.`)) return;
+  if (!await ask(`Replace all the app's data with ${file.name}? The current data is saved as a backup first.`,
+    { ok: 'Replace the data', danger: true })) return;
   const result = await api('POST', '/api/restore', file);
   notify(`Restored ${result.devices} device(s) and ${result.images} image(s). The previous data is in ${result.safety_backup}.`, 'success', 10000);
   document.getElementById('restore-file').value = '';
@@ -183,7 +216,8 @@ document.getElementById('import-devices').addEventListener('click', (event) => b
   loadDevices();
 }));
 
-document.getElementById('settings-form').addEventListener('submit', (event) => {
+// Each page's card saves its own settings
+document.getElementById('settings-fields').addEventListener('submit', (event) => {
   event.preventDefault();
   const current = (state.status && state.status.settings) || {};
   const values = {};
@@ -236,9 +270,10 @@ export function renderSimulatedCount() {
   document.getElementById('remove-simulated').disabled = !count;
 }
 
-document.getElementById('remove-simulated').addEventListener('click', (event) => {
+document.getElementById('remove-simulated').addEventListener('click', async (event) => {
   const count = simulated().length;
-  if (!count || !confirm(`Remove the ${count} simulated board(s), with their readings and history?`)) return;
+  if (!count || !await ask(`Remove the ${count} simulated board(s), with their readings and history?`,
+    { ok: 'Remove them', danger: true })) return;
   busy(event.target, async () => {
     const result = await api('POST', '/api/devices/remove-simulated');
     notify(`Removed ${result.removed.length} simulated board(s)`, 'success', 3000);
@@ -271,7 +306,7 @@ document.getElementById('autostart-toggle').addEventListener('change', async (ev
   }
 });
 document.getElementById('quit-app').addEventListener('click', async () => {
-  if (!confirm('Stop the fleet manager? It stops collecting readings until it starts again.')) return;
+  if (!await ask('Stop the fleet manager? It stops collecting readings until it starts again.', { ok: 'Stop it', danger: true })) return;
   try {
     await api('POST', '/api/quit');
   } catch (error) {
@@ -408,8 +443,8 @@ function renderLinks(st) {
       link.kind === 'home_assistant' ? h('span', { class: 'tag ms-2' }, 'HA CoAP: firmware, tanks, care') : null,
       h('div', { class: 'text-body-secondary' }, `made ${when(link.created)}, `,
         link.last_used ? `last used ${when(link.last_used)} from ${link.address}` : 'never used yet')),
-    h('button', { class: 'btn btn-sm btn-outline-danger text-nowrap', type: 'button', onclick: (e) => {
-      if (!confirm(`Revoke the link "${link.name}"? Whatever shows it stops working at once.`)) return;
+    h('button', { class: 'btn btn-sm btn-outline-danger text-nowrap', type: 'button', onclick: async (e) => {
+      if (!await ask(`Revoke the link "${link.name}"? Whatever shows it stops working at once.`, { ok: 'Revoke', danger: true })) return;
       busy(e.target, async () => {
         await api('DELETE', `/api/remote-access/links/${encodeURIComponent(link.id)}`, undefined, confirmed());
         document.getElementById('remote-link-new').replaceChildren();
@@ -443,7 +478,7 @@ document.getElementById('remote-link-form').addEventListener('submit', (event) =
       return;
     }
     const copy = (text) => h('button', { class: 'btn btn-sm btn-outline-secondary ms-2', type: 'button', onclick: async () => {
-      try { await navigator.clipboard.writeText(text); notify('Copied', 'success', 2000); } catch (error) { prompt('Copy the link:', text); }
+      try { await navigator.clipboard.writeText(text); notify('Copied', 'success', 2000); } catch (error) { await showText('Copy the link from here:', text); }
     } }, 'Copy');
     document.getElementById('remote-link-new').replaceChildren(h('div', { class: 'alert alert-info py-2 small' },
       h('div', { class: 'mb-1' }, h('b', {}, 'Copy it now: '), "it isn't shown again (make another if it's lost). In Home ",
@@ -484,7 +519,7 @@ document.getElementById('demo-start').addEventListener('click', (event) => busy(
   }
 }));
 document.getElementById('demo-stop').addEventListener('click', async () => {
-  if (!confirm('Stop the demo? Its data is thrown away.')) return;
+  if (!await ask('Stop the demo? Its data is thrown away.', { ok: 'Stop the demo', danger: true })) return;
   try {
     await api('POST', '/api/quit');
   } catch (error) {

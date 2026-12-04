@@ -2,6 +2,7 @@
 // On a plant's page (its Care section) and in the Today list when they're due.
 
 import { api, busy, h, linkMode, linkView, notify, svg } from './core.js';
+import { ask } from './dialog.js';
 import { devicePath } from './devices.js';
 
 // What people usually do, offered while typing
@@ -78,7 +79,7 @@ export function careSection(device, tasks, onChange) {
         onclick: async (e) => { await careDone(task, e.currentTarget); onChange(); } }, 'Done'),
       full ? h('button', { class: 'alert-dismiss', type: 'button', title: 'Remove', 'aria-label': `Remove ${task.what}`,
         onclick: async () => {
-          if (!confirm(`Remove “${task.what}”?`)) return;
+          if (!await ask(`Remove “${task.what}”?`, { ok: 'Remove', danger: true })) return;
           await api('DELETE', `/api/care/${task.id}`);
           onChange();
         } }, icon('x')) : null)))

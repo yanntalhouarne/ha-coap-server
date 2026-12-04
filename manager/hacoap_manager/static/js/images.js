@@ -1,6 +1,7 @@
-// The Images tab: the image library and the builds on this computer.
+// Firmware → Images: the image library and the builds on this computer.
 
 import { api, busy, h, notify, shortHash, state, when } from './core.js';
+import { ask } from './dialog.js';
 import { builds } from './builds.js';
 import { signerClass, signerShort } from './updates.js';
 
@@ -19,7 +20,7 @@ export async function loadImages() {
       await api('POST', '/api/release', { image_hash: image.release ? null : image.hash }).catch(() => {});
       loadImages();
     } }, image.release ? 'Unset release' : 'Make release'), h('button', { class: 'btn btn-sm btn-outline-danger', onclick: async () => {
-      if (!confirm('Delete this image from the library?')) return;
+      if (!await ask('Delete this image from the library?', { ok: 'Delete', danger: true })) return;
       await api('DELETE', `/api/images/${image.hash}`).catch(() => {});
       loadImages();
     } }, 'Delete')))));

@@ -41,6 +41,7 @@ TTL_S = 24 * 3600   # a phone that's off longer than this misses the push
 REPEAT_S = 6 * 3600  # the same alert to the same phone at most this often
 BATCH_S = 3.0        # alerts raised within this time go out as one notification
 RECORD_SIZE = 4096
+EVENT_KINDS = ("update", "restart")  # alerts about something that happened (alerts.EVENTS)
 MAX_TEXT = 1000     # characters of an alert's message in a notification (a push carries about 4 KB)
 
 # The kinds a phone chooses from: (group, what it is, the alert kinds in it, on by default)
@@ -269,12 +270,29 @@ class PushService:
             return "/#border-router"
         return "/#dashboard"
 
+    @staticmethod
+    def _actions(alert):
+        """The buttons under one alert's notification (Android and computers show them, two at most;
+        an iPhone doesn't): Water now for a dry plant, Snooze for a state that lasts, Dismiss for
+        something that happened. Tapping the notification itself opens its page."""
+        if alert.get("id") is None:
+            return []
+        if alert["kind"] == "dry" and alert.get("device_id"):
+            return [{"action": "water", "title": "Water now"}, {"action": "snooze", "title": "Snooze 1 day"}]
+        if alert["kind"] in EVENT_KINDS:
+            return [{"action": "dismiss", "title": "Dismiss"}]
+        return [{"action": "snooze", "title": "Snooze 1 day"}]
+
     def message_for(self, alerts):
         """One notification for these alerts (a few at once: counted, the first ones shown)."""
         if len(alerts) == 1:
             alert = alerts[0]
-            return {"title": TITLES.get(alert["kind"], "ha-coap"), "body": alert["message"][:MAX_TEXT],
-                    "url": self._link(alert), "tag": alert.get("key", "")}
+            message = {"title": TITLES.get(alert["kind"], "ha-coap"), "body": alert["message"][:MAX_TEXT],
+                       "url": self._link(alert), "tag": alert.get("key", "")}
+            actions = self._actions(alert)
+            if actions:
+                message.update(alert_id=alert["id"], actions=actions)
+            return message
         shown = "\n".join(a["message"][:MAX_TEXT // 3] for a in alerts[:3])
         more = f"\nand {len(alerts) - 3} more" if len(alerts) > 3 else ""
         return {"title": f"{len(alerts)} new alerts", "body": shown + more, "url": "/#dashboard", "tag": "hacoap-alerts"}

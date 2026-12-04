@@ -1,6 +1,6 @@
 // The search box (Ctrl+K).
 
-import { TABS } from './tabs.js';
+import { TABS, tabKey } from './tabs.js';
 import { checkAppUpdate, notificationsOn, toggleNotifications } from './dashboard.js';
 import { cycleTheme, setTheme, showShortcuts } from './themes.js';
 import { deviceName, otherName, runDoctor } from './devices.js';
@@ -21,7 +21,10 @@ export function runOnTab(tab, buttonId) {
 export const download = (url) => () => { window.location.href = url; };
 
 export function paletteItems() {
-  const items = TABS.map((tab, i) => ({ kind: 'tab', label: tab, hint: `key ${(i + 1) % 10}`, run: () => { location.hash = `#${tab}`; } }));
+  const items = TABS.map((tab) => ({ kind: 'tab', label: tab, hint: `key ${tabKey(tab)}`, run: () => { location.hash = `#${tab}`; } }));
+  for (const [part, label] of [['build', 'build'], ['images', 'images'], ['history', 'update history']]) {  // the Firmware page's parts
+    items.push({ kind: 'tab', label: `firmware: ${label}`, hint: 'Firmware page', run: () => { location.hash = `#firmware/${part}`; } });
+  }
   for (const device of [...state.devices.values()].sort((a, b) => deviceName(a).localeCompare(deviceName(b)))) {
     items.push({ kind: 'device', label: deviceName(device), hint: [otherName(device), device.location, device.device_id].filter(Boolean).join(' · '),
       run: () => { location.hash = `#device/${encodeURIComponent(device.device_id)}`; } });
@@ -46,7 +49,7 @@ export function paletteItems() {
   action('Keyboard shortcuts', '?', () => showShortcuts());
   action('Follow the computer\'s light or dark theme', 'System theme', () => setTheme('auto'));
   action(notificationsOn() ? 'Turn off notifications' : 'Turn on notifications', 'alerts in the browser', toggleNotifications);
-  action('Check for an app update', 'GitHub', () => { location.hash = '#settings'; checkAppUpdate(true).catch(() => {}); });
+  action('Check for an app update', 'GitHub', () => { location.hash = '#settings/general'; checkAppUpdate(true).catch(() => {}); });
   return items;
 }
 

@@ -1,6 +1,6 @@
 // Colour themes and keyboard shortcuts.
 
-import { TABS, showTab } from './tabs.js';
+import { keyTab, showTab } from './tabs.js';
 import { h, svg } from './core.js';
 import { net, redrawNetwork } from './network.js';
 import { openPalette } from './palette.js';
@@ -10,6 +10,16 @@ import { openPalette } from './palette.js';
 // The keyboard shortcuts, on ?
 export function showShortcuts() {
   bootstrap.Modal.getOrCreateInstance(document.getElementById('keys-modal')).show();
+}
+
+// The reading font, or mono everywhere (the default): remembered on this device, like the colours
+export const fontChoice = () => (document.documentElement.getAttribute('data-font') === 'reading' ? 'reading' : 'mono');
+export function setFont(font) {
+  // As theme.js does at the start (here too: an older cached theme.js doesn't have it)
+  if (font === 'reading') document.documentElement.setAttribute('data-font', 'reading');
+  else document.documentElement.removeAttribute('data-font');
+  try { localStorage.setItem('hacoap-font', font); } catch (error) { /* not remembered */ }
+  if (net.state && net.state.topology) redrawNetwork();  // its labels are measured
 }
 
 export function setTheme(id) {
@@ -56,8 +66,8 @@ document.addEventListener('keydown', (event) => {
   }
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (target.closest('input, textarea, select, [contenteditable]')) return;
-  if (/^[0-9]$/.test(event.key) && TABS[event.key === '0' ? 9 : Number(event.key) - 1]) {
-    const name = TABS[event.key === '0' ? 9 : Number(event.key) - 1];  // 1 to 9, then 0
+  if (/^[0-9]$/.test(event.key) && keyTab(event.key)) {
+    const name = keyTab(event.key);  // 1 to 8, Settings 0
     history.replaceState(null, '', `#${name}`);
     showTab(name);
   } else if (event.key === 't' || event.key === 'T') {

@@ -4,7 +4,7 @@ import { refreshGrafanaCards } from './grafana.js';
 import { api, h, linkMode, notify, state, withKey } from './core.js';
 import { currentRoute } from './tabs.js';
 import { loadAlerts, loadDashboard, onAlert } from './dashboard.js';
-import { loadDevices, removing, renderDevices, renderUpdateBadges } from './devices.js';
+import { loadDevices, refreshDevicePanel, removing, renderDevices, renderUpdateBadges } from './devices.js';
 import { pulse } from './motion.js';
 import { loadHistory, loadJobs, renderJobs } from './updates.js';
 import { loadNetwork, net, onUpdateStates, pulseBoard, showNodeDetails } from './network.js';
@@ -53,6 +53,7 @@ export function connectEvents(delay = 1000) {
         updateDeviceControls(event.device);
       }
       if (net.selectedNode && net.selectedNode.device_id === event.device.device_id) showNodeDetails(net.selectedNode);
+      refreshDevicePanel(event.device.device_id);  // the Devices list's side panel, when it shows this board
       if (answered) pulse(event.device.device_id); // its card, row and page, once drawn again
     } else if (event.type === 'devices') {
       loadDevices().catch(() => {});

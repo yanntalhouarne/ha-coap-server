@@ -155,19 +155,23 @@ def test_tree_view(page):
     assert "basil" in dom and " dB<" in dom                                    # a card with its signal
 
 
-def test_updates_tab(page):
-    dom = page("updates")
-    assert "browser test image" in dom          # the image choice
+def test_firmware_page(page):
+    dom = page("firmware")
+    assert 'class="fw-group"' in dom and "1 board" in dom and ">basil<" in dom   # what the boards run
+    assert "browser test image" in dom                                         # Update boards: the image choice
+    assert re.search(r'<button[^>]*class="active"[^>]*data-part="update"|data-part="update"[^>]*class="active"', dom)
+    dom = page("firmware/history")
     assert "Updated and confirmed" in dom       # the history
 
 
-def test_images_tab(page):
-    dom = page("images")
+def test_old_firmware_routes(page):
+    dom = page("images")                        # the old Images tab: Firmware -> Images
     assert "v1.1.0" in dom and "unsigned" in dom   # who signed it
+    assert re.search(r'<a href="#firmware" data-tab="firmware" class="link-hide active"', dom)
 
 
 def test_builds_tab(page):
-    dom = page("builds")
+    dom = page("firmware/build")
     assert "Production" in dom and "Sensor sampling period" in dom
     assert 'id="build-sign-with"' in dom and "the development key" in dom  # what to sign with
     assert "Set up this computer" in dom
@@ -272,8 +276,8 @@ def test_simple_view(page):
     assert ">null" not in plant_page                                 # nothing left out shows as "null"
     dom = page("alerts")
     assert "basil" in dom and "simple-list" in dom and 'class="alert-dismiss link-action"' in dom   # each one can be dismissed
-    dom = page("more")
-    assert "Advanced view" in dom and "Tokyo Night" in dom
+    dom = page("more")                                               # the full app: Settings -> General, with the plants' settings
+    assert "settings-plants" in dom and "Plants as" in dom and "Tokyo Night" in dom
 
 
 def test_the_today_list(page):
@@ -283,10 +287,19 @@ def test_the_today_list(page):
     assert "plant-card" not in dom
 
 
-def test_simple_and_advanced_routes(page):
-    page("plants")
-    dom = page("")                                                   # nothing: the view last used (simple)
-    assert "plant-card" in dom
-    page("devices")                                                  # an advanced tab switches to the advanced view
-    dom = page("")
-    assert "simple-mode" not in dom.split("<body")[0] and 'id="tab-dashboard" class="tab"' in dom
+def test_one_frame_for_every_page(page):
+    dom = page("")                                                   # nothing: the plants, in the same frame as the rest
+    assert "plant-card" in dom and 'id="sidebar"' in dom and 'id="menu-button"' in dom
+    dom = page("devices")                                            # another page: the same sidebar, Devices lit, the wide layout
+    assert re.search(r'<a href="#devices" data-tab="devices" class="link-hide active"', dom)
+    assert "simple-mode" not in dom.split("<body")[0]
+    dom = page("settings/advanced")                                  # a page of Settings: its cards, the others hidden
+    assert 'class="settings-nav-link active" aria-current="page">Advanced' in dom
+    assert re.search(r'class="card mb-4" data-page="advanced"><div class="card-header">Ports', dom)
+
+
+def test_the_reading_font(page):
+    dom = page("settings/general")                               # off by default: mono everywhere, the choice offered
+    assert "data-font=" not in dom.split("<body")[0] and "Mono: JetBrains Mono everywhere" in dom
+    dom = page("?font=reading#settings/general")                 # on: marked before the page is drawn
+    assert 'data-font="reading"' in dom.split("<body")[0] and "Reading: sentences in this device" in dom

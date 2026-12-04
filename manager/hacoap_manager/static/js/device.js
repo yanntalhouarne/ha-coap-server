@@ -1,6 +1,7 @@
 // A device's page: status, firmware, controls, form, charts, plant photos and presets.
 
 import { ago, api, busy, h, notify, onUsb, pct, photoUrl, powerText, shortHash, state, svg, when, withKey } from './core.js';
+import { ask } from './dialog.js';
 import { daysText, renderDeviceDrain } from './dashboard.js';
 import { detailsTable, waterIn } from './network.js';
 import { bootKeyBadge, deviceName, devicePath, deviceTags, otherName, pingDevice, refreshDevice, removeDevice, runDoctor, showSlots, soilGauge,
@@ -12,6 +13,7 @@ import { loadDeviceTimeline } from './timeline.js';
 import { countTo, pumping, showPumping, startPumping, waitForBoard } from './motion.js';
 import { renderWatering } from './watering.js';
 import { renderGrafanaCard } from './grafana.js';
+import { facts, readFirst } from './readfirst.js';
 import { dryingAndWeather } from './weather.js';
 
 // ------------------------------------------------------------------ one device
@@ -286,7 +288,7 @@ export function renderDeviceForm(device) {
       type: attrs.type || null, min: attrs.min ?? null, max: attrs.max ?? null },
     attrs.textarea ? value : null));
   const defaultTarget = state.status ? state.status.settings.water_below_default : null;
-  const form = document.getElementById('device-form');
+  const form = h('form', { id: 'device-form', class: 'row g-2' });
   form.replaceChildren(
     field('name', 'Name', device.name || ''),
     field('plant', 'Plant', device.plant || '', { placeholder: 'basil' }),
@@ -301,6 +303,12 @@ export function renderDeviceForm(device) {
         await removeDevice(device);
         location.hash = '#devices';
       } }, 'Remove from the list')));
+  const summary = facts([
+    ['Name', device.name || ''], ['Plant', device.plant || ''], ['Location', device.location || ''], ['Groups', device.tags || ''],
+    ['Needs water below', device.water_below !== null && device.water_below !== undefined && device.water_below !== ''
+      ? `${device.water_below} %` : defaultTarget ? `${defaultTarget} % (the default)` : 'off (the default)'],
+    device.notes ? ['Notes', device.notes] : null]);
+  document.getElementById('device-about').replaceChildren(readFirst(summary, form));
   const suggest = () => renderPlantSuggestion(form.elements.plant.value, form.elements.water_below);
   form.elements.plant.addEventListener('input', suggest);
   form.elements.water_below.addEventListener('input', suggest);
@@ -547,7 +555,7 @@ export function renderDevicePhoto(device) {
       `raises its soil by about ${Math.round(effect.rise)} % (from ${effect.runs} run${effect.runs > 1 ? 's' : ''} started here).`) : null,
     h('div', { class: 'd-flex flex-wrap gap-2 mt-2' }, choose,
       taken ? h('button', { class: 'btn btn-sm btn-outline-danger', type: 'button', onclick: async () => {
-        if (confirm('Remove this photo?')) await api('DELETE', devicePath(device, `/photos/${taken}`)).catch(() => {});
+        if (await ask('Remove this photo?', { ok: 'Remove', danger: true })) await api('DELETE', devicePath(device, `/photos/${taken}`)).catch(() => {});
       } }, timeline.taken.length > 1 ? 'Remove this one' : 'Remove photo') : null),
     input].filter(Boolean));
   renderDeviceHero(device);

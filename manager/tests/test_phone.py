@@ -209,7 +209,8 @@ async def test_a_phone_gets_the_alerts_it_chose(tmp_path):
     assert fake.sent == []  # not chosen
     await service.send_alerts([alert("dry", "dry:aa", "Basil needs water (soil under 30 %)")])
     message = read_push(service, fake.sent[-1], phone_key, auth)
-    assert message == {"title": "Needs water", "body": "Basil needs water (soil under 30 %)", "url": "/#device/aa", "tag": "dry:aa"}
+    assert message == {"title": "Needs water", "body": "Basil needs water (soil under 30 %)", "url": "/#device/aa", "tag": "dry:aa",
+                       "alert_id": 1, "actions": [{"action": "water", "title": "Water now"}, {"action": "snooze", "title": "Snooze 1 day"}]}
     # The same alert again soon (watered, then dry again): not sent twice
     await service.send_alerts([alert("dry", "dry:aa", "Basil needs water (soil under 30 %)")])
     assert len(fake.sent) == 1
@@ -218,10 +219,20 @@ async def test_a_phone_gets_the_alerts_it_chose(tmp_path):
                                alert("battery", "battery:dd", "Sage's battery is low"), alert("dry", "dry:ee", "Thyme needs water")])
     message = read_push(service, fake.sent[-1], phone_key, auth)
     assert message["title"] == "4 new alerts" and "Mint needs water" in message["body"] and "and 1 more" in message["body"]
+    assert "actions" not in message  # several at once: tapping it opens them
     assert len(fake.sent) == 2
     state = service.describe()
     assert state["subscriptions"][0]["last_ok"] and state["subscriptions"][0]["service"] == "Google"
     assert "endpoint" not in json.dumps(state) and "p256dh" not in json.dumps(state)
+
+
+def test_the_buttons_under_a_notification(tmp_path):
+    service = push.PushService(tmp_path)
+    buttons = lambda kind: [a["action"] for a in service.message_for([alert(kind, f"{kind}:aa", "…")]).get("actions", [])]
+    assert buttons("dry") == ["water", "snooze"]          # a dry plant: water it from there
+    assert buttons("battery") == ["snooze"] and buttons("offline") == ["snooze"]  # a state: back tomorrow if it lasts
+    assert buttons("update") == ["dismiss"] and buttons("restart") == ["dismiss"]  # something that happened
+    assert "actions" not in service.message_for([{**alert("dry", "dry:aa", "…"), "id": None}])
 
 
 async def test_a_subscription_that_ended_is_removed(tmp_path):

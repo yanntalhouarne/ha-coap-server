@@ -68,9 +68,24 @@ if (window.matchMedia) {
   window.hacoapApplyTheme(asked || saved);
 })();
 
-// Simple or advanced (js/mode.js): marked before the page is drawn, so the other one never flashes
-try {
-  if (localStorage.getItem('hacoap-mode') !== 'advanced') document.documentElement.classList.add('simple-mode');
-} catch (error) {
-  document.documentElement.classList.add('simple-mode');
-}
+// The reading font (Settings -> General; this device only, off by default): marked before the page is
+// drawn. ?font=reading (or mono) in the address picks it too
+window.hacoapApplyFont = function (font) {
+  if (font === 'reading') document.documentElement.setAttribute('data-font', 'reading');
+  else document.documentElement.removeAttribute('data-font');
+};
+(function () {
+  let saved = null;
+  try {
+    saved = localStorage.getItem('hacoap-font');
+  } catch (error) { /* storage unavailable: the default */ }
+  window.hacoapApplyFont(new URLSearchParams(location.search).get('font') || saved);
+})();
+
+// A plants page (js/mode.js), from the address: marked before the page is drawn, so its layout never jumps
+(function () {
+  var route = location.hash.slice(1).split('/')[0];
+  if (!route || route === 'home' || ['plants', 'plant', 'alerts', 'more'].indexOf(route) >= 0) {
+    document.documentElement.classList.add('simple-mode');
+  }
+})();

@@ -100,7 +100,7 @@ Also added (2026-10-25 and 26):
 - a **floor plan** view of the mesh
 - a **channel scan**
 - a **serial console**
-- **Set up this computer**: buttons on the Builds tab that install the toolchain and SDK, create the signing key and set the PSKd
+- **Set up this computer**: buttons under Firmware → Build (the Builds tab then) that install the toolchain and SDK, create the signing key and set the PSKd
 - a **signature check** before updates, and a **battery check** that skips devices under 20 % over the air
 - **plant photos**, watering targets and a **needs water** list
 - **alerts**, also as browser notifications

@@ -78,6 +78,9 @@ def test_parse_history():
 async def test_the_gap_fills_in_after_the_network_was_down(client, services, start_sim):
     server = await start_sim(dynamic=False)
     device = await add_board(client, services, server)
+    # A busy computer (tests in parallel) can make 'hist' miss a 0.3 s timeout: the refresh then keeps
+    # its 'data' reading instead (right for a real board), one reading more than this test expects
+    services.settings.coap_timeout_s = 3.0
     assert device["no_hist_fw"] == "" and device["hist_boot"] == 1
     before = len(soils(services))
     # The network is down: its samples don't get through, it keeps them

@@ -2,15 +2,15 @@
 // settings, with tabs at the bottom; made for a phone first. Everything else is in the advanced
 // view, one link away.
 
-import { ago, api, busy, h, linkMode, linkView, notify, onUsb, pct, powerText, state, svg } from './core.js';
-import { batteryRing } from './pages.js';
+import { ago, api, busy, h, linkMode, linkView, notify, onUsb, pct, photoUrl, powerText, state, svg } from './core.js';
+import { ask, askText } from './dialog.js';
 import { linkMargin, waterIn } from './network.js';
 import { firmwareSection, loadNewBuild } from './newbuild.js';
-import { daysText, alertAction, dismissAlert, dismissAllAlerts, notificationsOn, toggleNotifications } from './dashboard.js';
+import { daysText, alertItem, dismissAllAlerts } from './dashboard.js';
 import { lineChart } from './charts.js';
 import { devicePath, pingDevice, updateBadge } from './devices.js';
 import { showPumping, startPumping, waitForBoard } from './motion.js';
-import { setTheme } from './themes.js';
+import { fontChoice, setFont, setTheme } from './themes.js';
 import { refillTank, tankBar, tankLasts, tankText, wateringReport } from './watering.js';
 import { byWhom } from './timeline.js';
 import { careDone, careSection, dueText, everyText, isDue } from './care.js';
@@ -154,12 +154,68 @@ function batteryLasts(p, short = false) {
   return short ? text : `battery ${text}`;
 }
 
+// ------------------------------------------------------------------ a plant at a glance
+
+// What the plant needs, in a word: {text, tone (ok, soon, dry, off), due (a Water button)}
+function plantStatus(p) {
+  if (!p.online) return { text: 'Not answering', tone: 'off', due: false };
+  if (p.needs_water) return { text: 'Water now', tone: 'dry', due: true };
+  const days = p.water_forecast && has(p.water_forecast.days) ? p.water_forecast.days : null;
+  if (days !== null && days < 1) return { text: 'Water today', tone: 'soon', due: true };
+  if (days !== null && days < 2) return { text: 'Water tomorrow', tone: 'soon', due: false };
+  if (!has(p.soil_moisture)) return { text: 'Soil not read', tone: 'off', due: false };
+  return { text: 'OK', tone: 'ok', due: false };
+}
+
+// The plant's photo in a ring that fills with its soil moisture, a mark at its watering target,
+// coloured by what it needs (the soil is what a plant's owner looks at; its battery is below)
+function soilRing(p, place) {
+  const soil = has(p.soil_moisture) ? Math.max(0, Math.min(100, p.soil_moisture)) : 0;
+  const status = plantStatus(p);
+  const mark = [];
+  if (p.water_target) {
+    const angle = (p.water_target / 100) * 2 * Math.PI;  // from the top, clockwise (the ring is turned a quarter)
+    const point = (r) => [60 + r * Math.cos(angle), 60 + r * Math.sin(angle)];
+    const [x1, y1] = point(46), [x2, y2] = point(63);
+    mark.push(svg('line', { class: 'target', x1, y1, x2, y2 }));
+  }
+  return h('div', { class: `${place} ring-box ring-soil-${status.tone}`,
+    title: `Soil ${has(p.soil_moisture) ? `${p.soil_moisture} %` : 'not read'}${p.water_target ? `, water under ${p.water_target} %` : ''}` },
+  h('div', { class: 'wall-ring' },
+    svg('svg', { class: 'wall-ring-arc', viewBox: '0 0 120 120', 'aria-hidden': 'true' },
+      svg('circle', { class: 'track', cx: 60, cy: 60, r: 54, pathLength: 100 }),
+      soil > 0 ? svg('circle', { class: 'level', cx: 60, cy: 60, r: 54, pathLength: 100, 'stroke-dasharray': `${soil} 100` }) : null,
+      ...mark),
+    p.photo ? h('img', { class: 'wall-ring-photo', src: photoUrl(p), alt: '' })
+      : h('div', { class: 'wall-ring-photo empty' }, svg('svg', { viewBox: '0 0 512 512' }, svg('use', { href: '#hacoap-glyph' })))));
+}
+
+// Water it from its card: its page, with How long? open (not from a view-only link)
+function waterButton(p) {
+  if (linkView() || !plantStatus(p).due) return null;
+  return h('button', { class: 'btn btn-sm btn-primary plant-card-water', type: 'button', onclick: (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    simple.openWater = true;
+    location.hash = plantHref(p.device_id);
+  } }, icon('droplet'), ' Water');
+}
+
 function plantNote(p) {
   if (!p.online) return 'offline';
   if (p.needs_water) return 'needs water now';
   const care = (p.care || []).find((task) => isDue(task));
   if (care) return `${care.what.toLowerCase()} today`;
   if (p.water_forecast && has(p.water_forecast.days)) return `water ${waterIn(p.water_forecast)}`;
+  return p.power === 'charging' ? 'charging' : '';
+}
+
+// Under the status word: a care task due, or when it will need water (the word says the rest)
+function cardNote(p) {
+  if (!p.online) return '';
+  const care = (p.care || []).find((task) => isDue(task));
+  if (care) return `${care.what.toLowerCase()} today`;
+  if (!p.needs_water && p.water_forecast && has(p.water_forecast.days) && p.water_forecast.days >= 2) return `water ${waterIn(p.water_forecast)}`;
   return p.power === 'charging' ? 'charging' : '';
 }
 
@@ -179,17 +235,19 @@ function renderPlants() {
       h('span', {}, h('b', {}, title(p)), ' needs water'), h('span', { 'aria-hidden': 'true' }, '›')))].filter(Boolean));
   document.getElementById('plant-grid').replaceChildren(...(plants.length ? plants.map((p) =>
     h('a', { class: `plant-card${p.needs_water ? ' thirsty' : ''}${p.online ? '' : ' offline'}`, href: plantHref(p.device_id) },
-      batteryRing(p, 'plant-ring'),
+      soilRing(p, 'plant-ring'),
       h('div', { class: 'plant-card-name' }, title(p)),
       h('div', { class: 'plant-card-board' }, boardName(p)),
       h('div', { class: 'plant-card-update' }, updateBadge(p.device_id)),  // updating, restarting: its own line (the name above can be cut off)
       h('div', { class: 'plant-card-soil' }, has(p.soil_moisture) ? `${p.soil_moisture} %` : '–', h('small', {}, ' soil')),
-      h('div', { class: 'plant-card-note' }, plantNote(p)),
+      h('div', { class: `plant-status ${plantStatus(p).tone}` }, plantStatus(p).text),
+      h('div', { class: 'plant-card-note' }, cardNote(p)),
+      waterButton(p),
       batteryLasts(p) ? h('div', { class: `plant-card-battery${onUsb(p) ? ' usb' : has(p.battery) && p.battery <= 20 ? ' low' : ''}`,
         title: 'How long its battery lasts at the pace it went down over two weeks' },
         icon(onUsb(p) ? (p.power === 'charging' ? 'battery-charging' : 'plug') : has(p.battery) && p.battery <= 20 ? 'battery-low' : 'battery-medium'),
         ` ${batteryLasts(p)}`) : null))
-    : [h('div', { class: 'simple-empty' }, h('p', {}, 'No plants yet. Find your boards in the advanced view, then give each one a name and a plant.'),
+    : [h('div', { class: 'simple-empty' }, h('p', {}, 'No plants yet. Find your boards (Devices → Find devices), then give each one a name and a plant.'),
       h('a', { class: 'btn btn-primary', href: '#devices' }, 'Find my boards'))]));
 }
 
@@ -361,7 +419,7 @@ function renderPlant(details) {
   const status = !device.online ? `Offline: last heard ${ago(device.last_seen)}`
     : device.needs_water ? `Needs water now${target ? ` (target ${target} %)` : ''}`
       : target ? (forecast && has(forecast.days) ? `Water ${waterIn(forecast)} (target ${target} %)` : `Waters under ${target} %`)
-        : 'No watering target yet (set one in the advanced view)';
+        : 'No watering target yet (set one on its board’s page)';
   const selfWatering = device.watering_rule && device.watering_rule.on && target
     ? ` · it waters itself (up to ${device.watering_rule.max_per_day} times a day)` : '';
   // Water now: how long (1 to 9 s, the board's last run time marked), then a confirmation
@@ -386,9 +444,9 @@ function renderPlant(details) {
       waterMenu.scrollIntoView({ block: 'nearest', behavior: 'smooth' });  // above the bottom bar (scroll-margin)
     }
   }
-  function water(seconds) {
+  async function water(seconds) {
     toggleWaterMenu(false);
-    if (!confirm(`Water ${name} for ${seconds} second${seconds === 1 ? '' : 's'}?`)) return;
+    if (!await ask(`Water ${name} for ${seconds} second${seconds === 1 ? '' : 's'}?`, { ok: 'Water it' })) return;
     waitForBoard(waterButton, async () => {
       const result = await api('POST', devicePath(device, '/pump'), { seconds, on: true });
       startPumping(id, result.duration || seconds);
@@ -405,7 +463,7 @@ function renderPlant(details) {
   document.getElementById('plant-page').replaceChildren(...[  // what it doesn't have is left out
     backLink(),
     h('section', { class: 'plant-hero' },
-      batteryRing(device, 'plant-hero-ring'),
+      soilRing((simple.plants || []).find((x) => x.device_id === device.device_id) || device, 'plant-hero-ring'),  // as its card (with its forecast)
       h('h1', {}, name),
       h('div', { class: 'plant-sub' }, [boardName(device), device.location].filter(Boolean).join(' · '),
         boardName(device) || device.location ? ' · ' : '', h('span', { class: device.online ? 'text-success' : 'text-body-secondary' }, device.online ? 'online' : 'offline'),
@@ -459,7 +517,7 @@ function reportCard(report) {
 
 // The plant's name (its plant field), from its page
 async function renamePlant(device) {
-  const value = prompt('What should this plant be called?', device.plant || '');
+  const value = await askText('What should this plant be called?', device.plant || '');
   if (value === null) return;
   await api('PATCH', devicePath(device), { plant: value.trim() });
   await loadPlant(device.device_id, simple.fromWall);
@@ -468,7 +526,8 @@ async function renamePlant(device) {
 // Its room (its board's location), with the rooms there are as a hint
 async function moveToRoom(device) {
   const known = [...new Set(simple.plants.map((p) => (p.location || '').trim()).filter(Boolean))];
-  const value = prompt(`Which room is it in?${known.length ? ` (${known.join(', ')})` : ''}`, device.location || '');
+  const value = await askText(`Which room is it in?${known.length ? ` (${known.join(', ')})` : ''}`, device.location || '',
+    { ok: 'Move it', list: known });
   if (value === null) return;
   const typed = value.trim();
   const same = known.find((room) => room.toLowerCase() === typed.toLowerCase());  // "Kitchen" for "kitchen"
@@ -481,16 +540,13 @@ async function moveToRoom(device) {
 // The open alerts, and their count on the Alerts tab (also when another tab is shown)
 export function renderSimpleAlerts() {
   const alerts = state.alerts || [];
-  const badge = document.getElementById('simple-alert-count');
-  badge.textContent = alerts.length;
-  badge.classList.toggle('d-none', !alerts.length);
+  for (const id of ['simple-alert-count', 'side-alert-count']) {  // the phone's bottom bar, the sidebar
+    const badge = document.getElementById(id);
+    badge.textContent = alerts.length;
+    badge.classList.toggle('d-none', !alerts.length);
+  }
   document.getElementById('simple-alerts').replaceChildren(...(alerts.length ? [
-    h('ul', { class: 'simple-list' }, alerts.map((a) => h('li', { class: 'warn' }, icon('triangle-alert'),
-      a.device_id ? h('a', { href: plantHref(a.device_id) }, a.message) : h('span', {}, a.message),
-      h('time', {}, ago(a.raised)),
-      alertAction(a, true),
-      h('button', { type: 'button', class: 'alert-dismiss link-action', title: 'Dismiss', 'aria-label': `Dismiss: ${a.message}`,
-        onclick: () => dismissAlert(a) }, icon('x'))))),
+    h('ul', { class: 'alert-list boxed' }, alerts.map((a) => alertItem(a, true))),
     alerts.length > 1 ? h('button', { type: 'button', class: 'btn btn-sm btn-outline-secondary mt-2 link-action', onclick: dismissAllAlerts },
       `Dismiss all ${alerts.length}`) : null,
   ] : [h('p', { class: 'text-body-secondary' }, 'Nothing needs attention.')]).filter(Boolean));
@@ -501,8 +557,14 @@ document.addEventListener('hacoap-alerts', renderSimpleAlerts);
 const FEED_ICONS = { update: 'upload', alert: 'triangle-alert', parent: 'network', pump: 'droplets', tank: 'droplet', photo: 'camera', build: 'hammer',
   restart: 'power', settings: 'sliders-horizontal', network: 'network', edit: 'tag', ping: 'bell-ring', dismiss: 'x', care: 'sprout' };
 
+// What the plants view's "Recently" shows: what happened to the plants, in plain words. Not the
+// alerts (their own list is above), nor the network's and the boards' own events (routers, short
+// addresses, restarts, board settings): those are in the dashboard's activity
+const PLANT_KINDS = new Set(['pump', 'tank', 'care', 'photo', 'update', 'edit', 'ping']);
+
 async function loadSimpleFeed() {
-  const entries = await api('GET', '/api/activity-feed?limit=15', undefined, { quiet: true }).catch(() => []);
+  const all = await api('GET', '/api/activity-feed?limit=60', undefined, { quiet: true }).catch(() => []);
+  const entries = all.filter((e) => PLANT_KINDS.has(e.kind)).slice(0, 15);
   document.getElementById('simple-feed').replaceChildren(entries.length
     ? h('ul', { class: 'simple-list' }, entries.map((e) => h('li', {}, icon(FEED_ICONS[e.kind] || 'activity'),
       h('span', {}, e.device_id ? h('a', { href: plantHref(e.device_id) }, e.text) : e.text, byWhom(e)),
@@ -512,79 +574,71 @@ async function loadSimpleFeed() {
 
 // ------------------------------------------------------------------ settings
 
-function renderSimpleMore() {
+// The plants' settings: the layout, the wall display, Going away, the colours. In the full app on
+// Settings -> General (renderGeneralSettings); from a dashboard link, on its own Settings page
+// (#more), with Firmware and the way to the full app
+function plantsSettingsParts(rerender, extraRows = []) {
   const current = document.documentElement.getAttribute('data-theme-choice');
   const themes = [{ id: 'auto', name: 'System' }, ...window.HACOAP_THEMES];
-  const row = (title, note, ...actions) => h('li', {}, h('div', {}, h('div', {}, title), note ? h('div', { class: 'small text-body-secondary' }, note) : null),
-    h('div', { class: 'd-flex flex-wrap gap-2 justify-content-end flex-grow-0' }, ...actions));
-  const notifications = notificationsOn();
-  const signOut = document.getElementById('sign-out');
   const layout = plantsLayout();
-  const layoutRow = row('Plants as', { today: 'Today: what to do, then a row per plant', rooms: 'Rooms: the plants by room, with what needs doing in each',
+  const layoutRow = settingsRow('Plants as', { today: 'Today: what to do, then a row per plant', rooms: 'Rooms: the plants by room, with what needs doing in each',
     cards: 'Cards: a card per plant' }[layout],
     ...[['cards', 'Cards'], ['today', 'Today list'], ['rooms', 'Rooms']].map(([id, label]) => h('button', {
       class: `btn btn-sm ${id === layout ? 'btn-primary' : 'btn-outline-secondary'}`, type: 'button', 'aria-pressed': String(id === layout),
-      onclick: () => { setPlantsLayout(id); renderSimpleMore(); } }, label)));
-  if (linkMode()) {
-    // A dashboard link: the plants only, so nothing that leads elsewhere
-    document.getElementById('simple-more').replaceChildren(
-      h('h2', { class: 'simple-h' }, 'View'),
-      h('ul', { class: 'simple-list' }, layoutRow,
-        row('The full app', 'Devices, network, updates, settings… In a new tab: sign in there once, it’s remembered',
-          h('a', { class: 'btn btn-sm btn-outline-secondary', ...fullApp('#dashboard') }, 'Open')),
-        row('Wall display', 'Every plant big, for a spare screen', h('a', { class: 'btn btn-sm btn-outline-secondary', href: '#wall' }, 'Open'))),
-      h('h2', { class: 'simple-h' }, 'Going away'),
-      h('div', { id: 'simple-away' }),
-      h('h2', { class: 'simple-h', id: 'simple-firmware' }, 'Firmware'),
-      h('div', { id: 'simple-firmware-body' }),
-      h('h2', { class: 'simple-h' }, 'Colours'),
+      onclick: () => { setPlantsLayout(id); rerender(); } }, label)));
+  return {
+    view: [h('h2', { class: 'simple-h' }, 'View'), h('ul', { class: 'simple-list' }, layoutRow, ...extraRows,
+      settingsRow('Wall display', 'Every plant big, for a spare screen', h('a', { class: 'btn btn-sm btn-outline-secondary', href: '#wall' }, 'Open')))],
+    away: [h('h2', { class: 'simple-h' }, 'Going away'), h('div', { id: 'simple-away' })],
+    colours: [h('h2', { class: 'simple-h' }, 'Colours'),
       h('div', { class: 'theme-pick' }, themes.map((t) => h('button', {
         class: `btn btn-sm ${t.id === current ? 'btn-primary' : 'btn-outline-secondary'}`, type: 'button', 'aria-pressed': String(t.id === current),
-        onclick: () => { setTheme(t.id); renderSimpleMore(); } }, t.name))),
-      h('p', { class: 'small text-body-secondary mt-3' }, 'Opened with a dashboard link: the plants only. The rest of the app opens on its ',
-        'computer, or after signing in on a network it allows.'));
-    renderAway().catch(() => {});
-    renderSimpleFirmware();
-    loadNewBuild().catch(() => {});
-    return;
-  }
+        onclick: () => { setTheme(t.id); rerender(); } }, t.name))),
+      h('ul', { class: 'simple-list mt-3' }, settingsRow('Text', fontChoice() === 'reading'
+        ? 'Reading: sentences in this device’s own font, easier to read; labels, numbers and code stay mono'
+        : 'Mono: JetBrains Mono everywhere, the terminal look',
+      ...[['mono', 'Mono'], ['reading', 'Reading']].map(([id, label]) => h('button', {
+        class: `btn btn-sm ${id === fontChoice() ? 'btn-primary' : 'btn-outline-secondary'}`, type: 'button',
+        'aria-pressed': String(id === fontChoice()), onclick: () => { setFont(id); rerender(); } }, label))))],
+  };
+}
+
+const settingsRow = (title, note, ...actions) => h('li', {}, h('div', {}, h('div', {}, title), note ? h('div', { class: 'small text-body-secondary' }, note) : null),
+  h('div', { class: 'd-flex flex-wrap gap-2 justify-content-end flex-grow-0' }, ...actions));
+
+function renderSimpleMore() {
+  if (!linkMode()) { renderGeneralSettings(); return; }  // the full app: Settings -> General
+  // A dashboard link: the plants only, so nothing that leads elsewhere
+  const parts = plantsSettingsParts(renderSimpleMore, [settingsRow('The full app', 'Devices, network, updates, settings… In a new tab: sign in there once, it’s remembered',
+    h('a', { class: 'btn btn-sm btn-outline-secondary', ...fullApp('#dashboard') }, 'Open'))]);
   document.getElementById('simple-more').replaceChildren(
-    h('h2', { class: 'simple-h' }, 'View'),
-    h('ul', { class: 'simple-list' }, layoutRow,
-      row('Simple or advanced', 'Advanced is the whole tool: devices, network, updates, builds, console…',
-        h('a', { class: 'btn btn-sm btn-outline-secondary', href: '#dashboard' }, 'Advanced view')),
-      row('Wall display', 'Every plant big, for a spare screen', h('a', { class: 'btn btn-sm btn-outline-secondary', href: '#wall' }, 'Open')),
-      row('Weekly summary', 'To read or print', h('a', { class: 'btn btn-sm btn-outline-secondary', href: '#summary' }, 'Open'))),
-    h('h2', { class: 'simple-h' }, 'Going away'),
-    h('div', { id: 'simple-away' }),
+    ...parts.view, ...parts.away,
     h('h2', { class: 'simple-h', id: 'simple-firmware' }, 'Firmware'),
     h('div', { id: 'simple-firmware-body' }),
-    h('h2', { class: 'simple-h' }, 'Notifications'),
-    h('ul', { class: 'simple-list' },
-      row('Alerts pop up on this device', notifications ? 'On, in this browser' : 'Off',
-        h('button', { class: 'btn btn-sm btn-outline-secondary', type: 'button', onclick: async () => { await toggleNotifications(); renderSimpleMore(); } },
-          notifications ? 'Turn off' : 'Turn on'))),
-    h('h2', { class: 'simple-h' }, 'Colours'),
-    h('div', { class: 'theme-pick' }, themes.map((t) => h('button', {
-      class: `btn btn-sm ${t.id === current ? 'btn-primary' : 'btn-outline-secondary'}`, type: 'button', 'aria-pressed': String(t.id === current),
-      onclick: () => { setTheme(t.id); renderSimpleMore(); } }, t.name))),
-    h('h2', { class: 'simple-h' }, 'Everything else'),
-    h('ul', { class: 'simple-list' },
-      row('All the settings', 'Watering targets, the border router, backups, Home Assistant…',
-        h('a', { class: 'btn btn-sm btn-outline-secondary', href: '#settings' }, 'Open')),
-      // Signed in from another network (remote access): the advanced view's sign-out button, here too
-      signOut.classList.contains('d-none') ? null : row('Signed in from another network', 'This device stays signed in until you sign it out',
-        h('button', { class: 'btn btn-sm btn-outline-secondary', type: 'button', onclick: () => signOut.click() }, 'Sign out'))));
+    ...parts.colours,
+    h('p', { class: 'small text-body-secondary mt-3' }, 'Opened with a dashboard link: the plants only. The rest of the app opens on its ',
+      'computer, or after signing in on a network it allows.'));
   renderAway().catch(() => {});
   renderSimpleFirmware();
   loadNewBuild().catch(() => {});
 }
 
+// Settings -> General in the full app: the plants' settings, and the weekly summary
+export function renderGeneralSettings() {
+  const box = document.getElementById('settings-general');
+  const parts = plantsSettingsParts(renderGeneralSettings,
+    [settingsRow('Weekly summary', 'To read or print', h('a', { class: 'btn btn-sm btn-outline-secondary', href: '#summary' }, 'Open'))]);
+  box.replaceChildren(h('div', { class: 'simple-page settings-plants' }, ...parts.view, ...parts.away, ...parts.colours));
+  renderAway().catch(() => {});
+}
+
 // Settings -> Firmware: the boards not on the newest firmware and Update, or the update running
 // (each board's progress, Cancel); drawn again at each update event and each new build
-function renderSimpleFirmware() {
-  const body = document.getElementById('simple-firmware-body');
-  if (body) body.replaceChildren(firmwareSection());
+export function renderSimpleFirmware() {
+  for (const id of ['simple-firmware-body', 'settings-firmware-body']) {  // a dashboard link's Settings, the full app's Settings -> Firmware
+    const body = document.getElementById(id);
+    if (body) body.replaceChildren(firmwareSection());
+  }
 }
 
 document.addEventListener('hacoap-firmware', renderSimpleFirmware);

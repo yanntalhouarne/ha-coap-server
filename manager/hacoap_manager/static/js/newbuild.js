@@ -1,15 +1,17 @@
 // Firmware the boards should run (the release image, or else the newest battery build) that some
 // don't yet: a notice on the dashboard and the Devices view, the simple view's Settings → Firmware
 // (also from a dashboard link, in Home Assistant), and the firmware alert's button. Update all
-// uses the Updates tab's default options (stop at the first failure, low batteries skipped, a
+// uses Firmware → Update boards' default options (stop at the first failure, low batteries skipped, a
 // test the bootloader can take back).
 
 import { ago, api, busy, h, linkMode, linkView, notify, state, svg, when } from './core.js';
+import { ask } from './dialog.js';
 import { renderJobs } from './updates.js';
 
-const PLACES = ['dash-new-build', 'devices-new-build'];
+const PLACES = ['dash-new-build', 'devices-new-build', 'fw-new-build'];
 let newest = null;   // GET /api/firmware/newest: null when every board runs the newest build
 let fetched = 0;
+export const newestBuild = () => newest;
 
 // Asked again after 20 s at most, or at once ('force': a build or an update just ended)
 export async function loadNewBuild(force = false) {
@@ -36,7 +38,7 @@ function summary(target) {
   return [
     h('b', {}, `Firmware ${target.version}`),
     target.source === 'release'
-      ? h('span', { title: 'The release image, chosen on the Images tab' }, ' (the release)')
+      ? h('span', { title: 'The release image, chosen under Firmware → Images' }, ' (the release)')
       : h('span', { title: `Build ${target.build_id} (${target.profile}), ${when(target.built)}` }, ` (built ${ago(target.built)})`),
     ' isn’t on ', h('b', {}, `${target.boards.length} of ${plural(target.total, 'board')}`), ' yet: ',
     h('span', { class: 'board-names', title: target.boards.map((b) => `${b.name}: ${b.image_version || 'version unknown'}`).join('\n') },
@@ -67,10 +69,12 @@ export function renderNewBuild() {
   document.dispatchEvent(new Event('hacoap-firmware'));  // the simple view's Settings → Firmware
 }
 
-// The firmware alert's button: in the simple view (and from a dashboard link), to Settings →
-// Firmware; in the advanced view, Update all
+// The firmware alert's button: in the simple view, to the Firmware page (from a dashboard link, its
+// Settings → Firmware); in the advanced view, Update all
 export function firmwareAction(simpleView = false) {
   if (simpleView) {
+    // From a dashboard link, its Settings page (Firmware in it); in the full app, the Firmware page
+    if (!linkMode()) return h('a', { class: 'btn btn-sm btn-outline-primary text-nowrap', href: '#firmware' }, 'Firmware');
     return h('a', { class: 'btn btn-sm btn-outline-primary text-nowrap', href: '#more',
       onclick: () => setTimeout(() => document.getElementById('simple-firmware')?.scrollIntoView({ block: 'start' }), 50) },
     'Settings → Firmware');
@@ -132,8 +136,9 @@ async function updateAll() {
   const target = newest;
   if (!target || runningJob()) return;
   const list = target.boards.map((b) => `• ${b.name} (${b.image_version || 'version unknown'})`).join('\n');
-  if (!confirm(`Update ${plural(target.boards.length, 'board')} to firmware ${target.version}?\n\n${list}\n\n`
-    + 'One after the other; it stops at the first failure, and boards under the battery limit are skipped.')) return;
+  if (!await ask(`Update ${plural(target.boards.length, 'board')} to firmware ${target.version}?\n\n${list}\n\n`
+    + 'One after the other; it stops at the first failure, and boards under the battery limit are skipped.',
+  { ok: target.boards.length === 1 ? 'Update it' : `Update all ${target.boards.length}` })) return;
   let job = null;
   if (linkMode()) {
     // From a dashboard link: the image the fleet should run, with the default options only
@@ -147,7 +152,7 @@ async function updateAll() {
   } else {
     const body = { image_hash: target.image_hash, targets: target.boards.map((b) => ({ device_id: b.device_id, transport: 'udp' })),
       stop_on_failure: true, staged: false, ignore_battery: false, permanent: false };
-    // As the Updates tab: an image your boards' bootloader would refuse (signed with the development
+    // As Firmware → Update boards: an image your boards' bootloader would refuse (signed with the development
     // key), or boards with a development-key bootloader and an image signed with yours: asked first
     for (let attempt = 0; attempt < 3 && !job; attempt += 1) {
       try {
@@ -156,7 +161,7 @@ async function updateAll() {
         const unverified = /Start it anyway/.test(error.message) && !body.allow_unverified;
         const keyChange = /signed with the development key/.test(error.message) && !body.allow_key_change;
         if (!unverified && !keyChange) { notify(error.message, 'danger'); return; }
-        if (!confirm(`${error.message}\n\nUpdate anyway?`)) return;
+        if (!await ask(`${error.message}\n\nUpdate anyway?`, { ok: 'Update anyway', danger: true })) return;
         Object.assign(body, unverified ? { allow_unverified: true } : { allow_key_change: true });
       }
     }

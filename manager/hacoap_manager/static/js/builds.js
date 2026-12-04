@@ -1,7 +1,8 @@
-// The Builds tab: profiles, checks, builds, setting up this computer, flashing over SWD.
+// Firmware → Build: profiles, checks, builds, setting up this computer, flashing over SWD.
 
 import { REFUSED_SIGNERS } from './updates.js';
 import { ago, api, busy, h, notify, shortHash, state, when } from './core.js';
+import { ask, askText } from './dialog.js';
 import { renderActivity } from './live.js';
 
 // ------------------------------------------------------------------ builds
@@ -131,20 +132,20 @@ document.getElementById('profile-form').addEventListener('submit', (event) => {
 });
 
 document.getElementById('profile-new').addEventListener('click', async () => {
-  const name = prompt('Name of the new profile (for example "Greenhouse" or "Debug logs")');
+  const name = await askText('Name of the new profile (for example "Greenhouse" or "Debug logs")', '', { ok: 'Create' });
   if (!name) return;
   await saveProfile(name.trim(), 'battery', {}, '').catch(() => {});
 });
 
 document.getElementById('profile-copy').addEventListener('click', async () => {
   if (!builds.profile) return;
-  const name = prompt('Name of the copy', `${builds.profile.name} copy`);
+  const name = await askText('Name of the copy', `${builds.profile.name} copy`, { ok: 'Copy' });
   if (!name) return;
   await saveProfile(name.trim(), builds.profile.variant, builds.profile.settings, builds.profile.notes).catch(() => {});
 });
 
 document.getElementById('profile-delete').addEventListener('click', async () => {
-  if (!builds.profile || !confirm(`Delete the profile ${builds.profile.name}?`)) return;
+  if (!builds.profile || !await ask(`Delete the profile ${builds.profile.name}?`, { ok: 'Delete', danger: true })) return;
   await api('DELETE', `/api/profiles/${encodeURIComponent(builds.profile.name)}`).catch(() => {});
   builds.profile = null;
   loadBuildsTab();
@@ -208,8 +209,9 @@ export async function startBuild(allowDevelopmentKey = false, force = false) {
   const signWith = document.getElementById('build-sign-with').value;
   try {
     const fleetTakes = document.getElementById('build-sign-hint').textContent.includes('development key');
-    if (signWith === 'development' && !allowDevelopmentKey && !fleetTakes && !confirm('Sign with MCUboot\'s public development key? '
-      + 'Only boards whose bootloader still has the development key take this image; anyone can sign one like it.')) return;
+    if (signWith === 'development' && !allowDevelopmentKey && !fleetTakes && !await ask('Sign with MCUboot\'s public development key? '
+      + 'Only boards whose bootloader still has the development key take this image; anyone can sign one like it.',
+      { ok: 'Sign with the development key' })) return;
     const build = await api('POST', '/api/firmware-builds', { profile: builds.profile.name,
       allow_development_key: allowDevelopmentKey || signWith === 'development', sign_with: signWith, force }, { quiet: true });
     builds.buildId = build.id;
@@ -217,12 +219,12 @@ export async function startBuild(allowDevelopmentKey = false, force = false) {
     renderBuildStatus(build);
   } catch (error) {
     // Nothing changed since a build whose image is in the library: the same image again
-    if (!force && error.message.startsWith('Already built') && confirm(`${error.message}\n\nBuild again anyway?`)) {
+    if (!force && error.message.startsWith('Already built') && await ask(`${error.message}\n\nBuild again anyway?`, { ok: 'Build again' })) {
       return startBuild(allowDevelopmentKey || signWith === 'development', true);
     }
     if (error.message.startsWith('Already built')) return notify(error.message, 'info', 8000);
     if (!allowDevelopmentKey && error.message.startsWith('No private signing key') &&
-        confirm(`${error.message}\n\nBuild with the development key?`)) {
+        await ask(`${error.message}\n\nBuild with the development key?`, { ok: 'Build with the development key' })) {
       return startBuild(true);
     }
     notify(error.message, 'danger');
@@ -256,8 +258,8 @@ export function onBuild(event) {
 
 export async function runFix(fix, button) {
   if (fix === 'pskd') {
-    const value = prompt('Your joiner PSKd: 6 to 32 characters, A-Z and 0-9, without I, O, Q or Z.\n' +
-      'Leave it empty for a random one. It goes into application/local.conf (not in git).', '');
+    const value = await askText('Your joiner PSKd: 6 to 32 characters, A-Z and 0-9, without I, O, Q or Z.\n' +
+      'Leave it empty for a random one. It goes into application/local.conf (not in git).', '', { ok: 'Set my PSKd', placeholder: 'empty: a random one' });
     if (value === null) return;
     await busy(button, async () => {
       const result = await api('POST', '/api/setup/pskd', { pskd: value.trim() || null });
@@ -266,11 +268,13 @@ export async function runFix(fix, button) {
     });
     return;
   }
-  if (fix === 'keygen' && !confirm('Create your private signing key?\n\nBack it up afterwards (application/keys/): ' +
-    'boards flashed with it only accept updates signed with it. Losing it means reflashing every board over SWD.')) return;
-  if (fix === 'install' && !confirm('Install the nRF Connect toolchain and fetch the SDK? About 1 GB, 5 to 15 minutes.')) return;
-  if (fix === 'device' && !confirm('Install nrfutil\'s "device" command, to flash boards over SWD? A small download, ' +
-    'into nrfutil\'s own folder. It also needs SEGGER\'s J-Link software, which you install yourself.')) return;
+  if (fix === 'keygen' && !await ask('Create your private signing key?\n\nBack it up afterwards (application/keys/): ' +
+    'boards flashed with it only accept updates signed with it. Losing it means reflashing every board over SWD.',
+    { ok: 'Create my key' })) return;
+  if (fix === 'install' && !await ask('Install the nRF Connect toolchain and fetch the SDK? About 1 GB, 5 to 15 minutes.',
+    { ok: 'Install' })) return;
+  if (fix === 'device' && !await ask('Install nrfutil\'s "device" command, to flash boards over SWD? A small download, ' +
+    'into nrfutil\'s own folder. It also needs SEGGER\'s J-Link software, which you install yourself.', { ok: 'Install' })) return;
   await api('POST', `/api/setup/${fix}`).catch(() => {});
 }
 
@@ -380,14 +384,14 @@ document.getElementById('swd-flash').addEventListener('click', async (event) => 
   const build = swd.state.builds.find((b) => b.variant === variant);
   let allow = false;
   if (build && REFUSED_SIGNERS.includes(build.signer)) {
-    if (!confirm(`${swdSigners[build.signer][1].slice(2)}\n\nFlash it anyway?`)) return;
+    if (!await ask(`${swdSigners[build.signer][1].slice(2)}\n\nFlash it anyway?`, { ok: 'Flash it anyway', danger: true })) return;
     allow = true;
   }
   const question = erase === 'all'
     ? `Erase the board on J-Link ${serial} completely, then flash the ${variant} build?\n\n` +
       'It loses its Thread network, and has to join again (with your PSKd).'
     : `Flash the ${variant} build to the board on J-Link ${serial}?\n\nIt keeps its Thread network.`;
-  if (!confirm(question)) return;
+  if (!await ask(question, { ok: erase === 'all' ? 'Erase and flash' : 'Flash', danger: erase === 'all' })) return;
   await busy(event.target, async () => {
     await api('POST', '/api/swd/flash', { variant, serial, erase, allow_development_key: allow });
     document.getElementById('setup-log').scrollIntoView({ behavior: 'smooth', block: 'nearest' });

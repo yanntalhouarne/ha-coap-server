@@ -431,6 +431,9 @@ class Inventory:
             if count > 1:
                 message += f" ({count} restarts since the last check)"
             self.db.add_activity(device["device_id"], "restart", message, when=now - diag.uptime_s, actor="")
+            # Its new boot count at once: a push and a refresh read at nearly the same time (the board
+            # pushes as it comes back) both saw the old one, and recorded the restart twice
+            self.db.upsert_device(device["device_id"], boots=diag.boots)
             if diag.reset in BAD_RESETS and self.on_restart is not None:
                 self.on_restart(device, diag.reset, diag.fault or diag.watchdog)
         # Why it forgot its network (newer firmware says, once it joined again): noted once

@@ -23,6 +23,7 @@ NAME = "{name}"
 # Alerts about something that happened, rather than a state: they stay until dismissed (a failed
 # update also until a later one of that board succeeds, or it's flashed over SWD).
 EVENTS = ("update", "restart")
+SNOOZE_S = 24 * 3600  # a snoozed alert comes back after this, if it still applies
 
 WEAK_HOURS = 3        # a board's link weak in every network reading of the last this many hours: an alert...
 WEAK_READINGS = 3     # ...from this many readings
@@ -62,6 +63,42 @@ def stuck_sensors(readings):
     if len(soils) == 1 and soils <= {0, 100}:
         found["soil"] = soils.pop()
     return found
+
+
+# A short title per alert, from its key (or kind), and how bad it is: bad (something stopped working),
+# warn (something to do soon), info (good to know). The message has the details.
+TITLES = (
+    ("offline:", "{name} isn't answering", "bad"),
+    ("battery:", "{name}'s battery is low", "bad"),
+    ("dry:", "{name} needs water", "warn"),
+    ("tank:", "{name}'s water tank is low", "warn"),
+    ("missed:", "{name}'s waterings didn't raise its soil", "warn"),
+    ("weak-link:", "{name}'s link is weak", "warn"),
+    ("one-sided:", "{name} hears its router badly", "warn"),
+    ("switching:", "{name} keeps changing routers", "warn"),
+    ("sampling:", "{name} stopped sampling", "warn"),
+    ("gauge:", "{name}'s battery isn't measured", "bad"),
+    ("sensor-failed:", "{name} couldn't read a sensor", "warn"),
+    ("soil-stuck:", "{name}'s soil sensor doesn't measure", "warn"),
+    ("srp-dup:", "{name} can't register its name", "warn"),
+    ("router-gone:", "A router went away", "warn"),
+    ("network:silent", "No board answers", "bad"),
+    ("firmware:", "New firmware for the boards", "info"),
+    ("update:", "{name}'s update failed", "bad"),
+    ("restart:", "{name} restarted", "warn"),
+    ("backup-copy", "The backup couldn't be copied", "warn"),
+)
+KIND_TITLES = {"border-router": ("The border router has a problem", "bad"), "network": ("The network has a problem", "warn")}
+
+
+def title_for(alert, name):
+    """(title, level) of an alert, for the page, Home Assistant and phone notifications."""
+    key = alert.get("key") or ""
+    for prefix, title, level in TITLES:
+        if key.startswith(prefix):
+            return title.format(name=name), level
+    title, level = KIND_TITLES.get(alert.get("kind"), ("Something needs a look", "warn"))
+    return title, level
 
 
 def _nth(n):
@@ -249,24 +286,24 @@ class AlertService:
                 f"reads time out) while its own go through. {fix}")
 
     def _named(self, alert):
-        """The alert with its device's current name in the message."""
-        if NAME not in alert["message"]:
-            return alert
+        """The alert with its device's current name in the message, a short title and how bad it is
+        (title_for)."""
         device = self.db.device(alert["device_id"]) if alert["device_id"] else None
-        name = display_name(device) or alert["device_id"] or "A device"
-        return {**alert, "message": alert["message"].replace(NAME, name)}
+        name = display_name(device) or alert["device_id"] or "A board"
+        title, level = title_for(alert, name)
+        return {**alert, "message": alert["message"].replace(NAME, name), "title": title, "level": level}
 
     def scan(self):
         """Raises the new alerts and clears the ones that went away. Returns the new ones."""
         now = self.conditions()
         open_alerts = self.db.open_alerts()
         open_keys = {a["key"] for a in open_alerts}
-        quiet = self.db.quiet_alert_keys()  # dismissed: not again while it lasts
+        quiet = self.db.quiet_alert_keys()  # dismissed: not again while it lasts (snoozed: nor until its snooze is over)
         new = []
         for key, (kind, device_id, message) in now.items():
             if key not in open_keys and key not in quiet:
                 new.append(self._named(self.db.add_alert(key, kind, device_id, message)))
-        for key in quiet - now.keys():
+        for key in self.db.dismissed_alert_keys() - now.keys():
             self.db.end_quiet_alert(key)  # it ended: the next time, it's raised again
         cleared = [a for a in open_alerts if a["kind"] not in EVENTS and a["key"] not in now]
         cleared += self._updated_since(open_alerts)
@@ -356,6 +393,19 @@ class AlertService:
         if done:
             self.events.publish("alerts")
         return done
+
+    def snooze(self, alert_id, seconds=SNOOZE_S):
+        """Dismisses an open alert for a while (a phone notification's Snooze): raised again then if
+        it still applies, and sent to the phones again."""
+        alert = next((a for a in self.db.open_alerts() if a["id"] == alert_id), None)
+        if alert is None or not self.db.snooze_alert(alert_id, time.time() + seconds):
+            return False
+        what = alert["message"].replace(f"{NAME}'s ", "its ").replace(f"{NAME} ", "").replace(NAME, "it")
+        hours = round(seconds / 3600)
+        self.db.add_activity(alert["device_id"], "dismiss",
+                             f"Alert snoozed for {'a day' if hours == 24 else f'{hours} h'}: {what}")
+        self.events.publish("alerts")
+        return True
 
     def dismiss_many(self, alert_ids):
         open_alerts = self.db.open_alerts()

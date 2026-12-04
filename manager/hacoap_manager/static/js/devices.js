@@ -1,13 +1,15 @@
 // The Devices tab: the list, groups, actions on the ticked devices, labels, the connection check.
 
 import { ago, api, busy, h, notify, onUsb, pct, photoUrl, powerIcon, shortHash, state, svg, undoable, when } from './core.js';
+import { askText } from './dialog.js';
 import { changedFrom, countTo, pulse, reducedMotion, showPumping, slide, waitForBoard } from './motion.js';
 import { currentRoute, showTab } from './tabs.js';
-import { net, redrawNetwork } from './network.js';
+import { boardCard, net, redrawNetwork } from './network.js';
 import { renderStatusDevices } from './live.js';
 import { renderConsoleBoards } from './console.js';
 import { openFleetSettings } from './board.js';
-import { renderUpdateDevices, statusClass } from './updates.js';
+import { statusClass } from './updates.js';
+import { onDevicesChanged } from './firmware.js';
 import { daysText } from './dashboard.js';
 import { loadNewBuild } from './newbuild.js';
 import { loadRoundTrips, loadSignalHistory, signalSpark } from './netplus.js';
@@ -279,8 +281,8 @@ for (const th of document.querySelectorAll('#devices-table th[data-sort]')) {
 }
 
 export function renderDevices() {
-  // The Updates tab lists the same boards, ticked there too
-  if (!document.getElementById('tab-updates').classList.contains('d-none')) renderUpdateDevices();
+  // The Firmware page lists the same boards, ticked there too, and what each runs
+  onDevicesChanged();
   const body = document.querySelector('#devices-table tbody');
   const visible = sortDevices(visibleDevices());
   const mode = ['cards', 'health'].includes(deviceView.mode) ? deviceView.mode : 'table';
@@ -368,6 +370,42 @@ export function renderUpdateBadges() {
   for (const badge of document.querySelectorAll('[data-update-badge]')) fillUpdateBadge(badge);
 }
 
+// ------------------------------------------------------------------ a board in a side panel
+
+// A row of the Devices list, clicked: the board's photo and readings (as on the network map), its
+// firmware and where it is, and quick actions; its page one click further. It follows the board's
+// new readings while it's open.
+let panelId = null;
+
+export function openDevicePanel(id) {
+  panelId = id;
+  renderDevicePanel();
+  const panel = document.getElementById('device-panel');
+  bootstrap.Offcanvas.getOrCreateInstance(panel).show();
+}
+
+export function refreshDevicePanel(id) {
+  if (id === panelId && document.getElementById('device-panel').classList.contains('show')) renderDevicePanel();
+}
+
+function renderDevicePanel() {
+  const device = state.devices.get(panelId);
+  if (!device) return;
+  document.getElementById('device-panel-title').textContent = deviceName(device);
+  const status = imageStatus(device);
+  document.getElementById('device-panel-body').replaceChildren(boardCard(device),
+    h('dl', { class: 'read-facts mt-3' },
+      h('dt', {}, 'Firmware'), h('dd', {}, device.image_version ? `v${device.image_version}` : device.fw_version || '–',
+        status ? h('span', { class: `badge text-bg-${imageStatusClass[status]} ms-2` }, status) : null),
+      h('dt', {}, 'Location'), h('dd', {}, device.location || '–'),
+      h('dt', {}, 'Last seen'), h('dd', {}, h('span', { class: `online-dot ${device.online ? 'on' : 'off'}` }), ago(device.last_seen)),
+      h('dt', {}, 'Address'), h('dd', { class: 'mono small text-break' }, device.address || '–')),
+    h('div', { class: 'd-flex flex-wrap gap-2 mt-3' },
+      h('button', { class: 'btn btn-sm btn-outline-secondary', type: 'button', onclick: (e) => busy(e.currentTarget, () => refreshDevice(device)) }, 'Refresh'),
+      h('a', { class: 'btn btn-sm btn-outline-secondary', href: `#device/${encodeURIComponent(device.device_id)}`,
+        onclick: () => bootstrap.Offcanvas.getOrCreateInstance(document.getElementById('device-panel')).hide() }, 'Settings, history, timeline…')));
+}
+
 export function bootKeyBadge(device, long = false) {
   if (!device.boot_key) return null;
   const yours = device.boot_key === 'yours';
@@ -384,7 +422,7 @@ export function deviceRow(device) {
   const firmware = h('td', { class: changedFrom(`row:${id}:image`, device.image_hash || null) !== null ? 'flip' : null },
     h('span', { class: 'mono', title: 'Git commit of the firmware' }, device.fw_version || '–'),
     status ? h('span', { class: `badge text-bg-${imageStatusClass[status]} ms-2`,
-      title: 'Compared with the release image (Images tab)' }, status) : null,
+      title: 'Compared with the release image (Firmware → Images)' }, status) : null,
     bootKeyBadge(device),
     updateBadge(id),
     device.image_version ? h('div', { class: 'small text-body-secondary', title: `Image ${device.image_hash}` },
@@ -393,8 +431,12 @@ export function deviceRow(device) {
   const found = attention(device);
   const shownElsewhere = new Set(['needs water', 'offline', 'firmware behind']);  // a badge, the last seen dot, the firmware badge
   const reasons = found.filter((f) => !shownElsewhere.has(f.text));
-  return h('tr', { 'data-id': id, 'data-board': id, class: found.length ? `attn-${attentionLevel(found)}` : null,
-    title: found.length ? `Needs a look: ${found.map((f) => f.text).join(', ')}` : null },
+  return h('tr', { 'data-id': id, 'data-board': id, class: `device-row${found.length ? ` attn-${attentionLevel(found)}` : ''}`,
+    title: found.length ? `Needs a look: ${found.map((f) => f.text).join(', ')}` : null,
+    onclick: (event) => {  // the board in a side panel, unless the click was on its checkbox, a link, a button or its menu
+      if (event.target.closest('a, button, input, label, select, .dropdown, .dropdown-menu')) return;
+      openDevicePanel(device.device_id);
+    } },
     h('td', {}, h('input', { class: 'form-check-input', type: 'checkbox', checked: state.selected.has(id),
       onchange: (e) => { e.target.checked ? state.selected.add(id) : state.selected.delete(id); renderDevices(); } })),
     h('td', {}, h('div', { class: 'd-flex align-items-center gap-2' },
@@ -487,13 +529,13 @@ export async function pingDevice(device, button = null) {
 }
 
 export async function renameDevice(device) {
-  const name = prompt('Name', deviceName(device));
+  const name = await askText('Its name', deviceName(device), { ok: 'Rename' });
   if (name === null) return;
   await api('PATCH', `/api/devices/${encodeURIComponent(device.device_id)}`, { name }).catch(() => {});
 }
 
 export async function editNotes(device) {
-  const notes = prompt('Notes (location, plant, ...)', device.notes || '');
+  const notes = await askText('Notes (location, plant, ...)', device.notes || '');
   if (notes === null) return;
   await api('PATCH', `/api/devices/${encodeURIComponent(device.device_id)}`, { notes }).catch(() => {});
 }
@@ -651,8 +693,8 @@ document.getElementById('add-device').addEventListener('submit', (event) => {
 
 document.getElementById('update-selected').addEventListener('click', () => {
   document.getElementById('transport-udp').checked = true;
-  history.replaceState(null, '', '#updates');
-  showTab('updates');
+  history.replaceState(null, '', '#firmware/update');
+  showTab('firmware/update');
 });
 
 // ------------------------------------------------------------------ actions for the ticked devices
@@ -676,22 +718,26 @@ export const bulkActions = [
   ['Read firmware', () => forSelected('Read', (d) => api('POST', devicePath(d, '/slots'), { transport: 'udp' }, { quiet: true }))],
   ['Beep', () => forSelected('Beeped', (d) => api('POST', devicePath(d, '/ping'), undefined, { quiet: true }))],
   null,
-  ['Add to a group…', () => {
-    const tag = prompt('The group to add them to (for example greenhouse)');
+  ['Add to a group…', async () => {
+    const tags = [...new Set([...state.devices.values()].flatMap(deviceTags))].sort();
+    const tag = await askText('The group to add them to (for example greenhouse)', '', { ok: 'Add', list: tags });
     if (tag && tag.trim()) forSelected('Added to the group', (d) => patchDevice(d, { tags: [...deviceTags(d), tag.trim()] }));
   }],
-  ['Remove from a group…', () => {
+  ['Remove from a group…', async () => {
     const tags = [...new Set([...state.selected].flatMap((id) => deviceTags(state.devices.get(id) || {})))];
-    const tag = prompt(`The group to remove them from${tags.length ? ` (${tags.join(', ')})` : ''}`);
+    const tag = await askText(`The group to remove them from${tags.length ? ` (${tags.join(', ')})` : ''}`, '',
+      { ok: 'Remove', list: tags });
     if (tag && tag.trim()) forSelected('Removed from the group', (d) => patchDevice(d, { tags: deviceTags(d).filter((t) => t !== tag.trim().toLowerCase()) }));
   }],
-  ['Set the location…', () => {
-    const location_ = prompt('Location (for example kitchen window)');
+  ['Set the location…', async () => {
+    const places = [...new Set([...state.devices.values()].map((d) => (d.location || '').trim()).filter(Boolean))].sort();
+    const location_ = await askText('Location (for example kitchen window)', '', { ok: 'Set', list: places });
     if (location_ !== null) forSelected('Location set', (d) => patchDevice(d, { location: location_ }));
   }],
   ['Change the boards\' settings…', () => openFleetSettings([...state.selected])],
-  ['Set the watering target…', () => {
-    const value = prompt('They need water below this soil moisture (%). Leave it empty for the default (Settings).', '');
+  ['Set the watering target…', async () => {
+    const value = await askText('They need water below this soil moisture (%). Leave it empty for the default (Settings).', '',
+      { ok: 'Set', placeholder: 'the default' });
     if (value !== null) forSelected('Watering target set', (d) => patchDevice(d, { water_below: value.trim() }));
   }],
   null,

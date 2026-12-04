@@ -64,7 +64,7 @@ export async function loadDashboard() {
     tile('needs water', c.needs_water, c.needs_water ? 'warn' : 'ok', 'Plants whose soil is under their watering target',
       'droplet', d.trends.needs_water),
     tile('behind the release', d.release ? c.outdated : '–', c.outdated ? 'warn' : 'ok',
-      d.release ? 'Devices not running the release image' : 'No release image yet: mark one on the Images tab', 'circle-arrow-up'),
+      d.release ? 'Devices not running the release image' : 'No release image yet: mark one under Firmware → Images', 'circle-arrow-up'),
     tile('firmware unknown', c.unknown, c.unknown ? 'muted' : 'ok', 'Devices whose running image was never read', 'circle-help'),
     tile('low battery', c.low_battery, c.low_battery ? 'bad' : 'ok', 'Under 20 %, or less than a month left at the current rate',
       'battery-low', d.trends.low_battery),
@@ -78,7 +78,7 @@ export async function loadDashboard() {
   if (d.release) {
     firmware.push(h('p', {}, 'Release: ', h('b', {}, `v${d.release.version}`), ` · ${shortHash(d.release.hash)} · ${d.release.notes || d.release.filename}`));
   } else {
-    firmware.push(h('p', { class: 'text-body-secondary' }, 'No release image: on the Images tab, mark the image your fleet should run as the release.'));
+    firmware.push(h('p', { class: 'text-body-secondary' }, 'No release image: under Firmware → Images, mark the image your fleet should run as the release.'));
   }
   const actions = h('div', { class: 'd-flex flex-wrap gap-2 mb-3' });
   if (d.release && d.outdated.length) {
@@ -136,6 +136,7 @@ export async function loadDashboard() {
     h('td', {}, l.device_id ? deviceLink({ device_id: l.device_id, name: l.from }) : l.from, ' ↔ ', l.to),
     h('td', { class: 'small' }, linkText(l)))),
   d.network_read ? 'No weak links in the last network read.' : 'Read the network (Network tab) to see the links.'));
+  renderAllGood(d);
   document.getElementById('dash-updates').replaceChildren(table(d.recent_updates.map((u) => {
     const device = state.devices.get(u.device_id);
     return h('tr', {}, h('td', { class: 'small' }, ago(u.finished)), h('td', {}, device ? deviceName(device) : u.name || u.device_id),
@@ -143,6 +144,26 @@ export async function loadDashboard() {
   }), 'No updates yet.'));
   loadDrain().catch(() => {});
   loadFeed().catch(() => {});
+}
+
+// ------------------------------------------------------------------ all good: the cards with nothing to say
+
+// A card with nothing to report is hidden, and named in one "All good" line above the cards, so
+// the ones that have something to say come first
+function renderAllGood(d) {
+  const fine = [
+    ['dash-water', !d.needs_water.length && !d.water_soon.length, 'every plant has water'],
+    ['dash-batteries', !d.low_battery.length, 'no low battery'],
+    ['dash-offline', !d.offline.length, 'every board answers'],
+    ['dash-restarts', !(d.restarts || []).length, 'no restart this week'],
+    ['dash-links', Boolean(d.network_read) && !d.weak_links.length, 'no weak link'],
+  ];
+  for (const [id, empty] of fine) document.getElementById(id).closest('.card').classList.toggle('d-none', empty);
+  const good = fine.filter(([, empty]) => empty).map(([, , text]) => text);
+  const line = document.getElementById('dash-all-good');
+  line.classList.toggle('d-none', !good.length);
+  line.replaceChildren(...(good.length ? [svg('svg', { class: 'icon', 'aria-hidden': 'true' }, svg('use', { href: '#i-check' })),
+    h('b', {}, 'All good: '), good.join(' · ')] : []));
 }
 
 // ------------------------------------------------------------------ the activity feed
@@ -261,18 +282,36 @@ export function alertAction(alert, simpleView = false) {
     } }, 'Restart name registry');
 }
 
+// One alert, the same on the dashboard and the simple view's Alerts tab: a short title (a link to its
+// board), when, the details under it in two lines (a click shows them all), its action under that,
+// and its dismiss button. Coloured by how bad it is.
+const LEVEL_ICONS = { bad: 'circle-x', warn: 'triangle-alert', info: 'info' };
+
+export function alertItem(a, simpleView = false) {
+  const level = LEVEL_ICONS[a.level] ? a.level : 'warn';
+  const href = a.device_id ? `#${simpleView ? 'plant' : 'device'}/${encodeURIComponent(a.device_id)}`
+    : a.kind === 'border-router' && !simpleView ? '#border-router' : null;
+  const title = a.title || a.message;
+  const details = a.title ? h('div', { class: 'alert-text', title: 'Click for the whole message' }, a.message) : null;
+  if (details) details.addEventListener('click', () => details.classList.toggle('open'));
+  const action = alertAction(a, simpleView);
+  return h('li', { class: `alert-item level-${level}` },
+    svg('svg', { class: 'icon alert-icon', 'aria-hidden': 'true' }, svg('use', { href: `#i-${LEVEL_ICONS[level]}` })),
+    h('div', { class: 'alert-main' },
+      h('div', { class: 'alert-head' }, href ? h('a', { class: 'alert-title', href }, title) : h('span', { class: 'alert-title' }, title),
+        h('time', {}, ago(a.raised))),
+      details,
+      action ? h('div', { class: 'alert-actions' }, action) : null),
+    h('button', { type: 'button', class: 'alert-dismiss link-action', title: 'Dismiss', 'aria-label': `Dismiss: ${title}`,
+      onclick: () => dismissAlert(a) }, svg('svg', { class: 'icon', 'aria-hidden': 'true' }, svg('use', { href: '#i-x' }))));
+}
+
 export function renderAlerts() {
   const count = state.alerts.length;
   document.getElementById('status-alerts').classList.toggle('d-none', !count);
   document.getElementById('status-alerts-link').textContent = `${count} alert${count === 1 ? '' : 's'}`;
   document.getElementById('dash-alerts').replaceChildren(count
-    ? h('ul', { class: 'list-unstyled mb-0 alerts-list' }, state.alerts.map((a) => h('li', { class: `alert-${a.kind}` },
-      h('span', { class: 'small text-body-secondary text-nowrap' }, ago(a.raised)),
-      a.device_id ? h('a', { href: `#device/${encodeURIComponent(a.device_id)}` }, a.message)
-        : a.kind === 'border-router' ? h('a', { href: '#border-router' }, a.message) : h('span', {}, a.message),
-      alertAction(a),
-      h('button', { class: 'btn-close ms-auto', title: 'Dismiss', 'aria-label': 'Dismiss',
-        onclick: () => dismissAlert(a) }))))
+    ? h('ul', { class: 'alert-list' }, state.alerts.map((a) => alertItem(a)))
     : h('p', { class: 'text-body-secondary mb-0' }, 'Nothing needs attention.'));
   document.dispatchEvent(new Event('hacoap-alerts'));  // the simple view's Alerts tab
 }
@@ -376,9 +415,9 @@ export async function renderGuide(d) {
     [doctorOk, 'Check the connection', 'each step from this computer to the boards', () => runDoctor()],
     [d.counts.devices > 0, 'Find your boards', 'Devices tab', runOnTab('devices', 'discover')],
     [!!d.network_read, 'Read the network', 'needs the border router\'s address', runOnTab('network', 'network-refresh')],
-    [!!d.release, 'Mark the release', 'the image your fleet should run (Images tab)', () => { location.hash = '#images'; }],
+    [!!d.release, 'Mark the release', 'the image your fleet should run (Firmware → Images)', () => { location.hash = '#firmware/images'; }],
     [anyPhoto, 'Add a plant photo', 'on a device\'s page', () => { location.hash = '#devices'; }],
-    [autostart.enabled, 'Start with this computer', 'so history builds up (Settings)', () => { location.hash = '#settings'; }],
+    [autostart.enabled, 'Start with this computer', 'so history builds up (Settings)', () => { location.hash = '#settings/data'; }],
   ];
   const done = steps.filter(([ok]) => ok).length;
   if (done === steps.length) { box.classList.add('d-none'); return; }

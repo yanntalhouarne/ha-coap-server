@@ -55,8 +55,6 @@ code { font-size: .9em; }
 
 /* ---------------------------------------------------------------- top bar and status bar */
 
-.topbar { background: var(--t-bg-deep); border-bottom: 1px solid var(--t-border-subtle); padding: .35rem 1rem;
-  display: flex; align-items: center; gap: 1.25rem; position: sticky; top: 0; z-index: 1020; }
 /* The ha-coap logo (logo.svg), drawn in the current colour through a mask */
 .logo { display: inline-block; width: 1.35em; height: 1.35em; background-color: currentColor; vertical-align: -.3em;
   -webkit-mask: url("logo.svg") center / contain no-repeat; mask: url("logo.svg") center / contain no-repeat; }
@@ -66,12 +64,64 @@ code { font-size: .9em; }
 .empty-logo { display: block; width: 7rem; height: 7rem; margin: 3rem auto 1rem; color: var(--t-border-strong); }
 #devices-empty { text-align: center; }
 .brand span:not(.logo) { color: var(--t-text-muted); font-weight: 400; }
-.tabs { display: flex; gap: .15rem; margin: 0; padding: 0; list-style: none; flex-wrap: wrap; }
-.tabs a { display: block; padding: .3rem .6rem; color: var(--t-text-secondary); text-decoration: none; border: 1px solid transparent; }
-.tabs a kbd { background: none; padding: 0; color: var(--t-text-muted); font-size: .75em; margin-right: .35rem; box-shadow: none; }
-.tabs a:hover { color: var(--t-text); background: var(--t-surface); }
-.tabs a.active { color: var(--t-brand-ink); background: var(--t-brand); }
-.tabs a.active kbd { color: var(--t-brand-ink); opacity: .7; }
+
+/* ---------------------------------------------------------------- the app's frame: sidebar, phone bars */
+
+/* On a computer: the sidebar on the left, the status bar under the page */
+:root { --sidebar-w: 13.5rem; }
+body { padding-left: var(--sidebar-w); }
+.statusbar { left: var(--sidebar-w) !important; }
+.sidebar { position: fixed; top: 0; bottom: 0; left: 0; width: var(--sidebar-w); z-index: 1025; display: flex; flex-direction: column;
+  gap: .4rem; padding: .9rem .6rem .6rem; background: var(--t-bg-deep); border-right: 1px solid var(--t-border-subtle); overflow-y: auto; }
+.sidebar .brand { padding: 0 .5rem .5rem; text-decoration: none; }
+.side-nav { display: flex; flex-direction: column; gap: .1rem; flex: 1; }
+.side-nav a { display: flex; align-items: center; gap: .6rem; padding: .4rem .6rem; border-radius: .45rem; color: var(--t-text-secondary);
+  text-decoration: none; font-size: .88rem; }
+.side-nav a > span:not(.nav-count) { flex: 1; min-width: 0; }
+.side-nav a .icon { width: 1.05rem; height: 1.05rem; flex: none; }
+.side-nav a kbd { background: none; box-shadow: none; padding: 0; color: var(--t-text-muted); font-size: .68rem; }
+.side-nav a:hover { color: var(--t-text); background: var(--t-surface); }
+.side-nav a.active { color: var(--t-brand-ink); background: var(--t-brand); }
+.side-nav a.active kbd { color: var(--t-brand-ink); opacity: .7; }
+.side-group { margin: .85rem .6rem .2rem; font-size: .66rem; text-transform: uppercase; letter-spacing: .09em; color: var(--t-text-muted); }
+.side-group:empty { margin: .55rem .4rem .35rem; border-top: 1px solid var(--t-border-subtle); }
+.nav-count { min-width: 1.2rem; height: 1.2rem; padding: 0 .35rem; border-radius: .6rem; background: var(--t-red); color: var(--t-bg-deep);
+  font-size: .7rem; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.side-nav a.active .nav-count { background: var(--t-brand-ink); color: var(--t-brand); }
+.side-foot { display: flex; flex-wrap: wrap; gap: .4rem; padding-top: .6rem; border-top: 1px solid var(--t-border-subtle); }
+.side-foot .palette-button { flex: 1 1 100%; justify-content: center; }
+.side-foot .dropdown { flex: 1; }
+.side-foot .dropdown > .btn { width: 100%; }
+.mobile-top, .bottom-nav, .sidebar-backdrop { display: none; }
+/* A dashboard link (in Home Assistant): only what it may open */
+.link-mode .link-hide { display: none !important; }
+.side-nav .link-only, .bottom-nav .link-only { display: none !important; }
+.link-mode .side-nav a.link-only, .link-mode .bottom-nav .link-only { display: flex !important; }
+.link-mode .side-nav .side-group.link-only { display: block !important; }
+
+/* On a phone: the page's name at the top, the main pages at the bottom, Menu slides the sidebar in */
+@media (max-width: 991.98px) {
+  body { padding-left: 0; padding-bottom: 4.75rem; }
+  .statusbar { display: none !important; }
+  .sidebar { width: min(17rem, 86vw); z-index: 1060; transform: translateX(-105%); transition: transform .2s ease;
+    box-shadow: 0 0 2rem rgb(0 0 0 / 45%); }
+  .sidebar.open { transform: none; }
+  .sidebar-backdrop.open { display: block; position: fixed; inset: 0; z-index: 1055; background: rgb(0 0 0 / 45%); }
+  .mobile-top { display: flex; align-items: center; gap: .6rem; padding: .55rem .75rem; background: var(--t-bg-deep);
+    border-bottom: 1px solid var(--t-border-subtle); }
+  .mobile-top .brand .logo { width: 1.5rem; height: 1.5rem; margin: 0; }
+  .mobile-title { flex: 1; min-width: 0; font-weight: 700; color: var(--t-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mobile-search { color: var(--t-text-secondary); padding: .25rem .4rem; }
+  .mobile-search .icon { width: 1.25rem; height: 1.25rem; }
+  .bottom-nav { display: flex; justify-content: center; position: fixed; left: 0; right: 0; bottom: 0; z-index: 1030;
+    background: var(--t-bg-deep); border-top: 1px solid var(--t-border-subtle); padding-bottom: env(safe-area-inset-bottom); }
+  .bottom-nav a, .bottom-nav button { position: relative; flex: 1; max-width: 12rem; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: .15rem; min-height: 3.6rem; color: var(--t-text-muted); text-decoration: none; font-size: .72rem;
+    background: none; border: 0; }
+  .bottom-nav .icon { width: 1.4rem; height: 1.4rem; }
+  .bottom-nav a.active { color: var(--t-brand); }
+}
+@media (prefers-reduced-motion: reduce) { .sidebar { transition: none; } }
 
 .statusbar { position: fixed; bottom: 0; left: 0; right: 0; z-index: 1020; display: flex; gap: 0; height: 1.75rem;
   background: var(--t-bg-deep); border-top: 1px solid var(--t-border-subtle); font-size: .75rem; color: var(--t-text-muted); }
@@ -302,9 +352,29 @@ fieldset legend::before { content: "// "; color: var(--t-accent-text); }
 
 /* ---------------------------------------------------------------- alerts, status bar links */
 
-.alerts-list li { display: flex; align-items: center; gap: .6rem; padding: .3rem 0; border-bottom: 1px solid var(--t-border-subtle); }
-.alerts-list li:last-child { border-bottom: none; }
-.alerts-list .btn-close { font-size: .6rem; }
+/* An alert (dashboard, simple view): its title and when, the details in two lines (a click opens them), its action */
+.alert-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.alert-item { display: flex; align-items: flex-start; gap: .6rem; padding: .6rem 0; border-bottom: 1px solid var(--t-border-subtle); }
+.alert-item:last-child { border-bottom: none; }
+.alert-list.boxed { gap: .5rem; }
+.alert-list.boxed .alert-item { padding: .7rem .8rem; border-radius: .75rem; background: var(--t-surface); border: 1px solid var(--t-border-subtle); }
+.alert-icon { flex: none; width: 1.1rem; height: 1.1rem; margin-top: .1rem; }
+.alert-item.level-bad .alert-icon { color: var(--t-red); }
+.alert-item.level-warn .alert-icon { color: var(--t-yellow); }
+.alert-item.level-info .alert-icon { color: var(--t-blue); }
+.alert-main { flex: 1; min-width: 0; }
+.alert-head { display: flex; align-items: baseline; gap: .5rem; }
+.alert-title { flex: 1; min-width: 0; font-weight: 600; color: var(--t-text); text-decoration: none; }
+a.alert-title:hover { text-decoration: underline; }
+.alert-head time { flex: none; font-size: .72rem; color: var(--t-text-muted); white-space: nowrap; }
+.alert-text { margin-top: .15rem; font-size: .8rem; color: var(--t-text-muted); cursor: pointer;
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.alert-text.open { display: block; -webkit-line-clamp: unset; line-clamp: unset; }
+.alert-actions { margin-top: .45rem; display: flex; flex-wrap: wrap; gap: .4rem; }
+.alert-dismiss { flex: none; display: grid; place-items: center; width: 2rem; height: 2rem; margin: -.3rem -.3rem 0 0; border: 0;
+  background: none; color: var(--t-text-muted); border-radius: .5rem; }
+.alert-dismiss:hover, .alert-dismiss:focus-visible { background: var(--t-surface-2); color: var(--t-text); }
+.alert-dismiss .icon { width: 1rem; height: 1rem; }
 .statusbar a { color: inherit; text-decoration: none; }
 #status-alerts a { color: var(--t-yellow); }
 #status-app-update a { color: var(--t-cyan); }
@@ -333,11 +403,6 @@ fieldset legend::before { content: "// "; color: var(--t-accent-text); }
 @media (max-width: 767.98px) {
   /* A card's table scrolls on its own rather than widening the page */
   .card-body > .table, .card-body > div > .table { display: block; overflow-x: auto; }
-  /* Every tab shows, in rows of three; the bar scrolls away with the page rather than stay on top */
-  .topbar { flex-wrap: wrap; gap: .5rem; padding: .35rem .75rem; position: static; }
-  .topbar .tabs { order: 3; width: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(6.75rem, 1fr)); gap: .2rem; }
-  .topbar .tabs a { white-space: nowrap; justify-content: center; padding: .35rem .3rem; }
-  .topbar .tabs a kbd { display: none; }
   .palette-button kbd { display: none; }
   .statusbar .seg-brand, #status-theme, #status-clock { display: none !important; }
   .statusbar > span { padding: 0 .5rem; }
@@ -401,8 +466,9 @@ fieldset legend::before { content: "// "; color: var(--t-accent-text); }
 
 /* ---------------------------------------------------------------- wall display */
 
-body.wall-mode .topbar, body.wall-mode .statusbar, body.wall-mode .demo-banner { display: none !important; }
-body.wall-mode { padding-bottom: 0; }
+body.wall-mode .sidebar, body.wall-mode .mobile-top, body.wall-mode .bottom-nav, body.wall-mode .statusbar,
+body.wall-mode .demo-banner { display: none !important; }
+body.wall-mode { padding-bottom: 0; padding-left: 0; }
 body.wall-mode main { padding: 1.5rem 2rem !important; max-width: none; }
 .wall-head { display: flex; align-items: center; gap: 1.2rem; margin: -1.5rem -2rem 1.5rem; padding: 1.5rem 2rem 1rem;
   position: sticky; top: 0; z-index: 5; background: var(--t-bg); }  /* stays at the top while the plants scroll */
@@ -428,6 +494,12 @@ body.wall-mode main { padding: 1.5rem 2rem !important; max-width: none; }
 .ring-box.ring-mid { --ring: var(--t-yellow); }
 .ring-box.ring-low { --ring: var(--t-red); }
 .ring-box.ring-unknown { --ring: var(--t-text-muted); }
+/* A plant's soil ring (the simple view): its colour says what it needs; a mark at its watering target */
+.ring-box.ring-soil-ok { --ring: var(--t-cyan); }
+.ring-box.ring-soil-soon { --ring: var(--t-yellow); }
+.ring-box.ring-soil-dry { --ring: var(--t-red); }
+.ring-box.ring-soil-off { --ring: var(--t-text-muted); }
+.wall-ring-arc line.target { stroke: var(--t-text); stroke-width: 3; stroke-linecap: round; opacity: .85; }
 .wall-ring { position: relative; width: min(100%, 11rem); aspect-ratio: 1; }
 .wall-ring-arc { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
 .wall-ring-arc circle { fill: none; stroke-width: 9; }
@@ -477,7 +549,8 @@ body.wall-mode main { padding: 1.5rem 2rem !important; max-width: none; }
 .summary-section h5 { border-bottom: 1px solid var(--t-border-subtle); padding-bottom: .3rem; }
 
 @media print {
-  .topbar, .statusbar, .no-print, .demo-banner { display: none !important; }
+  .sidebar, .mobile-top, .bottom-nav, .statusbar, .no-print, .demo-banner { display: none !important; }
+  body { padding-left: 0 !important; }
   body:not(.printing-labels) { background: #fff !important; color: #000 !important; padding: 0; }
   .summary, .summary * { color: #000 !important; background: transparent !important; border-color: #bbb !important; }
   .summary .table { --bs-table-bg: transparent; }
@@ -782,6 +855,57 @@ body.map-big-open { overflow: hidden; }
 .boot-key .icon { width: .8rem; height: .8rem; }
 .boot-key.yours { color: var(--t-green); }
 .boot-key.development { color: var(--t-yellow); opacity: .85; }
+/* Read first, edit on demand (js/readfirst.js): a card's values, Edit; its form in place */
+.read-view { display: flex; align-items: flex-start; gap: .75rem; }
+.read-summary { flex: 1; min-width: 0; }
+.read-edit { flex: none; display: inline-flex; align-items: center; gap: .3rem; }
+.read-edit .icon { width: .85rem; height: .85rem; }
+.read-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .3rem 1rem; margin: 0; font-size: .88rem; }
+.read-facts dt { font-weight: 400; color: var(--t-text-muted); }
+.read-facts dd { margin: 0; overflow-wrap: anywhere; }
+.read-first.editing form { margin-top: .25rem; }
+/* The Devices list: a row opens its board in a side panel */
+tr.device-row { cursor: pointer; }
+.device-panel { --bs-offcanvas-width: min(26rem, 100vw); background: var(--t-bg); color: var(--t-text); border-left: 1px solid var(--t-border-subtle); }
+.device-panel .offcanvas-header { border-bottom: 1px solid var(--t-border-subtle); }
+/* The reading font (Settings -> General, off by default; this device only): sentences in the device's own
+   font, easier to read; the labels, numbers, names of things and code keep JetBrains Mono, and the look */
+[data-theme][data-font="reading"] {
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --bs-body-font-family: var(--sans);
+  --bs-body-font-size: .9rem;
+}
+[data-font="reading"] body { font-variant-numeric: tabular-nums; }
+[data-font="reading"] :is(.brand, .side-group, kbd, code, pre, .mono, .card-header, h5, h6, .h5, .h6, .table > thead th, .badge,
+  .tile-value, .tile-label, .statusbar, .net-stat-label, .net-section, .hero-label, .simple-h, .tl-day, .build-log,
+  fieldset legend) { font-family: var(--mono); }
+/* In-app dialogs (js/dialog.js), in place of the browser's confirm() and prompt() */
+.ask-dialog { padding: 0; width: min(28rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); border: 1px solid var(--t-border-strong);
+  border-radius: 2px; background: var(--t-surface); color: var(--t-text); box-shadow: 0 1rem 3rem rgba(0, 0, 0, .45); }
+.ask-dialog::backdrop { background: rgba(0, 0, 0, .5); }
+.ask-form { padding: 1.1rem 1.25rem 1rem; }
+.ask-title { font-size: 1rem; margin-bottom: .6rem; }
+.ask-message { white-space: pre-line; overflow-wrap: anywhere; line-height: 1.5; }
+.ask-field { margin-top: .75rem; }
+.ask-field textarea { resize: vertical; }
+.ask-buttons { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; margin-top: 1.1rem; }
+/* The Firmware page: what the boards run, one line per image; its parts */
+.fw-groups { display: flex; flex-direction: column; gap: .45rem; }
+.fw-group { display: grid; grid-template-columns: minmax(8.5rem, max-content) minmax(0, 1fr); gap: .15rem 1rem; align-items: baseline; }
+.fw-version { font-weight: 600; white-space: nowrap; }
+.fw-version .badge { font-weight: 500; margin-left: .4rem; }
+.fw-boards { color: var(--t-text-secondary); font-size: .9rem; }
+.fw-boards a { color: inherit; }
+.fw-boards a:hover { color: var(--t-brand); }
+.fw-parts { display: inline-flex; flex-wrap: wrap; }
+@media (max-width: 575.98px) { .fw-group { grid-template-columns: minmax(0, 1fr); } }
+/* The dashboard's cards with nothing to report, named in one line */
+.all-good { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; padding: .55rem .85rem; border-radius: .5rem;
+  color: var(--t-text-muted); border: 1px solid color-mix(in srgb, var(--t-green) 35%, transparent);
+  background: color-mix(in srgb, var(--t-green) 7%, transparent); }
+.all-good.d-none { display: none !important; }
+.all-good b { color: var(--t-green); font-weight: 600; }
+.all-good .icon { color: var(--t-green); width: 1.1rem; height: 1.1rem; }
 /* The app was updated (a deploy) while this page was being used: Reload */
 .app-updated { position: fixed; left: 50%; bottom: 3.5rem; transform: translateX(-50%); z-index: 2000; display: flex; gap: .75rem;
   align-items: center; padding: .5rem .75rem; border-radius: .5rem; background: var(--t-bg-deep); color: var(--t-text);
@@ -836,9 +960,9 @@ body.map-big-open { overflow: hidden; }
 .panel-close:hover, .panel-close:focus-visible { opacity: 1; }
 .net-log-head .panel-close { margin: 0 0 0 auto; float: none; order: 2; }
 /* Wall mode: the map alone, full screen */
-body.net-wall .topbar, body.net-wall .statusbar, body.net-wall .demo-banner, body.net-wall .net-list, body.net-wall .net-more,
+body.net-wall .sidebar, body.net-wall .mobile-top, body.net-wall .bottom-nav, body.net-wall .statusbar, body.net-wall .demo-banner, body.net-wall .net-list, body.net-wall .net-more,
 body.net-wall .net-actions, body.net-wall #network-warnings, body.net-wall .map-toolbar, body.net-wall .zoom-controls,
-body.net-wall #heatmap-note, body.net-wall .simple-top, body.net-wall .simple-nav { display: none !important; }
+body.net-wall #heatmap-note { display: none !important; }
 body.net-wall main { padding: 0 !important; max-width: none; }
 body.net-wall #tab-network { position: fixed; inset: 0; z-index: 1000; background: var(--t-bg-deep); padding: 4.2rem 1rem 1rem; display: flex; flex-direction: column; }
 body.net-wall .net-head { order: 2; margin: .6rem 0 0; }
@@ -1233,7 +1357,9 @@ body.net-wall .net-log { width: min(30rem, 34%); font-size: .82rem; max-height: 
 /* ---------------------------------------------------------------- settings in sections */
 
 .settings-layout { display: grid; grid-template-columns: 13rem minmax(0, 52rem); gap: 1.5rem; }
-.settings-nav { position: sticky; top: 4.5rem; align-self: start; display: flex; flex-direction: column; gap: .1rem; }
+.settings-side { position: sticky; top: 1rem; align-self: start; display: flex; flex-direction: column; gap: .6rem; }
+.settings-nav { display: flex; flex-direction: column; gap: .1rem; }
+.simple-page.settings-plants { max-width: 40rem; margin: 0 0 1.5rem; }  /* Settings -> General: aligned with the cards under it */
 .settings-nav-link { padding: .35rem .7rem; border-left: 2px solid var(--t-border-subtle); color: var(--t-text-secondary);
   text-decoration: none; font-size: .85rem; }
 .settings-nav-link:hover { color: var(--t-text); border-left-color: var(--t-text-muted); }
@@ -1243,7 +1369,8 @@ body.net-wall .net-log { width: min(30rem, 34%); font-size: .82rem; max-height: 
 .settings-main .card { scroll-margin-top: 4.5rem; }
 @media (max-width: 991.98px) {
   .settings-layout { grid-template-columns: minmax(0, 1fr); }  /* not 1fr: it would grow to the widest line instead of wrapping */
-  .settings-nav { position: static; flex-direction: row; flex-wrap: wrap; gap: .3rem; }
+  .settings-side { position: static; }
+  .settings-nav { flex-direction: row; flex-wrap: wrap; gap: .3rem; }
   .settings-nav-link { border-left: 0; border: 1px solid var(--t-border-subtle); border-radius: 1rem; padding: .2rem .7rem; }
 }
 
@@ -1414,13 +1541,7 @@ td.flip { display: table-cell; animation: flip-cell 1.4s ease-out; }
   .tabs a { padding: .3rem .5rem; }
 }
 @media (min-width: 768px) and (max-width: 1399.98px) {
-  .tabs a .icon { display: none; }
   .palette-button kbd { display: none; }
-}
-/* Narrower still: the tabs get their own row under the logo, and wrap if they must */
-@media (min-width: 768px) and (max-width: 1199.98px) {
-  .topbar { flex-wrap: wrap; row-gap: .35rem; }
-  .topbar .tabs { order: 3; width: 100%; row-gap: .2rem; }
 }
 #graph-metrics { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
 #graph-metrics button { white-space: nowrap; }
@@ -1466,31 +1587,9 @@ td.flip { display: table-cell; animation: flip-cell 1.4s ease-out; }
 
 /* ------------------------------------------------------------------ the simple view (js/mode.js, js/simple.js) */
 
-.simple-top, .simple-nav { display: none; }
-.simple-mode .topbar, .simple-mode .statusbar { display: none !important; }
-.simple-mode body { padding-bottom: 4.75rem; }  /* above the tabs */
-.simple-mode body.wall-mode { padding-bottom: 0; }
-body.wall-mode .simple-top, body.wall-mode .simple-nav { display: none !important; }
-.simple-mode .simple-top { display: flex; align-items: center; gap: .75rem; max-width: 64rem; margin: 0 auto; padding: .9rem .75rem 0; }
-.simple-brand { flex: 1; display: flex; align-items: center; gap: .5rem; font-weight: 700; font-size: 1.1rem; color: var(--t-brand); text-decoration: none; }
-.simple-brand .logo { width: 1.6rem; height: 1.6rem; }
-/* A dashboard link stays in the simple view: no switch to the advanced one. It also has the network map
-   and the charts in its bar, to look at: nothing there that changes anything */
-.link-mode .mode-switch { display: none !important; }
-.simple-nav a.link-only { display: none; }
-.link-mode .simple-nav a.link-only { display: flex; }
+/* A dashboard link has the network map and the charts too, to look at: nothing there that changes anything */
 .link-mode #net-settings-button, .link-mode #channel-scan,
 .link-mode #floorplan-choose, .link-mode #floorplan-remove { display: none !important; }
-.mode-switch { display: flex; padding: 3px; border-radius: 999px; background: var(--t-surface-2); font-size: .75rem; }
-.mode-switch a { padding: .4rem .75rem; border-radius: 999px; color: var(--t-text-secondary); text-decoration: none; }
-.mode-switch a.on { background: var(--t-brand); color: var(--t-bg); font-weight: 700; }
-.simple-mode .simple-nav { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 1030; background: var(--t-bg-deep);
-  border-top: 1px solid var(--t-border-subtle); padding-bottom: env(safe-area-inset-bottom); }
-.simple-mode .simple-nav { justify-content: center; }
-.simple-nav a { position: relative; flex: 1; max-width: 12rem; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .15rem;
-  min-height: 3.6rem; color: var(--t-text-muted); text-decoration: none; font-size: .72rem; }
-.simple-nav a .icon { width: 1.4rem; height: 1.4rem; }
-.simple-nav a.active { color: var(--t-brand); }
 .nav-badge { position: absolute; top: .35rem; left: calc(50% + .35rem); min-width: 1.05rem; height: 1.05rem; padding: 0 .3rem; border-radius: .55rem;
   background: var(--t-red); color: var(--t-bg-deep); font-size: .65rem; font-weight: 700; display: flex; align-items: center; justify-content: center; }
 .simple-mode main { max-width: 64rem; margin: 0 auto; }
@@ -1544,6 +1643,14 @@ body.wall-mode .simple-top, body.wall-mode .simple-nav { display: none !importan
 .plant-card-soil { font-size: 1.6rem; font-weight: 700; line-height: 1; color: var(--t-cyan); }
 .plant-card-soil small { font-size: .7rem; font-weight: 400; color: var(--t-text-muted); }
 .plant-card-note { min-height: 1.2em; font-size: .75rem; color: var(--t-text-muted); }
+/* What a plant needs, in a word, and its Water button */
+.plant-status { display: inline-block; padding: .1rem .55rem; border-radius: 1rem; font-size: .75rem; font-weight: 600;
+  color: var(--t-cyan); background: color-mix(in srgb, var(--t-cyan) 14%, transparent); }
+.plant-status.soon { color: var(--t-yellow); background: color-mix(in srgb, var(--t-yellow) 16%, transparent); }
+.plant-status.dry { color: var(--t-red); background: color-mix(in srgb, var(--t-red) 16%, transparent); }
+.plant-status.off { color: var(--t-text-muted); background: color-mix(in srgb, var(--t-text-muted) 14%, transparent); }
+.plant-card-water { margin-top: .15rem; display: inline-flex; align-items: center; gap: .3rem; }
+.plant-card-water .icon { width: .9rem; height: .9rem; }
 .plant-card-battery { display: inline-flex; align-items: center; gap: .25rem; font-size: .72rem; color: var(--t-text-secondary); }
 .plant-card-battery .icon { width: .85rem; height: .85rem; }
 .plant-card-battery.usb { color: var(--t-cyan); }
