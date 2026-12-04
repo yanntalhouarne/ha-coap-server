@@ -4,7 +4,7 @@ import { refreshGrafanaCards } from './grafana.js';
 import { api, notify, state, withKey } from './core.js';
 import { currentRoute } from './tabs.js';
 import { loadAlerts, loadDashboard, onAlert } from './dashboard.js';
-import { loadDevices, removing, renderDevices } from './devices.js';
+import { loadDevices, removing, renderDevices, renderUpdateBadges } from './devices.js';
 import { pulse } from './motion.js';
 import { loadHistory, loadJobs, renderJobs } from './updates.js';
 import { loadNetwork, net, pulseBoard, showNodeDetails } from './network.js';
@@ -29,7 +29,7 @@ export function connectEvents(delay = 1000) {
     document.getElementById('connection-text').textContent = 'live';
     delay = 1000;
     loadDevices().catch(() => {});
-    loadJobs().catch(() => {});
+    loadJobs().then(renderUpdateBadges, () => {});
     loadStatus().catch(() => {});
     loadAlerts().catch(() => {});
     api('GET', '/api/setup').then((setup) => { state.setup = setup.current; renderActivity(); }, () => {});
@@ -87,6 +87,7 @@ export function connectEvents(delay = 1000) {
       state.jobs.set(event.job.id, event.job);
       renderJobs();
       renderActivity();
+      renderUpdateBadges();  // the boards' rows and cards: updating, restarting...
       if (finished) {
         loadHistory().catch(() => {});
         notify(`Update ${event.job.state}`, event.job.state === 'done' ? 'success' : 'warning');
@@ -119,9 +120,12 @@ export function renderActivity() {
   if (job && job.state === 'paused') {
     text = 'update paused: check the first device';
   } else if (job) {
-    const target = job.targets.find((t) => t.status === 'running');
+    // Two at once while one restarts into the new image: the newest is the one shown
+    const running = job.targets.filter((t) => t.status === 'running');
+    const target = running[running.length - 1];
     const done = job.targets.filter((t) => !['queued', 'running'].includes(t.status)).length;
-    text = `updating ${done + 1}/${job.targets.length}` + (target ? ` · ${target.label} · ${target.step}` : '') +
+    text = `updating ${done + Math.max(running.length, 1)}/${job.targets.length}` + (target ? ` · ${target.label} · ${target.step}` : '') +
+      (running.length > 1 ? ` · ${running[0].label} restarting` : '') +
       (target && target.step === 'uploading' ? ` ${Math.round(target.progress * 100)}%` : '') +
       (target && target.waiting_until ? ' · no answer, waiting' : '');
   } else if (state.build && state.build.result === 'running') {

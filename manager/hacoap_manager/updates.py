@@ -1,4 +1,7 @@
-"""Firmware updates: upload, trial boot, check, confirm, one device after the other.
+"""Firmware updates: upload, trial boot, check, confirm, one device after the other, except that
+the next device starts while one restarts into the new image (once a first device came back
+with it, and not for a permanent update): seeing it back and confirming it overlaps the next
+upload. A failure there stops the devices not started yet (stop_on_failure), not the one updating.
 
 Each device goes through:
   1. connect, read its slots (already running this image: nothing to do). A board that doesn't
@@ -35,6 +38,12 @@ SILENT_POLL_S = 2      # how often the wait looks whether the board was heard (a
 
 class UpdateError(Exception):
     pass
+
+
+@dataclass
+class Restarted:
+    """A device reset into the new image: what's left is to see it back, and confirm it."""
+    old_hash: str
 
 
 @dataclass
@@ -161,8 +170,9 @@ class UpdateManager:
         self.events.publish("job", job=job.as_dict())
 
     async def _run(self, job, data):
-        failed = False
+        finishing = []  # devices restarting into the new image while the next one updates
         for target in job.targets:
+            failed = any(t.status == "failed" for t in job.targets)
             if job.cancel_requested:
                 target.status, target.message = "cancelled", "Cancelled before it started"
             elif failed and job.stop_on_failure:
@@ -172,17 +182,25 @@ class UpdateManager:
                     f"Skipped: battery at {low} %, under {self.settings.min_battery_for_update} %. Replace or "
                     "charge it, or start the update with \"update low batteries too\"")
             else:
-                await self._update_target(job, target, data)
-                failed = failed or target.status == "failed"
+                # The next device starts while this one restarts, once a device runs the image:
+                # the first is seen back before any other starts, so a bad image stops at it. Not
+                # for a permanent update, which nothing could take back.
+                proven = any(t.status in ("updated", "already-current") for t in job.targets)
+                task = await self._update_target(job, target, data, overlap=proven and not job.permanent)
+                if task is not None:
+                    finishing.append(task)
             if target.status in ("cancelled", "skipped"):
                 self._record(job, target)
             self._publish(job)
+            failed = any(t.status == "failed" for t in job.targets)
             if job.staged and target is job.targets[0] and not failed and not job.cancel_requested:
                 job.state = "paused"  # check the first device, then continue
                 self._publish(job)
                 await job.resume.wait()
                 job.state = "running"
                 self._publish(job)
+        await asyncio.gather(*finishing)
+        failed = any(t.status == "failed" for t in job.targets)
         job.state = "cancelled" if job.cancel_requested else ("failed" if failed else "done")
         self._publish(job)
 
@@ -206,16 +224,40 @@ class UpdateManager:
         target.step = step
         self._publish(job)
 
-    async def _update_target(self, job, target, data):
+    async def _update_target(self, job, target, data, overlap=False):
+        """Updates one device. With 'overlap', returns once it's reset into the new image: a task
+        sees it back and confirms it (or None when it's already over)."""
         target.status = "running"
         target.started = time.time()
         try:
-            target.status, target.message = await self._update_when_heard(job, target, data)
-        except (McumgrError, UpdateError, OSError) as exc:
-            target.status, target.message, target.failed_at = "failed", str(exc), target.step
-        except Exception as exc:  # noqa: BLE001 - reported, and the next device can go on
-            log.exception("update of %s", target.label)
-            target.status, target.message, target.failed_at = "failed", f"Unexpected error: {exc}", target.step
+            result = await self._update_when_heard(job, target, data)
+        except Exception as exc:  # noqa: BLE001 - reported (_failed), and the next device can go on
+            self._failed(target, exc)
+        else:
+            if isinstance(result, Restarted):
+                finishing = self._finish_target(job, target, result.old_hash)
+                if overlap:
+                    return asyncio.create_task(finishing)
+                await finishing
+                return None
+            target.status, target.message = result
+        await self._target_done(job, target)
+        return None
+
+    async def _finish_target(self, job, target, old_hash):
+        try:
+            target.status, target.message = await self._finish_steps(job, target, old_hash)
+        except Exception as exc:  # noqa: BLE001 - as above
+            self._failed(target, exc)
+        await self._target_done(job, target)
+
+    def _failed(self, target, exc):
+        if not isinstance(exc, (McumgrError, UpdateError, OSError)):
+            log.error("update of %s", target.label, exc_info=exc)
+            exc = f"Unexpected error: {exc}"
+        target.status, target.message, target.failed_at = "failed", str(exc), target.step
+
+    async def _target_done(self, job, target):
         target.step = ""
         target.finished = time.time()
         self._record(job, target)
@@ -281,6 +323,7 @@ class UpdateManager:
         return (device["last_seen"] or 0) if device is not None else 0
 
     async def _update_steps(self, job, target, data):
+        """Steps 1 to 3, to the reset: Restarted, or (status, message) when there's nothing to do."""
         settings = self.settings.link_settings()
         self._step(job, target, "connecting")
         async with DeviceLink(target.transport, target.address, settings) as link:
@@ -320,7 +363,11 @@ class UpdateManager:
             await link.test(job.image_hash, permanent=job.permanent)
             self._step(job, target, "rebooting")
             await link.reset()
+        return Restarted(old_hash)
 
+    async def _finish_steps(self, job, target, old_hash):
+        """Steps 4 and 5: back with the new image, and confirmed."""
+        settings = self.settings.link_settings()
         self._step(job, target, "waiting for the device")
         await self._wait_for_new_image(target, job.image_hash, old_hash, settings)
 

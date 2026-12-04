@@ -138,6 +138,61 @@ async def test_two_devices_one_after_the_other(fleet, start_sim):
     assert second.device.slots[0].info.hash == NEW_HASH
 
 
+async def start_boards(fleet, start_sim, *fields):
+    """One simulated board per 'fields' (dict), at 127.0.0.1, 127.0.0.2...: devices aaaa, bbbb..."""
+    servers = []
+    for i, extra in enumerate(fields):
+        try:
+            server = await start_sim(f"127.0.0.{i + 1}", **({"smp_port": servers[0].smp_port,
+                                                           "coap_port": servers[0].coap_port} if servers else {}),
+                                     **extra)
+        except OSError:
+            pytest.skip("only 127.0.0.1 on this computer")
+        servers.append(server)
+        fleet.db.upsert_device(chr(ord("a") + i) * 4, address=f"127.0.0.{i + 1}")
+    fast_settings(fleet.settings, servers[0])
+    return servers
+
+
+async def test_the_next_board_starts_while_one_restarts(fleet, start_sim):
+    # bbbb takes 1.5 s to come back: cccc is updated meanwhile. aaaa, the first, is seen back
+    # before any other starts (a bad image stops at it)
+    await start_boards(fleet, start_sim, {}, {"reboot_s": 1.5}, {})
+    job = await run(fleet, [{"device_id": d} for d in ("aaaa", "bbbb", "cccc")])
+    a, b, c = job.targets
+    assert [t.status for t in job.targets] == ["updated"] * 3, [t.message for t in job.targets]
+    assert b.started >= a.finished
+    assert c.started < b.finished
+    assert [h["result"] for h in fleet.db.updates()] == ["updated"] * 3
+
+
+async def test_a_board_that_fails_once_restarted_stops_the_rest_not_the_one_updating(fleet, start_sim, monkeypatch):
+    # bbbb comes back with its old image (MCUboot reverted it) while cccc updates: cccc goes
+    # on to the end, dddd isn't started
+    await start_boards(fleet, start_sim, {}, {"fail_boot": True}, {}, {})
+    steps = fleet.updates._update_steps
+
+    async def cccc_waits_for_bbbb(job, target, data):
+        if target.device_id == "cccc":
+            while job.targets[1].status != "failed":
+                await asyncio.sleep(0.05)
+        return await steps(job, target, data)
+
+    monkeypatch.setattr(fleet.updates, "_update_steps", cccc_waits_for_bbbb)
+    job = await run(fleet, [{"device_id": d} for d in ("aaaa", "bbbb", "cccc", "dddd")])
+    assert [t.status for t in job.targets] == ["updated", "failed", "updated", "skipped"],         [t.message for t in job.targets]
+    assert job.state == "failed"
+
+
+async def test_a_permanent_update_waits_for_each_board(fleet, start_sim):
+    # Nothing could take a permanent image back: each board is seen back before the next starts
+    await start_boards(fleet, start_sim, {}, {"reboot_s": 1.0}, {})
+    job = await run(fleet, [{"device_id": d} for d in ("aaaa", "bbbb", "cccc")], permanent=True)
+    a, b, c = job.targets
+    assert [t.status for t in job.targets] == ["updated"] * 3, [t.message for t in job.targets]
+    assert b.started >= a.finished and c.started >= b.finished
+
+
 async def test_going_on_after_a_failure_when_asked(fleet, start_sim):
     first = await start_sim(fail_boot=True)
     fast_settings(fleet.settings, first)
