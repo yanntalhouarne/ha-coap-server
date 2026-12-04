@@ -64,6 +64,42 @@ def stuck_sensors(readings):
     return found
 
 
+# A short title per alert, from its key (or kind), and how bad it is: bad (something stopped working),
+# warn (something to do soon), info (good to know). The message has the details.
+TITLES = (
+    ("offline:", "{name} isn't answering", "bad"),
+    ("battery:", "{name}'s battery is low", "bad"),
+    ("dry:", "{name} needs water", "warn"),
+    ("tank:", "{name}'s water tank is low", "warn"),
+    ("missed:", "{name}'s waterings didn't raise its soil", "warn"),
+    ("weak-link:", "{name}'s link is weak", "warn"),
+    ("one-sided:", "{name} hears its router badly", "warn"),
+    ("switching:", "{name} keeps changing routers", "warn"),
+    ("sampling:", "{name} stopped sampling", "warn"),
+    ("gauge:", "{name}'s battery isn't measured", "bad"),
+    ("sensor-failed:", "{name} couldn't read a sensor", "warn"),
+    ("soil-stuck:", "{name}'s soil sensor doesn't measure", "warn"),
+    ("srp-dup:", "{name} can't register its name", "warn"),
+    ("router-gone:", "A router went away", "warn"),
+    ("network:silent", "No board answers", "bad"),
+    ("firmware:", "New firmware for the boards", "info"),
+    ("update:", "{name}'s update failed", "bad"),
+    ("restart:", "{name} restarted", "warn"),
+    ("backup-copy", "The backup couldn't be copied", "warn"),
+)
+KIND_TITLES = {"border-router": ("The border router has a problem", "bad"), "network": ("The network has a problem", "warn")}
+
+
+def title_for(alert, name):
+    """(title, level) of an alert, for the page, Home Assistant and phone notifications."""
+    key = alert.get("key") or ""
+    for prefix, title, level in TITLES:
+        if key.startswith(prefix):
+            return title.format(name=name), level
+    title, level = KIND_TITLES.get(alert.get("kind"), ("Something needs a look", "warn"))
+    return title, level
+
+
 def _nth(n):
     return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
 
@@ -249,12 +285,12 @@ class AlertService:
                 f"reads time out) while its own go through. {fix}")
 
     def _named(self, alert):
-        """The alert with its device's current name in the message."""
-        if NAME not in alert["message"]:
-            return alert
+        """The alert with its device's current name in the message, a short title and how bad it is
+        (title_for)."""
         device = self.db.device(alert["device_id"]) if alert["device_id"] else None
-        name = display_name(device) or alert["device_id"] or "A device"
-        return {**alert, "message": alert["message"].replace(NAME, name)}
+        name = display_name(device) or alert["device_id"] or "A board"
+        title, level = title_for(alert, name)
+        return {**alert, "message": alert["message"].replace(NAME, name), "title": title, "level": level}
 
     def scan(self):
         """Raises the new alerts and clears the ones that went away. Returns the new ones."""

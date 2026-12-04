@@ -2,11 +2,10 @@
 // settings, with tabs at the bottom; made for a phone first. Everything else is in the advanced
 // view, one link away.
 
-import { ago, api, busy, h, linkMode, linkView, notify, onUsb, pct, powerText, state, svg } from './core.js';
-import { batteryRing } from './pages.js';
+import { ago, api, busy, h, linkMode, linkView, notify, onUsb, pct, photoUrl, powerText, state, svg } from './core.js';
 import { linkMargin, waterIn } from './network.js';
 import { firmwareSection, loadNewBuild } from './newbuild.js';
-import { daysText, alertAction, dismissAlert, dismissAllAlerts, notificationsOn, toggleNotifications } from './dashboard.js';
+import { daysText, alertItem, dismissAllAlerts, notificationsOn, toggleNotifications } from './dashboard.js';
 import { lineChart } from './charts.js';
 import { devicePath, pingDevice, updateBadge } from './devices.js';
 import { showPumping, startPumping, waitForBoard } from './motion.js';
@@ -154,12 +153,68 @@ function batteryLasts(p, short = false) {
   return short ? text : `battery ${text}`;
 }
 
+// ------------------------------------------------------------------ a plant at a glance
+
+// What the plant needs, in a word: {text, tone (ok, soon, dry, off), due (a Water button)}
+function plantStatus(p) {
+  if (!p.online) return { text: 'Not answering', tone: 'off', due: false };
+  if (p.needs_water) return { text: 'Water now', tone: 'dry', due: true };
+  const days = p.water_forecast && has(p.water_forecast.days) ? p.water_forecast.days : null;
+  if (days !== null && days < 1) return { text: 'Water today', tone: 'soon', due: true };
+  if (days !== null && days < 2) return { text: 'Water tomorrow', tone: 'soon', due: false };
+  if (!has(p.soil_moisture)) return { text: 'Soil not read', tone: 'off', due: false };
+  return { text: 'OK', tone: 'ok', due: false };
+}
+
+// The plant's photo in a ring that fills with its soil moisture, a mark at its watering target,
+// coloured by what it needs (the soil is what a plant's owner looks at; its battery is below)
+function soilRing(p, place) {
+  const soil = has(p.soil_moisture) ? Math.max(0, Math.min(100, p.soil_moisture)) : 0;
+  const status = plantStatus(p);
+  const mark = [];
+  if (p.water_target) {
+    const angle = (p.water_target / 100) * 2 * Math.PI;  // from the top, clockwise (the ring is turned a quarter)
+    const point = (r) => [60 + r * Math.cos(angle), 60 + r * Math.sin(angle)];
+    const [x1, y1] = point(46), [x2, y2] = point(63);
+    mark.push(svg('line', { class: 'target', x1, y1, x2, y2 }));
+  }
+  return h('div', { class: `${place} ring-box ring-soil-${status.tone}`,
+    title: `Soil ${has(p.soil_moisture) ? `${p.soil_moisture} %` : 'not read'}${p.water_target ? `, water under ${p.water_target} %` : ''}` },
+  h('div', { class: 'wall-ring' },
+    svg('svg', { class: 'wall-ring-arc', viewBox: '0 0 120 120', 'aria-hidden': 'true' },
+      svg('circle', { class: 'track', cx: 60, cy: 60, r: 54, pathLength: 100 }),
+      soil > 0 ? svg('circle', { class: 'level', cx: 60, cy: 60, r: 54, pathLength: 100, 'stroke-dasharray': `${soil} 100` }) : null,
+      ...mark),
+    p.photo ? h('img', { class: 'wall-ring-photo', src: photoUrl(p), alt: '' })
+      : h('div', { class: 'wall-ring-photo empty' }, svg('svg', { viewBox: '0 0 512 512' }, svg('use', { href: '#hacoap-glyph' })))));
+}
+
+// Water it from its card: its page, with How long? open (not from a view-only link)
+function waterButton(p) {
+  if (linkView() || !plantStatus(p).due) return null;
+  return h('button', { class: 'btn btn-sm btn-primary plant-card-water', type: 'button', onclick: (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    simple.openWater = true;
+    location.hash = plantHref(p.device_id);
+  } }, icon('droplet'), ' Water');
+}
+
 function plantNote(p) {
   if (!p.online) return 'offline';
   if (p.needs_water) return 'needs water now';
   const care = (p.care || []).find((task) => isDue(task));
   if (care) return `${care.what.toLowerCase()} today`;
   if (p.water_forecast && has(p.water_forecast.days)) return `water ${waterIn(p.water_forecast)}`;
+  return p.power === 'charging' ? 'charging' : '';
+}
+
+// Under the status word: a care task due, or when it will need water (the word says the rest)
+function cardNote(p) {
+  if (!p.online) return '';
+  const care = (p.care || []).find((task) => isDue(task));
+  if (care) return `${care.what.toLowerCase()} today`;
+  if (!p.needs_water && p.water_forecast && has(p.water_forecast.days) && p.water_forecast.days >= 2) return `water ${waterIn(p.water_forecast)}`;
   return p.power === 'charging' ? 'charging' : '';
 }
 
@@ -179,12 +234,14 @@ function renderPlants() {
       h('span', {}, h('b', {}, title(p)), ' needs water'), h('span', { 'aria-hidden': 'true' }, '›')))].filter(Boolean));
   document.getElementById('plant-grid').replaceChildren(...(plants.length ? plants.map((p) =>
     h('a', { class: `plant-card${p.needs_water ? ' thirsty' : ''}${p.online ? '' : ' offline'}`, href: plantHref(p.device_id) },
-      batteryRing(p, 'plant-ring'),
+      soilRing(p, 'plant-ring'),
       h('div', { class: 'plant-card-name' }, title(p)),
       h('div', { class: 'plant-card-board' }, boardName(p)),
       h('div', { class: 'plant-card-update' }, updateBadge(p.device_id)),  // updating, restarting: its own line (the name above can be cut off)
       h('div', { class: 'plant-card-soil' }, has(p.soil_moisture) ? `${p.soil_moisture} %` : '–', h('small', {}, ' soil')),
-      h('div', { class: 'plant-card-note' }, plantNote(p)),
+      h('div', { class: `plant-status ${plantStatus(p).tone}` }, plantStatus(p).text),
+      h('div', { class: 'plant-card-note' }, cardNote(p)),
+      waterButton(p),
       batteryLasts(p) ? h('div', { class: `plant-card-battery${onUsb(p) ? ' usb' : has(p.battery) && p.battery <= 20 ? ' low' : ''}`,
         title: 'How long its battery lasts at the pace it went down over two weeks' },
         icon(onUsb(p) ? (p.power === 'charging' ? 'battery-charging' : 'plug') : has(p.battery) && p.battery <= 20 ? 'battery-low' : 'battery-medium'),
@@ -405,7 +462,7 @@ function renderPlant(details) {
   document.getElementById('plant-page').replaceChildren(...[  // what it doesn't have is left out
     backLink(),
     h('section', { class: 'plant-hero' },
-      batteryRing(device, 'plant-hero-ring'),
+      soilRing((simple.plants || []).find((x) => x.device_id === device.device_id) || device, 'plant-hero-ring'),  // as its card (with its forecast)
       h('h1', {}, name),
       h('div', { class: 'plant-sub' }, [boardName(device), device.location].filter(Boolean).join(' · '),
         boardName(device) || device.location ? ' · ' : '', h('span', { class: device.online ? 'text-success' : 'text-body-secondary' }, device.online ? 'online' : 'offline'),
@@ -485,12 +542,7 @@ export function renderSimpleAlerts() {
   badge.textContent = alerts.length;
   badge.classList.toggle('d-none', !alerts.length);
   document.getElementById('simple-alerts').replaceChildren(...(alerts.length ? [
-    h('ul', { class: 'simple-list' }, alerts.map((a) => h('li', { class: 'warn' }, icon('triangle-alert'),
-      a.device_id ? h('a', { href: plantHref(a.device_id) }, a.message) : h('span', {}, a.message),
-      h('time', {}, ago(a.raised)),
-      alertAction(a, true),
-      h('button', { type: 'button', class: 'alert-dismiss link-action', title: 'Dismiss', 'aria-label': `Dismiss: ${a.message}`,
-        onclick: () => dismissAlert(a) }, icon('x'))))),
+    h('ul', { class: 'alert-list boxed' }, alerts.map((a) => alertItem(a, true))),
     alerts.length > 1 ? h('button', { type: 'button', class: 'btn btn-sm btn-outline-secondary mt-2 link-action', onclick: dismissAllAlerts },
       `Dismiss all ${alerts.length}`) : null,
   ] : [h('p', { class: 'text-body-secondary' }, 'Nothing needs attention.')]).filter(Boolean));
@@ -501,8 +553,14 @@ document.addEventListener('hacoap-alerts', renderSimpleAlerts);
 const FEED_ICONS = { update: 'upload', alert: 'triangle-alert', parent: 'network', pump: 'droplets', tank: 'droplet', photo: 'camera', build: 'hammer',
   restart: 'power', settings: 'sliders-horizontal', network: 'network', edit: 'tag', ping: 'bell-ring', dismiss: 'x', care: 'sprout' };
 
+// What the plants view's "Recently" shows: what happened to the plants, in plain words. Not the
+// alerts (their own list is above), nor the network's and the boards' own events (routers, short
+// addresses, restarts, board settings): those are in the advanced view's activity
+const PLANT_KINDS = new Set(['pump', 'tank', 'care', 'photo', 'update', 'edit', 'ping']);
+
 async function loadSimpleFeed() {
-  const entries = await api('GET', '/api/activity-feed?limit=15', undefined, { quiet: true }).catch(() => []);
+  const all = await api('GET', '/api/activity-feed?limit=60', undefined, { quiet: true }).catch(() => []);
+  const entries = all.filter((e) => PLANT_KINDS.has(e.kind)).slice(0, 15);
   document.getElementById('simple-feed').replaceChildren(entries.length
     ? h('ul', { class: 'simple-list' }, entries.map((e) => h('li', {}, icon(FEED_ICONS[e.kind] || 'activity'),
       h('span', {}, e.device_id ? h('a', { href: plantHref(e.device_id) }, e.text) : e.text, byWhom(e)),

@@ -644,3 +644,12 @@ async def test_no_restart_alert_just_after_an_swd_flash(client, services):
     assert answer.status_code == 200
     services.alerts.restarted(device, "watchdog", "")
     assert services.alerts.state()["open"] == []                    # the probe halted it: not one
+
+
+def test_every_alert_has_a_short_title_and_a_level():
+    from hacoap_manager.alerts import title_for
+    assert title_for({"key": "offline:aa", "kind": "offline"}, "basil") == ("basil isn't answering", "bad")
+    assert title_for({"key": "dry:aa", "kind": "dry"}, "basil") == ("basil needs water", "warn")
+    assert title_for({"key": "firmware:0123", "kind": "firmware"}, "") == ("New firmware for the boards", "info")
+    assert title_for({"key": "otbr:down", "kind": "border-router"}, "") == ("The border router has a problem", "bad")
+    assert title_for({"key": "something-new", "kind": "whatever"}, "") == ("Something needs a look", "warn")

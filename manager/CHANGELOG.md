@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Easier to use, first part:**
+  - **Plant cards say what to do:** the ring around a plant fills with its soil moisture (it was its battery), with a mark at its watering target, coloured by what it needs; a word under the soil ("OK", "Water tomorrow", "Water today", "Water now", "Not answering"); a **Water** button on the card when it's due (its page, with How long? open). A plant's page has the same ring.
+  - **Short alerts:** each alert has a short title ("basil needs water", "orchid hears its router badly") and how bad it is (red, amber, blue), with its details in two lines under it (a click shows them all) and its button under them; the same on the dashboard and the simple view's Alerts.
+  - **The dashboard shows what matters:** the cards with nothing to report (needs water, batteries, offline, restarts, weak links) are hidden, and named in one "All good" line.
+  - **The plants view's Recently** shows what happened to the plants (waterings, refills, care, photos, updates, renames, beeps), not routers, short addresses or the alerts (they're above).
+  - Two internal settings no longer show as raw fields on the Settings page.
 - **On a phone:** the app serves HTTPS too (on the port after its own, 8711), with a certificate authority it makes for itself and that can only vouch for private addresses. Settings → Other devices gives the steps to trust it and install the app on an iPhone or Android phone. A service worker shows a page that says so when the app can't be reached.
 - **Phone notifications:** an installed app gets the alerts as Web Push, even when it's closed. Each phone chooses the kinds, can send itself a test, and is listed in Settings → Notifications. Alerts raised together come as one notification, the same alert at most once every 6 hours. Encrypted (RFC 8291) and signed (VAPID) by the app itself: no account and no new dependency.
 - **Weather:** Settings → Weather, from Open-Meteo. A board's charts show the temperature outside and the sunshine; **Drying and the weather** compares each plant's drying with them. A plant that clearly dries faster on sunny (or warm) days gets a watering forecast that uses the coming days' weather.

@@ -302,9 +302,29 @@ fieldset legend::before { content: "// "; color: var(--t-accent-text); }
 
 /* ---------------------------------------------------------------- alerts, status bar links */
 
-.alerts-list li { display: flex; align-items: center; gap: .6rem; padding: .3rem 0; border-bottom: 1px solid var(--t-border-subtle); }
-.alerts-list li:last-child { border-bottom: none; }
-.alerts-list .btn-close { font-size: .6rem; }
+/* An alert (dashboard, simple view): its title and when, the details in two lines (a click opens them), its action */
+.alert-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.alert-item { display: flex; align-items: flex-start; gap: .6rem; padding: .6rem 0; border-bottom: 1px solid var(--t-border-subtle); }
+.alert-item:last-child { border-bottom: none; }
+.alert-list.boxed { gap: .5rem; }
+.alert-list.boxed .alert-item { padding: .7rem .8rem; border-radius: .75rem; background: var(--t-surface); border: 1px solid var(--t-border-subtle); }
+.alert-icon { flex: none; width: 1.1rem; height: 1.1rem; margin-top: .1rem; }
+.alert-item.level-bad .alert-icon { color: var(--t-red); }
+.alert-item.level-warn .alert-icon { color: var(--t-yellow); }
+.alert-item.level-info .alert-icon { color: var(--t-blue); }
+.alert-main { flex: 1; min-width: 0; }
+.alert-head { display: flex; align-items: baseline; gap: .5rem; }
+.alert-title { flex: 1; min-width: 0; font-weight: 600; color: var(--t-text); text-decoration: none; }
+a.alert-title:hover { text-decoration: underline; }
+.alert-head time { flex: none; font-size: .72rem; color: var(--t-text-muted); white-space: nowrap; }
+.alert-text { margin-top: .15rem; font-size: .8rem; color: var(--t-text-muted); cursor: pointer;
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.alert-text.open { display: block; -webkit-line-clamp: unset; line-clamp: unset; }
+.alert-actions { margin-top: .45rem; display: flex; flex-wrap: wrap; gap: .4rem; }
+.alert-dismiss { flex: none; display: grid; place-items: center; width: 2rem; height: 2rem; margin: -.3rem -.3rem 0 0; border: 0;
+  background: none; color: var(--t-text-muted); border-radius: .5rem; }
+.alert-dismiss:hover, .alert-dismiss:focus-visible { background: var(--t-surface-2); color: var(--t-text); }
+.alert-dismiss .icon { width: 1rem; height: 1rem; }
 .statusbar a { color: inherit; text-decoration: none; }
 #status-alerts a { color: var(--t-yellow); }
 #status-app-update a { color: var(--t-cyan); }
@@ -428,6 +448,12 @@ body.wall-mode main { padding: 1.5rem 2rem !important; max-width: none; }
 .ring-box.ring-mid { --ring: var(--t-yellow); }
 .ring-box.ring-low { --ring: var(--t-red); }
 .ring-box.ring-unknown { --ring: var(--t-text-muted); }
+/* A plant's soil ring (the simple view): its colour says what it needs; a mark at its watering target */
+.ring-box.ring-soil-ok { --ring: var(--t-cyan); }
+.ring-box.ring-soil-soon { --ring: var(--t-yellow); }
+.ring-box.ring-soil-dry { --ring: var(--t-red); }
+.ring-box.ring-soil-off { --ring: var(--t-text-muted); }
+.wall-ring-arc line.target { stroke: var(--t-text); stroke-width: 3; stroke-linecap: round; opacity: .85; }
 .wall-ring { position: relative; width: min(100%, 11rem); aspect-ratio: 1; }
 .wall-ring-arc { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
 .wall-ring-arc circle { fill: none; stroke-width: 9; }
@@ -782,6 +808,13 @@ body.map-big-open { overflow: hidden; }
 .boot-key .icon { width: .8rem; height: .8rem; }
 .boot-key.yours { color: var(--t-green); }
 .boot-key.development { color: var(--t-yellow); opacity: .85; }
+/* The dashboard's cards with nothing to report, named in one line */
+.all-good { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; padding: .55rem .85rem; border-radius: .5rem;
+  color: var(--t-text-muted); border: 1px solid color-mix(in srgb, var(--t-green) 35%, transparent);
+  background: color-mix(in srgb, var(--t-green) 7%, transparent); }
+.all-good.d-none { display: none !important; }
+.all-good b { color: var(--t-green); font-weight: 600; }
+.all-good .icon { color: var(--t-green); width: 1.1rem; height: 1.1rem; }
 /* The app was updated (a deploy) while this page was being used: Reload */
 .app-updated { position: fixed; left: 50%; bottom: 3.5rem; transform: translateX(-50%); z-index: 2000; display: flex; gap: .75rem;
   align-items: center; padding: .5rem .75rem; border-radius: .5rem; background: var(--t-bg-deep); color: var(--t-text);
@@ -1544,6 +1577,14 @@ body.wall-mode .simple-top, body.wall-mode .simple-nav { display: none !importan
 .plant-card-soil { font-size: 1.6rem; font-weight: 700; line-height: 1; color: var(--t-cyan); }
 .plant-card-soil small { font-size: .7rem; font-weight: 400; color: var(--t-text-muted); }
 .plant-card-note { min-height: 1.2em; font-size: .75rem; color: var(--t-text-muted); }
+/* What a plant needs, in a word, and its Water button */
+.plant-status { display: inline-block; padding: .1rem .55rem; border-radius: 1rem; font-size: .75rem; font-weight: 600;
+  color: var(--t-cyan); background: color-mix(in srgb, var(--t-cyan) 14%, transparent); }
+.plant-status.soon { color: var(--t-yellow); background: color-mix(in srgb, var(--t-yellow) 16%, transparent); }
+.plant-status.dry { color: var(--t-red); background: color-mix(in srgb, var(--t-red) 16%, transparent); }
+.plant-status.off { color: var(--t-text-muted); background: color-mix(in srgb, var(--t-text-muted) 14%, transparent); }
+.plant-card-water { margin-top: .15rem; display: inline-flex; align-items: center; gap: .3rem; }
+.plant-card-water .icon { width: .9rem; height: .9rem; }
 .plant-card-battery { display: inline-flex; align-items: center; gap: .25rem; font-size: .72rem; color: var(--t-text-secondary); }
 .plant-card-battery .icon { width: .85rem; height: .85rem; }
 .plant-card-battery.usb { color: var(--t-cyan); }
