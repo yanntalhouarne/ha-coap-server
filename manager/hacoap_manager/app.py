@@ -259,7 +259,7 @@ LINK_ALLOWED = [
     (("POST",), re.compile(r"^/api/updates/[^/]+/cancel$")),
     (("POST",), re.compile(r"^/api/care/\d+/done$")),  # a care task done (adding or removing them: the full app)
     (("POST",), re.compile(r"^/api/network/refresh$")),  # reading the network again (it changes nothing)
-    (("POST",), re.compile(r"^/api/alerts/(dismiss|\d+/dismiss)$")),
+    (("POST",), re.compile(r"^/api/alerts/(dismiss|\d+/dismiss|\d+/snooze)$")),
     (("PATCH",), re.compile(r"^/api/devices/[^/]+$")),  # its plant's name only (edit_device)
 ]
 LINK_EVENTS = {"device", "devices", "alert", "alerts", "network", "traffic", "job"}  # what its page is told live
@@ -1852,6 +1852,31 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         if not s.alerts.dismiss(alert_id):
             raise HTTPException(404, "No such open alert")
         return s.alerts.state()
+
+    @app.post("/api/alerts/{alert_id}/snooze")
+    async def snooze_alert(alert_id: int, body: dict = None):
+        """Dismissed for 'hours' (24 by default): raised again then, if it still applies."""
+        hours = (body or {}).get("hours", 24)
+        if not isinstance(hours, (int, float)) or isinstance(hours, bool) or not 0 < hours <= 24 * 30:
+            raise HTTPException(400, "hours: more than 0, at most 30 days")
+        if not s.alerts.snooze(alert_id, hours * 3600):
+            raise HTTPException(404, "It doesn't need attention any more")
+        return {**s.alerts.state(), "text": None}
+
+    @app.post("/api/alerts/{alert_id}/water")
+    async def water_from_alert(alert_id: int):
+        """Water now, under a phone's notification that a plant needs water: its usual run, while
+        the alert is still open (not once it was watered some other way)."""
+        alert = next((a for a in s.db.open_alerts() if a["id"] == alert_id), None)
+        if alert is None or alert["kind"] != "dry" or not alert["device_id"]:
+            raise HTTPException(409, "It doesn't need water any more")
+        try:
+            result = await s.inventory.pump(alert["device_id"], on=True)
+        except InventoryError as exc:
+            raise _bad_request(exc)
+        s.db.add_activity(alert["device_id"], "pump", f"Pump started from a notification ({result['duration']} s)")
+        name = naming.display_name(s.db.device(alert["device_id"])) or alert["device_id"]
+        return {**result, "text": f"Watering {name} for {result['duration']} s"}
 
     @app.get("/api/app-update")
     async def app_update(force: bool = False):

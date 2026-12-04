@@ -23,6 +23,7 @@ NAME = "{name}"
 # Alerts about something that happened, rather than a state: they stay until dismissed (a failed
 # update also until a later one of that board succeeds, or it's flashed over SWD).
 EVENTS = ("update", "restart")
+SNOOZE_S = 24 * 3600  # a snoozed alert comes back after this, if it still applies
 
 WEAK_HOURS = 3        # a board's link weak in every network reading of the last this many hours: an alert...
 WEAK_READINGS = 3     # ...from this many readings
@@ -297,12 +298,12 @@ class AlertService:
         now = self.conditions()
         open_alerts = self.db.open_alerts()
         open_keys = {a["key"] for a in open_alerts}
-        quiet = self.db.quiet_alert_keys()  # dismissed: not again while it lasts
+        quiet = self.db.quiet_alert_keys()  # dismissed: not again while it lasts (snoozed: nor until its snooze is over)
         new = []
         for key, (kind, device_id, message) in now.items():
             if key not in open_keys and key not in quiet:
                 new.append(self._named(self.db.add_alert(key, kind, device_id, message)))
-        for key in quiet - now.keys():
+        for key in self.db.dismissed_alert_keys() - now.keys():
             self.db.end_quiet_alert(key)  # it ended: the next time, it's raised again
         cleared = [a for a in open_alerts if a["kind"] not in EVENTS and a["key"] not in now]
         cleared += self._updated_since(open_alerts)
@@ -392,6 +393,19 @@ class AlertService:
         if done:
             self.events.publish("alerts")
         return done
+
+    def snooze(self, alert_id, seconds=SNOOZE_S):
+        """Dismisses an open alert for a while (a phone notification's Snooze): raised again then if
+        it still applies, and sent to the phones again."""
+        alert = next((a for a in self.db.open_alerts() if a["id"] == alert_id), None)
+        if alert is None or not self.db.snooze_alert(alert_id, time.time() + seconds):
+            return False
+        what = alert["message"].replace(f"{NAME}'s ", "its ").replace(f"{NAME} ", "").replace(NAME, "it")
+        hours = round(seconds / 3600)
+        self.db.add_activity(alert["device_id"], "dismiss",
+                             f"Alert snoozed for {'a day' if hours == 24 else f'{hours} h'}: {what}")
+        self.events.publish("alerts")
+        return True
 
     def dismiss_many(self, alert_ids):
         open_alerts = self.db.open_alerts()

@@ -283,6 +283,42 @@ def test_why_a_parent_changed(services):
     assert change_reasons(services.db, events) == {2: "router", 3: "restart", 4: "together", 5: "together", 6: "together"}
 
 
+async def test_a_snoozed_alert_comes_back_a_day_later_if_it_still_applies(client, services):
+    services.db.upsert_device("aa", name="basil", soil_moisture=18, battery=80, last_seen=time.time())
+    dry = services.alerts.scan()[0]
+    for bad in ({"hours": 0}, {"hours": "1"}, {"hours": 24 * 31}, {"hours": True}):
+        assert (await client.post(f"/api/alerts/{dry['id']}/snooze", json=bad, headers=CHANGE)).status_code == 400
+    response = await client.post(f"/api/alerts/{dry['id']}/snooze", headers=CHANGE)
+    assert response.status_code == 200 and response.json()["open"] == [] and response.json()["text"] is None
+    assert (await client.post(f"/api/alerts/{dry['id']}/snooze", headers=CHANGE)).status_code == 404
+    assert "Alert snoozed for a day" in services.db.activity("aa")[-1]["message"]
+    assert services.alerts.scan() == []                       # still dry, but snoozed
+    services.db._execute("UPDATE alerts SET snoozed_until = ? WHERE id = ?", (time.time() - 1, dry["id"]))
+    again = services.alerts.scan()                            # a day later, still dry: raised again
+    assert [a["key"] for a in again] == ["dry:aa"] and again[0]["id"] != dry["id"]
+    # Snoozed, then watered meanwhile: over (dry again later is a new time)
+    assert (await client.post(f"/api/alerts/{again[0]['id']}/snooze", json={"hours": 2}, headers=CHANGE)).status_code == 200
+    services.db.upsert_device("aa", soil_moisture=60)
+    assert services.alerts.scan() == [] and services.db.dismissed_alert_keys() == set()
+
+
+async def test_water_now_from_a_notification(client, services, start_sim):
+    server = await start_sim()
+    fast_settings(services.settings, server)
+    await client.post("/api/devices", json={"address": "127.0.0.1"}, headers=CHANGE)
+    services.db.upsert_device("1a2b3c4d", name="basil", soil_moisture=10, battery=80, last_seen=time.time())
+    dry = next(a for a in services.alerts.scan() if a["kind"] == "dry")
+    response = await client.post(f"/api/alerts/{dry['id']}/water", headers=CHANGE)
+    assert response.status_code == 200 and response.json()["running"] and server.device.pump_running
+    assert response.json()["text"].startswith("Watering basil for ")
+    assert "from a notification" in services.db.activity("1a2b3c4d")[-1]["message"]
+    # Watered some other way already (the alert closed): not again
+    services.db.clear_alert(dry["id"])
+    assert (await client.post(f"/api/alerts/{dry['id']}/water", headers=CHANGE)).status_code == 409
+    battery = services.db.add_alert("battery:1a2b3c4d", "battery", "1a2b3c4d", "low")  # not a dry plant: no
+    assert (await client.post(f"/api/alerts/{battery['id']}/water", headers=CHANGE)).status_code == 409
+
+
 async def test_a_dismissed_alert_stays_quiet_while_it_lasts(client, services):
     services.db.upsert_device("aa", name="basil", soil_moisture=18, battery=80, last_seen=time.time())
     dry = services.alerts.scan()[0]

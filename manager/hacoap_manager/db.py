@@ -144,7 +144,8 @@ CREATE TABLE IF NOT EXISTS alerts (
     raised    REAL NOT NULL,
     cleared   REAL,                            -- when it went away (or was dismissed)
     dismissed INTEGER NOT NULL DEFAULT 0,
-    ended     REAL                             -- a dismissed one: when its condition ended (until then, it's not raised again)
+    ended     REAL,                            -- a dismissed one: when its condition ended (until then, it's not raised again)
+    snoozed_until REAL                         -- a snoozed one (dismissed for a while): raised again after it, if it still applies
 );
 CREATE INDEX IF NOT EXISTS alerts_open ON alerts (cleared);
 CREATE TABLE IF NOT EXISTS network_snapshots (
@@ -234,6 +235,7 @@ ADDED_COLUMNS = [
     ("devices", "power", "TEXT NOT NULL DEFAULT ''"),
     ("readings", "power", "TEXT NOT NULL DEFAULT ''"),
     ("alerts", "ended", "REAL"),
+    ("alerts", "snoozed_until", "REAL"),
     ("devices", "tank_ml", "INTEGER"),
     ("devices", "tank_filled", "REAL"),
     ("devices", "pump_ml_s", "REAL"),
@@ -712,9 +714,21 @@ class Database:
         return self._execute("UPDATE alerts SET cleared = ?, dismissed = ? WHERE id = ? AND cleared IS NULL",
                              (time.time(), int(dismissed), alert_id)).rowcount > 0
 
-    def quiet_alert_keys(self):
-        """What was dismissed while its condition lasts: not raised again until it ends."""
+    def quiet_alert_keys(self, now=None):
+        """What was dismissed while its condition lasts: not raised again until it ends (a snoozed
+        one: until then, or until its snooze is over)."""
+        now = time.time() if now is None else now
+        return {row["key"] for row in self._query("SELECT DISTINCT key FROM alerts WHERE dismissed = 1 AND ended IS NULL "
+                                                  "AND (snoozed_until IS NULL OR snoozed_until > ?)", (now,))}
+
+    def dismissed_alert_keys(self):
+        """Every dismissed (or snoozed) alert whose condition hasn't ended yet."""
         return {row["key"] for row in self._query("SELECT DISTINCT key FROM alerts WHERE dismissed = 1 AND ended IS NULL")}
+
+    def snooze_alert(self, alert_id, until):
+        """Dismissed until 'until': raised again then, if it still applies."""
+        return self._execute("UPDATE alerts SET cleared = ?, dismissed = 1, snoozed_until = ? WHERE id = ? AND cleared IS NULL",
+                             (time.time(), until, alert_id)).rowcount > 0
 
     def end_quiet_alert(self, key):
         self._execute("UPDATE alerts SET ended = ? WHERE key = ? AND dismissed = 1 AND ended IS NULL", (time.time(), key))

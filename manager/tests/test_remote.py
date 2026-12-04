@@ -284,6 +284,12 @@ async def test_a_dashboard_link_opens_the_plants_only(services):
         services.alerts.scan()
         ids = [a["id"] for a in (await dashboard.get("/api/alerts", headers=header)).json()["open"]]
         assert len(ids) == 2
+        assert (await dashboard.post(f"/api/alerts/{ids[0]}/water", headers={**header, **CHANGE})).status_code == 403  # the phones' button
+        assert (await dashboard.post(f"/api/alerts/{ids[0]}/snooze", headers={**header, **CHANGE})).status_code == 200
+        services.db._execute("UPDATE alerts SET snoozed_until = 0 WHERE id = ?", (ids[0],))
+        services.alerts.scan()  # back: still dry
+        ids = [a["id"] for a in (await dashboard.get("/api/alerts", headers=header)).json()["open"]]
+        assert len(ids) == 2
         assert (await dashboard.post(f"/api/alerts/{ids[0]}/dismiss", headers={**header, **CHANGE})).status_code == 200
         response = await dashboard.post("/api/alerts/dismiss", json={"ids": ids[1:]}, headers={**header, **CHANGE})
         assert response.status_code == 200 and response.json()["open"] == []
