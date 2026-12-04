@@ -62,10 +62,16 @@ def build_commit(build_dir):
 
 COMMIT = re.compile(r"[0-9a-f]{7,40}")
 
+# What goes into the firmware image: its last commit among these is the firmware's own (its
+# version, the commit ID it reports, its build's timestamp), as in application/CMakeLists.txt,
+# application/scripts/generate_version.cmake and scripts/build.sh / build.ps1
+FIRMWARE_PATHS = ("application", ":(exclude)application/tests", "scripts/build.sh", "scripts/build.ps1")
+
 
 def changes(repository, old, new, limit=100):
-    """The commits between two firmware versions: {"added": [...], "removed": [...]}, each
-    {commit, subject, date}. 'removed' is non-empty when going back to an older version."""
+    """The commits between two firmware versions that changed the firmware: {"added": [...],
+    "removed": [...]}, each {commit, subject, date}. 'removed' is non-empty when going back to an
+    older version."""
     if repository is None:
         raise ValueError("No firmware checkout: start the app from the ha-coap-server folder")
     if not (COMMIT.fullmatch(old or "") and COMMIT.fullmatch(new or "")):
@@ -73,7 +79,7 @@ def changes(repository, old, new, limit=100):
 
     def log(spec):
         result = subprocess.run(["git", "-C", str(repository), "log", f"--max-count={limit}",
-                                 "--format=%h%x09%ad%x09%s", "--date=short", spec],
+                                 "--format=%h%x09%ad%x09%s", "--date=short", spec, "--", *FIRMWARE_PATHS],
                                 capture_output=True, text=True, encoding="utf-8", errors="replace")
         if result.returncode != 0:
             raise ValueError(f"git doesn't know one of these commits ({result.stderr.strip().splitlines()[-1:]})")

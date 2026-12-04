@@ -49,9 +49,12 @@ if (-not (Test-Path $nrfutil)) {
 }
 
 # Reproducible: the compiler's __DATE__ and __TIME__ (in OpenThread's version string) are the
-# commit's, not the clock's, so the same sources and settings always make the same image
+# firmware's last commit's, not the clock's, so the same sources and settings always make the
+# same image. The firmware's own last commit (as in application/CMakeLists.txt, FIRMWARE_PATHS):
+# a commit to the fleet manager alone doesn't change the image.
+$firmwarePaths = @("application", ":(exclude)application/tests", "scripts/build.sh", "scripts/build.ps1")
 if (-not $env:SOURCE_DATE_EPOCH) {
-    $commitTime = git -C $repo log -1 --format=%ct 2>$null
+    $commitTime = git -C $repo log -1 --format=%ct -- @firmwarePaths 2>$null
     if ($LASTEXITCODE -eq 0 -and $commitTime) { $env:SOURCE_DATE_EPOCH = $commitTime.Trim() }
 }
 

@@ -30,7 +30,6 @@ Start here when you come back. To pick up with Claude, say: *"Resume from docs/N
 ## Still to decide
 
 - **PSKd:** left as it is for now (your call, 2026-11-11).
-- **A new firmware version only when the firmware changes** (raised 2026-12-03, kept as it is for the update speed tests): today any commit, even one to the web app only, makes a new image. The version's patch level is the whole repository's commit count (`application/CMakeLists.txt`), the image carries the commit's ID (`GIT_COMMIT_HASH`), and the app's **Build** says "already built" only when the whole repository's commit is unchanged (`manager/hacoap_manager/builds.py`, `recipe`). The way to do it: take the count and the ID from the last commit that touched the firmware (`application/`, the build scripts, `external/`), in all three places. The count would then drop (about 1.0.108 instead of 1.0.343): bump `VERSION`'s minor to 1.1 at the same time so the numbers keep going up.
 - **Rev 2.1 hardware:** remove the power LED and rework SW2/R36 (about 1.3 mA together, about 100 times what the firmware draws: they decide the battery life).
 - **Current measurement:** a PPK2 or a µA meter would confirm the power review's estimates (`docs/firmware/ha-coap-node-power-review.pdf`). The dashboard's **Battery drain by firmware** gives the real drain meanwhile.
 

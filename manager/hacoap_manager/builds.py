@@ -20,23 +20,25 @@ import time
 from pathlib import Path
 
 from . import kconfig, mcuboot
-from .images import build_commit
+from .images import FIRMWARE_PATHS, build_commit
 
 VARIANTS = ("battery", "usb-logging", "uart-console", "debug")
 PUBLIC_PSKD = "J01NU5"
 
 
 def recipe(repository, variant, settings, sign_with, key_file):
-    """What a build is made from, as a hash: the commit, any change not committed (the tracked
-    files' diff, the new files), local.conf, the variant and settings, and the key it's signed
-    with. None outside a git checkout: then it's always built."""
+    """What a build is made from, as a hash: the firmware's last commit (not the repository's:
+    a commit to the fleet manager alone changes nothing), any change to the firmware's files not
+    committed (the tracked files' diff, the new files), local.conf, the variant and settings, and
+    the key it's signed with. None outside a git checkout: then it's always built."""
     def git(*args):
         return subprocess.run(["git", "-C", str(repository), *args], capture_output=True, timeout=60, check=True).stdout
 
     try:
-        head = git("rev-parse", "HEAD")
-        diff = git("diff", "HEAD", "--binary")
-        new_files = sorted(name for name in git("ls-files", "--others", "--exclude-standard", "-z").split(b"\0") if name)
+        head = git("log", "-1", "--format=%H", "--", *FIRMWARE_PATHS) or git("rev-parse", "HEAD")
+        diff = git("diff", "HEAD", "--binary", "--", *FIRMWARE_PATHS)
+        new_files = sorted(name for name in git("ls-files", "--others", "--exclude-standard", "-z", "--",
+                                                *FIRMWARE_PATHS).split(b"\0") if name)
     except (OSError, subprocess.SubprocessError):
         return None
     digest = hashlib.sha256(head + diff)
@@ -60,15 +62,15 @@ class BuildError(Exception):
 
 
 class AlreadyBuilt(BuildError):
-    """Nothing changed since this build (the same commit, changes, settings and key), and its
-    image is in the library: building again would make the same image."""
+    """Nothing changed since this build (the same firmware commit, changes, settings and key), and
+    its image is in the library: building again would make the same image."""
 
     def __init__(self, build):
         self.build = build
         when = time.strftime("%d %b %H:%M", time.localtime(build["started"]))
         super().__init__(f"Already built: build {build['id']} ({build['profile']}, {when}) made image "
-                         f"{build['image_hash'][:8]}, and nothing changed since (the same commit, settings and key). "
-                         "It's in the library (Images).")
+                         f"{build['image_hash'][:8]}, and the firmware hasn't changed since (the same firmware "
+                         "commit, settings and key: commits to the app alone don't count). It's in the library (Images).")
 
 
 def build_dir(repository, variant):

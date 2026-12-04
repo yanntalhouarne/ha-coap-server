@@ -232,6 +232,20 @@ async def test_nothing_changed_since_the_last_build(runner):
     assert said.value.build["image_hash"] == first["image_hash"]
     runner.start("Production", force=True)  # asked for: built anyway
     assert (await asyncio.wait_for(runner.wait(), 30))["result"] == "done"
+    # A commit to the app alone, and a change not committed outside the firmware: nothing to build
+    (repo / "manager").mkdir()
+    (repo / "manager" / "app.py").write_text("the app")
+    git("-c", "user.name=t", "-c", "user.email=t@t", "add", "manager/app.py")
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "the app alone")
+    (repo / "manager" / "app.py").write_text("the app, changed")
+    (repo / "notes.txt").write_text("new, not committed")
+    with pytest.raises(builds.AlreadyBuilt, match="firmware hasn't changed"):
+        runner.start("Production")
+    # A commit to the firmware: built
+    (repo / "application" / "Kconfig").write_text((repo / "application" / "Kconfig").read_text() + "# again" + chr(10))
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-am", "firmware again")
+    runner.start("Production")
+    assert (await asyncio.wait_for(runner.wait(), 30))["result"] == "done"
     # A change not committed, other settings, another key, local.conf: built
     for change in (lambda: (repo / "application" / "prj.conf").write_text("CONFIG_X=y\n", encoding="utf-8"),
                    lambda: runner.db.save_profile("Production", "battery", {"HACOAP_SENSOR_SAMPLE_PERIOD_S": 600}),
