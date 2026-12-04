@@ -184,6 +184,44 @@ async def test_a_board_that_fails_once_restarted_stops_the_rest_not_the_one_upda
     assert job.state == "failed"
 
 
+async def until(condition, timeout=30):
+    loop = asyncio.get_running_loop()
+    end = loop.time() + timeout
+    while not condition():
+        assert loop.time() < end, "timed out"
+        await asyncio.sleep(0.02)
+
+
+async def test_cancel_stops_an_upload_in_progress(fleet, start_sim):
+    # A slow upload (a lost chunk now and then): cancelled half-way, the board keeps its firmware
+    server = await start_sim(drop_smp_every=4)
+    fast_settings(fleet.settings, server)
+    fleet.settings.mcumgr_timeout_s = 0.3
+    fleet.db.upsert_device("1a2b3c4d", address="127.0.0.1", name="tomatoes")
+    job = fleet.updates.start(NEW_HASH, [{"device_id": "1a2b3c4d"}])
+    await until(lambda: job.targets[0].progress > 0.1)
+    fleet.updates.cancel(job.id)
+    await asyncio.wait_for(fleet.updates.wait(job.id), 30)
+    target = job.targets[0]
+    assert (job.state, target.status) == ("cancelled", "cancelled"), target.message
+    assert "during its upload" in target.message and "as before" in target.message
+    assert server.device.resets == 0 and server.device.slots[0].info.hash == OLD_HASH
+    assert [h["result"] for h in fleet.db.updates()] == ["cancelled"]
+
+
+async def test_cancel_lets_a_restarting_board_finish(fleet, start_sim):
+    # bbbb restarts (3 s) while cccc uploads (slowly): a cancel then stops cccc, not bbbb
+    await start_boards(fleet, start_sim, {}, {"reboot_s": 3.0}, {"drop_smp_every": 4}, {})
+    fleet.settings.mcumgr_timeout_s = 0.3
+    job = fleet.updates.start(NEW_HASH, [{"device_id": d} for d in ("aaaa", "bbbb", "cccc", "dddd")])
+    a, b, c, d = job.targets
+    await until(lambda: c.step == "uploading" and c.progress > 0.05 and b.step == "waiting for the device")
+    fleet.updates.cancel(job.id)
+    await asyncio.wait_for(fleet.updates.wait(job.id), 30)
+    assert [t.status for t in job.targets] == ["updated", "updated", "cancelled", "cancelled"], [t.message for t in job.targets]
+    assert "during its upload" in c.message and d.message == "Cancelled before it started"
+
+
 async def test_a_permanent_update_waits_for_each_board(fleet, start_sim):
     # Nothing could take a permanent image back: each board is seen back before the next starts
     await start_boards(fleet, start_sim, {}, {"reboot_s": 1.0}, {})
@@ -221,13 +259,13 @@ async def test_cancel_skips_devices_not_started(fleet, start_sim):
     fleet.db.upsert_device("aaaa", address="127.0.0.1")
     fleet.db.upsert_device("bbbb", address="127.0.0.1")
     job = fleet.updates.start(NEW_HASH, [{"device_id": "aaaa"}, {"device_id": "bbbb"}])
-    while job.targets[0].status != "running":
+    while job.targets[0].step != "waiting for the device":
         await asyncio.sleep(0.01)
     fleet.updates.cancel(job.id)
     assert job.as_dict()["cancelling"] is True   # the page shows it at once: the rest won't start
     job = await asyncio.wait_for(fleet.updates.wait(job.id), 60)
     assert job.state == "cancelled" and job.as_dict()["cancelling"] is False
-    assert job.targets[0].status == "updated"  # the one in progress finishes
+    assert job.targets[0].status == "updated"  # restarting into the new image: it finishes
     assert job.targets[1].status == "cancelled"
 
 
@@ -288,7 +326,7 @@ async def test_a_stalled_upload_waits_and_can_be_cancelled(fleet, start_sim, mon
     assert job.as_dict()["targets"][0]["waiting_until"] > 0
     fleet.updates.cancel(job.id)
     job = await asyncio.wait_for(fleet.updates.wait(job.id), 30)
-    assert target.status == "failed" and "Cancelled" in target.message and target.failed_at == "uploading"
+    assert target.status == "cancelled" and "Cancelled" in target.message and "as before" in target.message
 
 
 def _with(settings, **changes):
@@ -344,4 +382,4 @@ async def test_a_silent_board_fails_after_the_wait_or_a_cancel(fleet, start_sim,
     await asyncio.wait_for(waits(), 30)
     fleet.updates.cancel(job.id)
     job = await asyncio.wait_for(fleet.updates.wait(job.id), 10)
-    assert job.targets[0].status == "failed" and "Cancelled" in job.targets[0].message
+    assert job.targets[0].status == "cancelled" and "Cancelled" in job.targets[0].message

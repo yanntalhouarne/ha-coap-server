@@ -224,8 +224,9 @@ class AlertService:
         if newest:
             which = "the release image" if newest["source"] == "release" else "the newest build"
             found[f"firmware:{newest['image_hash'][:16]}"] = (
-                "firmware", "", f"Firmware {newest['version']} ({which}) isn't on every board yet: Update all "
-                                f"updates them (here, on the dashboard or the Devices view)")
+                "firmware", "", f"Firmware {newest['version']} ({which}) isn't on every board yet: Update all, in "
+                                f"the fleet manager's alerts, dashboard or Devices view, updates them (or each "
+                                f"board's firmware update in Home Assistant)")
         return found
 
     def _one_sided_text(self, link):

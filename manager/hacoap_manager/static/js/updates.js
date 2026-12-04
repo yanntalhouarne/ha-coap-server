@@ -274,8 +274,20 @@ const elapsed = (t) => {
 // A job's header: its image, its state, and its buttons. Redrawn only when its state changes: the
 // progress (at every 1 % of an upload) redraws its body, so a button isn't replaced while it's
 // being clicked (a click whose button was replaced between press and release is lost).
+// Before its restart (connecting, uploading), Cancel stops the board in progress too: it keeps its firmware
+const STOPPABLE_STEPS = ['', 'connecting', 'uploading'];
+
 function jobHeader(job) {
   const cancelling = job.cancelling;
+  const updating = job.targets.filter((t) => t.status === 'running');
+  const stopping = updating.filter((t) => STOPPABLE_STEPS.includes(t.step));    // stopped now: they keep their firmware
+  const finishing = updating.filter((t) => !STOPPABLE_STEPS.includes(t.step));  // restarting: they finish
+  const stops = stopping.length > 0;
+  const what = [
+    stopping.length ? `${stopping.map((t) => t.label).join(', ')}\u2019s upload stops (it keeps its firmware)` : '',
+    finishing.length ? `${finishing.map((t) => t.label).join(', ')} finishes its restart into the new image` : '',
+    'the boards not started yet won\u2019t start',
+  ].filter(Boolean).join('; ').replace(/^./, (c) => c.toUpperCase());
   return h('div', { class: 'card-header d-flex align-items-center gap-2' },
     h('span', {}, `Image v${job.image_version} · ${shortHash(job.image_hash)}`),
     h('span', { class: `badge text-bg-${statusClass[job.state] || 'secondary'}` }, job.state),
@@ -286,13 +298,13 @@ function jobHeader(job) {
     ['running', 'paused'].includes(job.state) ? h('button', {
       class: `btn btn-sm btn-outline-danger${job.state === 'running' || cancelling ? ' ms-auto' : ''}`, type: 'button',
       disabled: cancelling ? true : null,
-      title: cancelling ? 'The board being updated finishes; the ones after it won\u2019t start' : null,
+      title: what,
       onclick: (e) => busy(e.currentTarget, async () => {
         const updated = await api('POST', `/api/updates/${job.id}/cancel`);
         state.jobs.set(updated.id, updated);
         renderJobs();
-        notify('Cancelling: the board being updated finishes, the ones after it won\u2019t start', 'info', 5000);
-      }) }, cancelling ? 'Cancelling\u2026' : 'Cancel the rest') : null,
+        notify(`Cancelling: ${what.charAt(0).toLowerCase()}${what.slice(1)}`, 'info', 6000);
+      }) }, cancelling ? 'Cancelling\u2026' : stops ? 'Cancel' : 'Cancel the rest') : null,
     retryButton(job));
 }
 

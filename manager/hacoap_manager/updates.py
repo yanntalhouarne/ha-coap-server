@@ -16,8 +16,10 @@ A device whose battery was last read under the limit (settings.min_battery_for_u
 skipped over the air, unless it's on USB power: a flat battery mid-update leaves it running the old image, but costs
 a battery change. An update job stops at the first failure unless asked to go on, so a bad
 image reaches one device, not the whole fleet. A staged job also pauses after the first device, until
-asked to continue. Cancelling skips the devices not started yet; the one in progress
-finishes, so it's never left half-way.
+asked to continue. Cancelling skips the devices not started yet, and stops the one in progress
+while it's still connecting or uploading (at its next chunk: it runs its firmware as before, the
+partial image unused); once it's restarting into the new image, it finishes, so it's never left
+half-way.
 """
 
 import asyncio
@@ -38,6 +40,10 @@ SILENT_POLL_S = 2      # how often the wait looks whether the board was heard (a
 
 class UpdateError(Exception):
     pass
+
+
+class Cancelled(UpdateError):
+    """The update was cancelled before the board's restart: it still runs its previous firmware."""
 
 
 @dataclass
@@ -189,7 +195,7 @@ class UpdateManager:
                 task = await self._update_target(job, target, data, overlap=proven and not job.permanent)
                 if task is not None:
                     finishing.append(task)
-            if target.status in ("cancelled", "skipped"):
+            if target.status in ("cancelled", "skipped") and target.started is None:  # never started (those that did: recorded)
                 self._record(job, target)
             self._publish(job)
             failed = any(t.status == "failed" for t in job.targets)
@@ -252,6 +258,9 @@ class UpdateManager:
         await self._target_done(job, target)
 
     def _failed(self, target, exc):
+        if isinstance(exc, Cancelled):
+            target.status, target.message = "cancelled", str(exc)
+            return
         if not isinstance(exc, (McumgrError, UpdateError, OSError)):
             log.error("update of %s", target.label, exc_info=exc)
             exc = f"Unexpected error: {exc}"
@@ -307,7 +316,7 @@ class UpdateManager:
         try:
             while time.time() < next_try:
                 if job.cancel_requested:
-                    raise UpdateError("Cancelled while waiting for the board to answer")
+                    raise Cancelled("Cancelled while waiting for the board to answer: it runs its firmware as before")
                 if self._last_seen(target) > seen_before:
                     break   # it answered something: try now
                 await asyncio.sleep(min(SILENT_POLL_S, max(0.0, next_try - time.time())))
@@ -334,11 +343,16 @@ class UpdateManager:
             old_hash = running.hash if running is not None else ""
 
             staged = slots.get(1)
+            if job.cancel_requested:
+                raise Cancelled("Cancelled before its upload: it runs its firmware as before")
             if staged is None or staged.hash != job.image_hash:
                 self._step(job, target, "uploading")
                 last = [0.0]
 
                 def progress(offset, size):
+                    if job.cancel_requested and offset < size:  # before its restart: stopping changes nothing on it
+                        raise Cancelled(f"Cancelled during its upload ({round(100 * offset / size)} %): it runs its "
+                                        "firmware as before")
                     target.progress = offset / size
                     if target.waiting_until:
                         target.waiting_until = 0.0
@@ -349,7 +363,8 @@ class UpdateManager:
 
                 def waiting(offset, pause_s):
                     if job.cancel_requested:
-                        raise UpdateError(f"Cancelled: the board had stopped answering at {offset} of {len(data)} bytes")
+                        raise Cancelled(f"Cancelled: the board had stopped answering at {offset} of {len(data)} bytes; "
+                                        "it runs its firmware as before")
                     target.waiting_until = time.time() + pause_s
                     self._publish(job)
 
@@ -358,6 +373,9 @@ class UpdateManager:
                 if slots.get(1) is None or slots[1].hash != job.image_hash:
                     raise UpdateError("The image isn't in slot 1 after the upload")
             target.progress = 1.0
+            if job.cancel_requested:  # the last moment it changes nothing: the image waits, unused
+                raise Cancelled("Cancelled before its restart: it runs its firmware as before (the new image "
+                                "is on it, unused)")
 
             self._step(job, target, "making it permanent" if job.permanent else "testing")
             await link.test(job.image_hash, permanent=job.permanent)
