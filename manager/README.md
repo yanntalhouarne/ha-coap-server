@@ -509,7 +509,7 @@ A whole fleet: `python -m hacoap_manager.simdevice --count 9 --border-router api
 
 ```
 pip install -r requirements-dev.txt
-python -m pytest            # the tests
+python -m pytest            # the tests (-n 8: in parallel, about 1.5 min instead of 5)
 python build_app.py         # the packaged app, in dist/
 dist/hacoap-manager --self-test
 ```

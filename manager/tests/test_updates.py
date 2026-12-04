@@ -63,19 +63,31 @@ async def test_updates_one_device(fleet, start_sim):
         assert step in steps
 
 
-async def test_a_restarted_board_is_noticed_soon(fleet, start_sim):
-    # The board is gone for 2 s after its reset (swapping the images, joining again). Each
-    # "are you back?" waits probe_timeout_s (4 s), not the full timeout (10 s here, twice: at
-    # connect and for the request), so the update ends a few seconds after it's back.
-    server = await start_sim(reboot_s=2.0)
+async def test_a_restarted_board_is_noticed_soon(fleet, start_sim, monkeypatch):
+    # The board is gone for a while after its reset (swapping the images, joining again). Each
+    # "are you back?" waits probe_timeout_s (4 s), once, on a new link: not the full timeout (10 s
+    # here, twice: at connect and for the request, then again on a retry). Checked on the links
+    # opened, not on the clock (a busy computer, tests run in parallel, makes any time longer).
+    from hacoap_manager import updates
+
+    probes = []
+
+    class Recorded(updates.DeviceLink):
+        async def image_states(self, retries=2):
+            if self._job_target.step == "waiting for the device":
+                probes.append((self.settings.timeout_s, retries))
+            return await super().image_states(retries)
+
+    server = await start_sim(reboot_s=1.5)
     fast_settings(fleet.settings, server)
     fleet.settings.mcumgr_timeout_s = 10.0
     fleet.db.upsert_device("1a2b3c4d", address="127.0.0.1", name="tomatoes")
-    loop = asyncio.get_running_loop()
-    start = loop.time()
-    job = await run(fleet, [{"device_id": "1a2b3c4d"}])
+    job = fleet.updates.start(NEW_HASH, [{"device_id": "1a2b3c4d"}])
+    Recorded._job_target = job.targets[0]
+    monkeypatch.setattr(updates, "DeviceLink", Recorded)
+    job = await asyncio.wait_for(fleet.updates.wait(job.id), 60)
     assert (job.state, job.targets[0].status) == ("done", "updated"), job.targets[0].message
-    assert loop.time() - start < 8.0  # 21 s or more before
+    assert probes and all(probe == (4.0, 0) for probe in probes), probes
 
 
 async def test_a_device_already_running_the_image_is_left_alone(fleet, start_sim):
