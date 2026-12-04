@@ -53,6 +53,11 @@ class Settings:
     weather_place: str = ""
     weather_latitude: float = 0.0   # rounded to 2 decimals (about 1 km): all that's sent
     weather_longitude: float = 0.0
+    # The AI assistant (assistant.py, Settings → AI assistant): the service, its model, and its address
+    # for Ollama or another service in OpenAI's format ('' : the service's own). The keys: ai-keys.json
+    ai_service: str = ""
+    ai_model: str = ""
+    ai_base_url: str = ""
 
     def link_settings(self):
         return LinkSettings(udp_port=self.smp_port, udp_mtu=self.udp_mtu, serial_buffer=self.serial_buffer,

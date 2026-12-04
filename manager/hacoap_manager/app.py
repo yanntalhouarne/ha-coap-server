@@ -19,12 +19,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 import re
 
-from . import (__version__, autostart, backup, coap, config, demo, discovery, feed, fleet, homeassistant, housekeeping,
+from . import (__version__, aiproviders, assistant, autostart, backup, coap, config, demo, discovery, feed, fleet,
+               homeassistant, housekeeping,
                grafana, kconfig, keybackup, mcuboot, metrics, naming, otctl, push, remote, report, serial_ports, signing, summary,
                swd, tls, weather)
 from .alerts import AlertService
@@ -95,6 +96,7 @@ class Services:
     push: "push.PushService" = None  # phone notifications (Web Push)
     certificates: "tls.Certificates" = None  # HTTPS for other devices
     weather: "weather.WeatherService" = None  # the weather where the plants are
+    assistant: "assistant.Assistant" = None  # the AI assistant (the Ask page)
 
 
 def create_services(data_dir, discover=discovery.discover):
@@ -127,13 +129,15 @@ def create_services(data_dir, discover=discovery.discover):
     signing_check = signing.SigningCheck(repository, data_dir)
     inventory.boot_key = boot_key_of(db, images, signing_check)
     inventory.updating = lambda device_id: any(t.device_id == device_id for t in (updates.running_job() or NO_JOB).targets)
-    return Services(data_dir, settings, db, events, inventory, images, updates, repository, builds, network,
-                    SerialConsole(events), setup, alerts, signing_check,
-                    PhotoStore(data_dir), UpdateCheck(), Doctor(db, settings, discover),
-                    homeassistant.TokenStore(data_dir), remote=remote.RemoteAccess(data_dir),
-                    border_router=border_router, autowater=AutoWatering(db, inventory, events, alerts, updates),
-                    push=push.PushService(data_dir), certificates=tls.Certificates(data_dir),
-                    weather=weather.WeatherService(db, settings))
+    services = Services(data_dir, settings, db, events, inventory, images, updates, repository, builds, network,
+                        SerialConsole(events), setup, alerts, signing_check,
+                        PhotoStore(data_dir), UpdateCheck(), Doctor(db, settings, discover),
+                        homeassistant.TokenStore(data_dir), remote=remote.RemoteAccess(data_dir),
+                        border_router=border_router, autowater=AutoWatering(db, inventory, events, alerts, updates),
+                        push=push.PushService(data_dir), certificates=tls.Certificates(data_dir),
+                        weather=weather.WeatherService(db, settings))
+    services.assistant = assistant.Assistant(services)
+    return services
 
 
 class NO_JOB:  # noqa: N801 (no update running: no targets)
@@ -1931,6 +1935,91 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         except homeassistant.HomeAssistantError as exc:
             raise _bad_request(exc)
         return {"results": results, "imported": sum(r["imported"] for r in results)}
+
+    # ------------------------------------------------------------ the AI assistant (assistant.py)
+
+    def _assistant_allowed(request):
+        """This computer and signed-in devices: never a dashboard link (it would spend the key's credit)."""
+        if request.state.access not in ("local", "remote"):
+            raise HTTPException(403, "The assistant is for this computer and signed-in devices")
+
+    @app.get("/api/assistant")
+    async def assistant_state(request: Request):
+        _assistant_allowed(request)
+        return s.assistant.state()
+
+    @app.put("/api/assistant")
+    async def assistant_set(request: Request, body: dict):
+        """{service, model, base_url, key}: a key of null keeps the saved one, "" removes it."""
+        _assistant_allowed(request)
+        service_id = str(body.get("service", s.settings.ai_service) or "")
+        if service_id and service_id not in aiproviders.SERVICE:
+            raise _bad_request("Unknown AI service")
+        base_url = str(body.get("base_url", s.settings.ai_base_url) or "").strip()
+        if base_url and not base_url.startswith(("http://", "https://")):
+            raise _bad_request("The address starts with http:// or https://")
+        changed = service_id != s.settings.ai_service
+        model = str(body.get("model", "" if changed else s.settings.ai_model) or "").strip()[:120]
+        s.settings.update({"ai_service": service_id, "ai_model": model, "ai_base_url": base_url})
+        config.save_settings(s.data_dir, s.settings)
+        if service_id and body.get("key") is not None:
+            s.assistant.keys.set(service_id, str(body["key"]))
+        return s.assistant.state()
+
+    @app.post("/api/assistant/models")
+    async def assistant_models(request: Request, body: dict = None):
+        """The models a service offers (with a key typed, not saved yet, or the saved one): also a check
+        that the key and the address work."""
+        _assistant_allowed(request)
+        body = body or {}
+        try:
+            return {"models": await s.assistant.models(body.get("service") or None, body.get("base_url") or None,
+                                                      body.get("key") or None)}
+        except aiproviders.AIError as exc:
+            raise _bad_request(exc)
+
+    @app.post("/api/assistant/chat")
+    async def assistant_chat(request: Request, body: dict):
+        """{chat_id, message, utc_offset_min}: the answer as server-sent events (assistant.ask), as it's
+        written. The page closing stops it (no more tokens spent)."""
+        _assistant_allowed(request)
+        queue = asyncio.Queue()
+
+        async def emit(event):
+            await queue.put(event)
+
+        async def run():
+            try:
+                await s.assistant.ask(body.get("chat_id"), body.get("message"), emit, body.get("utc_offset_min"))
+            except aiproviders.AIError as exc:
+                await queue.put({"type": "error", "text": str(exc)})
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 (said on the page; in the log in full)
+                log.exception("assistant")
+                await queue.put({"type": "error", "text": f"Something went wrong: {exc}"})
+            finally:
+                await queue.put(None)
+
+        async def events():
+            task = asyncio.create_task(run())
+            try:
+                while (event := await queue.get()) is not None:
+                    yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+            finally:
+                if not task.done():
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await task
+
+        return StreamingResponse(events(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    @app.delete("/api/assistant/chat/{chat_id}")
+    async def assistant_forget(request: Request, chat_id: str):
+        _assistant_allowed(request)
+        s.assistant.forget(chat_id)
+        return {"ok": True}
 
     # ------------------------------------------------------------ the data folder's size
 

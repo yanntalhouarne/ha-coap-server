@@ -1,0 +1,329 @@
+"""The AI assistant (assistant.py, aiproviders.py): its tools on a fleet, the key kept private, a
+question answered through each kind of service (made up here: no real service is asked)."""
+
+import io
+import json
+import time
+import zipfile
+
+import httpx
+import pytest
+
+from hacoap_manager import aiproviders, assistant, backup
+from hacoap_manager.app import create_app, create_services
+
+CHANGE = {"X-HACoap": "1"}
+KEY = "sk-test-0123456789abcdef"
+
+
+@pytest.fixture
+def services(tmp_path):
+    services = create_services(tmp_path / "data", discover=None)
+    now = time.time()
+    services.db.upsert_device("1a2b3c4d", name="ha-coap-1a2b3c4d", plant="basil", location="kitchen",
+                              address="fd11::1", battery=80, soil_moisture=25, temperature=21, air_humidity=50,
+                              last_seen=now, image_version="1.1.0", role="child", link_quality=3, parent_rssi=-60,
+                              reset_cause="watchdog", boots=4)
+    services.db.upsert_device("5e6f7a8b", name="ha-coap-5e6f7a8b", plant="orchid", address="fd11::2", battery=60,
+                              soil_moisture=55, last_seen=now - 7200)
+    for hours in range(72, -1, -3):
+        services.db.add_reading("1a2b3c4d", 80 - (72 - hours) / 24, 25 + hours / 4, 50, 21, when=now - hours * 3600)
+    services.db.add_activity("1a2b3c4d", "pump", "Pump started from the app (3 s)", when=now - 26 * 3600)
+    services.db.add_activity("1a2b3c4d", "restart", "Restarted: the watchdog: it stopped responding", when=now - 5 * 3600)
+    services.alerts.scan()
+    yield services
+    services.console.close()
+    services.db.close()
+
+
+@pytest.fixture
+async def client(services):
+    app = create_app(services, background_tasks=False)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8710") as client:
+        yield client
+
+
+def events_of(text):
+    return [json.loads(line[6:]) for line in text.splitlines() if line.startswith("data: ")]
+
+
+# ------------------------------------------------------------------ the tools
+
+
+def test_every_tool_answers(services):
+    clock = assistant.Clock(0)
+    for tool in assistant.TOOLS:
+        args = {"board": "basil"} if "board" in tool["parameters"].get("required", []) else {}
+        text, error = assistant.run_tool(services, clock, tool["name"], args)
+        assert not error, (tool["name"], text)
+        assert len(text) < assistant.MAX_RESULT_CHARS
+        json.loads(text)
+
+
+def test_the_overview_has_what_a_question_needs(services):
+    overview = json.loads(assistant.run_tool(services, assistant.Clock(0), "fleet_overview", {})[0])
+    basil = next(b for b in overview["boards"] if b["name"] == "basil")
+    assert basil["page"] == "#device/1a2b3c4d" and basil["room"] == "kitchen"
+    assert basil["needs_water"] is True and basil["soil_moisture_pct"] == 25 and basil["battery_pct"] == 80
+    assert overview["counts"]["boards"] == 2 and overview["counts"]["open_alerts"] >= 1
+    orchid = next(b for b in overview["boards"] if b["name"] == "orchid")
+    assert orchid["online"] is False and orchid["last_heard"] == "2 h ago"
+
+
+def test_boards_are_found_by_any_of_their_names(services):
+    for name in ("basil", "BASIL", "ha-coap-1a2b3c4d", "1a2b3c4d", "bas"):
+        assert assistant.find_board(services, name)["device_id"] == "1a2b3c4d"
+    with pytest.raises(assistant.ToolError, match="basil, orchid"):
+        assistant.find_board(services, "fern")
+    text, error = assistant.run_tool(services, assistant.Clock(0), "board_details", {"board": "fern"})
+    assert error and "basil, orchid" in json.loads(text)["error"]
+
+
+def test_the_tools_check_what_the_model_sends(services):
+    clock = assistant.Clock(0)
+    text, error = assistant.run_tool(services, clock, "board_readings", {})
+    assert error and "board" in text
+    text, error = assistant.run_tool(services, clock, "board_readings", {"board": "basil", "days": "2", "extra": 1})
+    assert not error and json.loads(text)["each_row"] == "an hour (means)"
+    assert assistant.run_tool(services, clock, "drop_tables", {})[1] is True
+
+
+def test_times_are_in_the_users_time_zone():
+    now = 1_800_000_000   # 2027-01-15 08:00 UTC
+    clock = assistant.Clock(-120, now=now)   # UTC+2
+    assert clock.at(now) == "2027-01-15 10:00"
+    assert clock.ago(now - 3 * 3600) == "3 h ago"
+    assert assistant.compact({"time": now, "x": None, "image_hash": "ab" * 32, "n": 1.23456, "days": 3}, clock) == \
+        {"time": "2027-01-15 10:00", "image_hash": "abababababab", "n": 1.23, "days": 3}
+
+
+# ------------------------------------------------------------------ the key
+
+
+async def test_the_key_stays_private(client, services):
+    response = await client.put("/api/assistant", json={"service": "grok", "model": "grok-4", "key": KEY}, headers=CHANGE)
+    assert response.status_code == 200
+    state = response.json()
+    assert state["service"] == "grok" and state["model"] == "grok-4" and state["ready"]
+    assert next(s for s in state["services"] if s["id"] == "grok")["key_set"]
+    for text in (response.text, (await client.get("/api/assistant")).text, (await client.get("/api/status")).text,
+                 (services.data_dir / "settings.json").read_text()):
+        assert KEY not in text
+    archive = zipfile.ZipFile(io.BytesIO(backup.create_backup(services.data_dir, services.db, services.settings)))
+    assert assistant.KEYS_FILE not in archive.namelist()
+    assert all(KEY.encode() not in archive.read(name) for name in archive.namelist())
+    # null keeps it, "" removes it
+    await client.put("/api/assistant", json={"service": "grok", "key": None}, headers=CHANGE)
+    assert services.assistant.keys.get("grok") == KEY
+    await client.put("/api/assistant", json={"service": "grok", "key": ""}, headers=CHANGE)
+    assert services.assistant.keys.get("grok") == "" and not (services.data_dir / assistant.KEYS_FILE).exists()
+
+
+async def test_settings_checks(client):
+    assert (await client.put("/api/assistant", json={"service": "skynet"}, headers=CHANGE)).status_code == 400
+    assert (await client.put("/api/assistant", json={"service": "ollama", "base_url": "ftp://x"},
+                             headers=CHANGE)).status_code == 400
+    state = (await client.put("/api/assistant", json={"service": "claude"}, headers=CHANGE)).json()
+    assert state["model"] == "claude-opus-5-5" and not state["ready"]   # no key yet
+    state = (await client.put("/api/assistant", json={"service": "ollama", "model": "llama3.3"}, headers=CHANGE)).json()
+    assert state["ready"] and state["base_url"] == "http://localhost:11434/v1"   # Ollama takes no key
+    assert (await client.post("/api/assistant/chat", json={"message": "hi"})).status_code == 403  # no X-HACoap
+
+
+async def test_not_set_up_says_so(client):
+    response = await client.post("/api/assistant/chat", json={"message": "How is basil?"}, headers=CHANGE)
+    assert response.status_code == 200
+    assert events_of(response.text) == [{"type": "error", "text": "Choose an AI service first (Settings → AI assistant)"}]
+
+
+# ------------------------------------------------------------------ OpenAI's format (Grok here)
+
+
+def sse(*chunks):
+    return "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+
+
+class FakeOpenAI:
+    """A service in OpenAI's format: the first answer calls fleet_overview and board_readings (their
+    arguments in pieces), the next one answers."""
+
+    def __init__(self, status=200):
+        self.requests, self.status = [], status
+
+    def __call__(self, request):
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "grok-4"}, {"id": "grok-2-image"}, {"id": "grok-3-mini"}]})
+        body = json.loads(request.content)
+        self.requests.append({"body": body, "auth": request.headers.get("authorization")})
+        if self.status != 200:
+            return httpx.Response(self.status, json={"error": {"message": "Incorrect API key provided"}})
+        if len(self.requests) % 2:
+            return httpx.Response(200, text=sse(
+                {"choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [
+                    {"index": 0, "id": "call_a", "type": "function", "function": {"name": "fleet_overview", "arguments": ""}},
+                    {"index": 1, "id": "call_b", "type": "function", "function": {"name": "board_readings", "arguments": '{"board":'}}]}}]},
+                {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 1, "function": {"arguments": ' "basil", "days": 3}'}}]}}]},
+                {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]},
+                {"choices": [], "usage": {"prompt_tokens": 900, "completion_tokens": 40}}),
+                headers={"content-type": "text/event-stream"})
+        return httpx.Response(200, text=sse(
+            {"choices": [{"index": 0, "delta": {"content": "Basil needs water: its soil is at **25 %**. "}}]},
+            {"choices": [{"index": 0, "delta": {"content": "[basil](#device/1a2b3c4d)"}, "finish_reason": "stop"}]},
+            {"choices": [], "usage": {"prompt_tokens": 2500, "completion_tokens": 30}}),
+            headers={"content-type": "text/event-stream"})
+
+
+async def test_a_question_through_a_service_in_openais_format(client, services):
+    fake = FakeOpenAI()
+    services.assistant.client_factory = lambda: httpx.AsyncClient(transport=httpx.MockTransport(fake))
+    await client.put("/api/assistant", json={"service": "grok", "model": "grok-4", "key": KEY}, headers=CHANGE)
+    models = (await client.post("/api/assistant/models", json={}, headers=CHANGE)).json()["models"]
+    assert [m["id"] for m in models] == ["grok-3-mini", "grok-4"]   # not the image model
+
+    response = await client.post("/api/assistant/chat", json={"message": "Does anything need water?",
+                                                              "utc_offset_min": -60}, headers=CHANGE)
+    events = events_of(response.text)
+    assert events[0]["type"] == "chat"
+    assert [e["label"] for e in events if e["type"] == "tool"] == ["The fleet at a glance", "Reading the history of basil"]
+    assert "".join(e["text"] for e in events if e["type"] == "text").startswith("Basil needs water")
+    assert events[-1] == {"type": "done", "input_tokens": 3400, "output_tokens": 70}
+    first, second = fake.requests[0], fake.requests[1]
+    assert first["auth"] == f"Bearer {KEY}" and first["body"]["model"] == "grok-4" and first["body"]["stream"]
+    assert first["body"]["messages"][0]["role"] == "system" and "Asked on" in first["body"]["messages"][1]["content"]
+    assert {t["function"]["name"] for t in first["body"]["tools"]} == {t["name"] for t in assistant.TOOLS}
+    calls, *results = second["body"]["messages"][2:]
+    assert [c["function"]["arguments"] for c in calls["tool_calls"]] == ["{}", '{"board": "basil", "days": 3}']
+    assert [r["tool_call_id"] for r in results] == ["call_a", "call_b"]
+    assert json.loads(results[1]["content"])["name"] == "basil"
+
+    # A follow-up: the conversation goes on (its earlier turns sent again)
+    chat_id = events[0]["id"]
+    response = await client.post("/api/assistant/chat", json={"chat_id": chat_id, "message": "And the orchid?"},
+                                 headers=CHANGE)
+    assert events_of(response.text)[0] == {"type": "chat", "id": chat_id}
+    assert len(fake.requests[2]["body"]["messages"]) == len(second["body"]["messages"]) + 2  # its answer, the question
+    usage = (await client.get("/api/assistant")).json()["usage"]
+    assert usage == [{"service": "grok", "model": "grok-4", "questions": 2, "input_tokens": 6800, "output_tokens": 140}]
+
+
+async def test_a_refused_key_says_so_and_the_conversation_is_left_whole(client, services):
+    fake = FakeOpenAI(status=401)
+    services.assistant.client_factory = lambda: httpx.AsyncClient(transport=httpx.MockTransport(fake))
+    await client.put("/api/assistant", json={"service": "openai", "model": "gpt-5", "key": KEY}, headers=CHANGE)
+    response = await client.post("/api/assistant/chat", json={"message": "hi"}, headers=CHANGE)
+    events = events_of(response.text)
+    assert events[-1] == {"type": "error", "text": "OpenAI refused the key: check it in Settings → AI assistant"}
+    assert services.assistant.chats[events[0]["id"]].messages == []
+
+
+# ------------------------------------------------------------------ Gemini
+
+
+async def test_a_question_through_gemini(services):
+    seen = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        seen.append((request.url.path, request.headers.get("x-goog-api-key"), body))
+        if len(seen) == 1:
+            chunk = {"candidates": [{"content": {"role": "model", "parts": [
+                {"functionCall": {"name": "board_details", "args": {"board": "orchid"}}, "thoughtSignature": "c2ln"}]},
+                "finishReason": "STOP"}], "usageMetadata": {"promptTokenCount": 800, "candidatesTokenCount": 12}}
+        else:
+            chunk = {"candidates": [{"content": {"role": "model", "parts": [{"text": "The orchid is offline."}]},
+                                     "finishReason": "STOP"}], "usageMetadata": {"promptTokenCount": 1500,
+                                                                                 "candidatesTokenCount": 9,
+                                                                                 "thoughtsTokenCount": 20}}
+        return httpx.Response(200, text=f"data: {json.dumps(chunk)}\n\n", headers={"content-type": "text/event-stream"})
+
+    services.assistant.client_factory = lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    services.settings.update({"ai_service": "gemini", "ai_model": "gemini-3-pro"})
+    services.assistant.keys.set("gemini", KEY)
+    events = []
+
+    async def emit(event):
+        events.append(event)
+
+    await services.assistant.ask(None, "How is the orchid?", emit, 0)
+    assert seen[0][0] == "/v1beta/models/gemini-3-pro:streamGenerateContent" and seen[0][1] == KEY
+    assert seen[0][2]["systemInstruction"]["parts"][0]["text"] == assistant.SYSTEM
+    declared = seen[0][2]["tools"][0]["functionDeclarations"]
+    assert "additionalProperties" not in json.dumps(declared)
+    assert "parameters" not in next(d for d in declared if d["name"] == "fleet_overview")  # none to give
+    model_turn, results = seen[1][2]["contents"][1:]
+    assert model_turn["parts"][0]["thoughtSignature"] == "c2ln"   # sent back as it came
+    response = results["parts"][0]["functionResponse"]
+    assert response["name"] == "board_details" and response["response"]["result"]["board"]["name"] == "orchid"
+    assert [e["type"] for e in events] == ["chat", "tool", "text", "done"]
+    assert events[-1] == {"type": "done", "input_tokens": 2300, "output_tokens": 41}
+
+
+# ------------------------------------------------------------------ Claude (Anthropic's own library)
+
+
+def claude_events(*events):
+    return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
+
+
+def claude_message(blocks, stop_reason, input_tokens, output_tokens):
+    events = [{"type": "message_start", "message": {
+        "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-opus-5-5", "content": [],
+        "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": input_tokens, "output_tokens": 1,
+                                                               "cache_read_input_tokens": 100}}}]
+    for i, block in enumerate(blocks):
+        if block["type"] == "text":
+            events += [{"type": "content_block_start", "index": i, "content_block": {"type": "text", "text": ""}},
+                       {"type": "content_block_delta", "index": i, "delta": {"type": "text_delta", "text": block["text"]}}]
+        else:
+            events += [{"type": "content_block_start", "index": i, "content_block": {**block, "input": {}}},
+                       {"type": "content_block_delta", "index": i,
+                        "delta": {"type": "input_json_delta", "partial_json": json.dumps(block["input"])}}]
+        events.append({"type": "content_block_stop", "index": i})
+    events += [{"type": "message_delta", "delta": {"stop_reason": stop_reason, "stop_sequence": None},
+                "usage": {"output_tokens": output_tokens}}, {"type": "message_stop"}]
+    return claude_events(*events)
+
+
+async def test_a_question_through_claude(services):
+    httpx2 = pytest.importorskip("httpx2")
+    anthropic = pytest.importorskip("anthropic")
+    seen = []
+
+    def handler(request):
+        seen.append((request.headers, json.loads(request.content)))
+        if len(seen) == 1:
+            text = claude_message([{"type": "text", "text": "Let me look. "},
+                                   {"type": "tool_use", "id": "toolu_1", "name": "alerts", "input": {"days": 3}}],
+                                  "tool_use", 1200, 50)
+        else:
+            text = claude_message([{"type": "text", "text": "Basil needs water."}], "end_turn", 2000, 10)
+        return httpx2.Response(200, text=text, headers={"content-type": "text/event-stream"})
+
+    services.assistant.client_factory = lambda: anthropic.DefaultAsyncHttpxClient(transport=httpx2.MockTransport(handler))
+    services.settings.update({"ai_service": "claude", "ai_model": ""})   # the default model
+    services.assistant.keys.set("claude", KEY)
+    events = []
+
+    async def emit(event):
+        events.append(event)
+
+    await services.assistant.ask(None, "Any alerts?", emit, 0)
+    headers, first = seen[0]
+    assert KEY in (headers.get("x-api-key"), headers.get("authorization", "").removeprefix("Bearer "))   # (2.x: Bearer)
+    assert "server-side-fallback-2026-07-01" in headers.get("anthropic-beta", "")
+    assert first["model"] == "claude-opus-5-5" and first["fallbacks"] == "default" and first["stream"]
+    assert first["cache_control"] == {"type": "ephemeral"} and first["system"] == assistant.SYSTEM
+    assert all(t["eager_input_streaming"] for t in first["tools"])
+    _, second = seen[1]
+    assert second["messages"][1]["content"][1] == {"type": "tool_use", "id": "toolu_1", "name": "alerts", "input": {"days": 3}}
+    result = second["messages"][2]["content"][0]
+    assert result["tool_use_id"] == "toolu_1" and "open" in json.loads(result["content"])
+    assert [e["type"] for e in events] == ["chat", "text", "tool", "text", "done"]
+    assert "".join(e["text"] for e in events if e["type"] == "text") == "Let me look. Basil needs water."
+    assert events[-1] == {"type": "done", "input_tokens": 3400, "output_tokens": 60}   # (the cache read counted)
+
+
+def test_every_service_is_known():
+    assert {s["id"] for s in aiproviders.SERVICE.values()} == {"claude", "openai", "grok", "gemini", "ollama", "custom"}
+    with pytest.raises(aiproviders.AIError):
+        aiproviders.make_service("skynet", "", "")

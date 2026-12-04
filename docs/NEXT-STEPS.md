@@ -11,7 +11,7 @@ Start here when you come back. To pick up with Claude, say: *"Resume from docs/N
 | Network | The border router is the Docker container `otbr` on the server, its transmit power kept at +8 dBm by the fleet manager |
 | Server | The VM `hacoap` (LAN 192.168.50.178, ZeroTier 10.243.120.130) runs the fleet manager (always on, deployed from `fleet-manager`; HTTPS for phones on 8711), the border router, and Prometheus with Grafana (`monitoring/`). Backups go nightly to TrueNAS, then Google Drive. See `manager/README.md` → Running it on a server, and Reaching the server |
 | Home Assistant | The [HA CoAP integration](https://github.com/yanntalhouarne/ha-coap-integration) v2.6.1. Its firmware updates now offer the newest build when no release image is marked; the fleet manager's page in it has Settings → Firmware |
-| `main` | Fleet manager 0.2.0 released on 2026-12-01; pull request #11 merged on 2026-12-04 (3cbd618: faster updates, the new-firmware notice and alert, Cancel mid-upload, the version rule). `fleet-manager` has moved on since (Dec 4, "Easier to use": one layout with a sidebar, short alerts, plant cards that say what to do, Settings in pages, read-first cards, the Devices list's side panel, one Firmware page, the app's own dialogs, buttons on phone notifications, a reading font): a pull request merges it when you're ready, and CI checks it on Windows, macOS and Linux |
+| `main` | Fleet manager 0.2.0 released on 2026-12-01; pull request #11 merged on 2026-12-04 (3cbd618: faster updates, the new-firmware notice and alert, Cancel mid-upload, the version rule). `fleet-manager` has moved on since (Dec 4, "Easier to use": one layout with a sidebar, short alerts, plant cards that say what to do, Settings in pages, read-first cards, the Devices list's side panel, one Firmware page, the app's own dialogs, buttons on phone notifications, a reading font; then **Ask**, the AI assistant): a pull request merges it when you're ready, and CI checks it on Windows, macOS and Linux |
 
 ## Next, in order
 
@@ -20,14 +20,16 @@ Start here when you come back. To pick up with Claude, say: *"Resume from docs/N
 3. **ha-coap-9's link:** why it loses so many chunks (the network map: its signal, its parent, its route). A router closer to it, or its antenna's position, would help its updates and its battery.
 4. **The soil sensors:** put them in the soil (or plug them in), then calibrate each (its page → Settings on the board → **Calibrate the soil sensor…**). Until then the **stuck sensor** alerts say which ones still read 100 %.
 5. **Set the plants up** (Devices → More → **Set up the plants…**: names, rooms, targets and tanks on one form; care tasks on each plant's page), and the **weather** (Settings → Weather: the town the plants are in) if it isn't set.
-6. **On your phone** (if not done): install the app from its secure address, and turn on notifications (Settings → Notifications). See `manager/README.md`, Installing it on a phone.
-7. **The pull request** `fleet-manager` → `main` once all of the above works.
+6. **Try Ask, the AI assistant:** Settings → **AI assistant**: choose the service, paste an API key (from the service's console, billed per question: a subscription doesn't cover it), **Check**, pick a model, **Save**, then ask on the **Ask** page. Read-only for now; actions (water, snooze) and an MCP server for Claude Desktop or Claude Code are possible later.
+7. **On your phone** (if not done): install the app from its secure address, and turn on notifications (Settings → Notifications). See `manager/README.md`, Installing it on a phone.
+8. **The pull request** `fleet-manager` → `main` once all of the above works.
 
 ## Not tried on the real hardware yet
 
 - Adding boards over the air, and moving the network to another channel (Border router tab): tested only against a simulated border router.
 - An update over USB.
 - The buttons on phone notifications (Water now, Snooze 1 day, Dismiss): tried in a computer's browser only.
+- The AI assistant with a real service: tested with simulated Claude, OpenAI-format and Gemini answers, and in the browser against a fake service.
 - The console over the air (a **Log over the air** build).
 - Flashing over SWD from the app (Firmware → Build): the boards were flashed with `scripts/flash-swd.ps1` instead.
 - The watchdog's record (`wdt` in `diag`): whether the nRF52840's RAM keeps it through a watchdog reset is only known once a board on the Dec 1 firmware has one.

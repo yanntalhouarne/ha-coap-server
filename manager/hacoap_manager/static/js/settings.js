@@ -35,13 +35,13 @@ export const settingLabels = {
 };
 export const SETTINGS_ELSEWHERE = new Set(['home_assistant_url', 'grafana_board_panels', 'grafana_network_panels',
   'weather_place', 'weather_latitude', 'weather_longitude',
-  'border_router_container', 'away_until']);  // set in their own cards (the Border router tab, Going away), never shown raw
+  'border_router_container', 'away_until', 'ai_service', 'ai_model', 'ai_base_url']);  // set in their own cards (the Border router tab, Going away), never shown raw
 // The pages of Settings (#settings/<page>), in the menu's order. The cards of the page say which
 // page they're on (data-page); the settings below go in a card per page, each with its Save
 export const SETTINGS_PAGES = [
   ['general', 'General'], ['plants', 'Plants & watering'], ['notifications', 'Notifications'], ['firmware', 'Firmware'],
   ['devices', 'Phone & other devices'], ['network', 'Network & border router'], ['homeassistant', 'Home Assistant'],
-  ['data', 'Data & backups'], ['advanced', 'Advanced'],
+  ['ai', 'AI assistant'], ['data', 'Data & backups'], ['advanced', 'Advanced'],
 ];
 // Each setting's page, and the title of its card there (one not listed: Advanced)
 export const SETTING_PAGES = {

@@ -126,6 +126,7 @@
   <nav class="side-nav" id="tabs">
     <a href="#plants" data-tab="plants"><svg class="icon" aria-hidden="true"><use href="#i-sprout"/></svg><span>Plants</span></a>
     <a href="#alerts" data-tab="alerts"><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><span>Alerts</span><span class="nav-count d-none" id="side-alert-count"></span></a>
+    <a href="#ask" data-tab="ask" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-sparkles"/></svg><span>Ask</span></a>
     <div class="side-group link-hide">Fleet</div>
     <a href="#dashboard" data-tab="dashboard" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-layout-dashboard"/></svg><span>Dashboard</span><kbd>1</kbd></a>
     <a href="#devices" data-tab="devices" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg><span>Devices</span><kbd>2</kbd></a>
@@ -935,6 +936,35 @@
     <div class="summary" id="summary"></div>
   </section>
 
+  <!-- Ask: questions about the fleet, answered by an AI service with the user's own key (js/assistant.js) -->
+  <section id="tab-ask" class="tab d-none">
+    <div class="chat-page">
+      <div class="d-flex align-items-center gap-2 mb-2">
+        <span class="small text-body-secondary" id="chat-service"></span>
+        <button class="btn btn-sm btn-outline-secondary ms-auto" id="chat-new" type="button" disabled>New chat</button>
+      </div>
+      <div class="chat-setup card d-none" id="chat-setup">
+        <div class="card-body">
+          <p class="mb-2">Ask about your plants, boards and network in plain words: which plants need water soon, why a
+            board went quiet, what changed this week. An AI service answers, with your own key, looking things up in the
+            app. It only reads: it never waters, renames or updates anything.</p>
+          <a class="btn btn-sm btn-primary" href="#settings/ai">Set it up</a>
+          <span class="small text-body-secondary ms-2">Claude, ChatGPT models, Grok, Gemini, or a model on your own computer (Ollama)</span>
+        </div>
+      </div>
+      <div class="chat-log" id="chat-log" aria-live="polite"></div>
+      <form class="chat-form d-none" id="chat-form">
+        <div class="chat-examples" id="chat-examples"></div>
+        <textarea class="form-control" id="chat-input" rows="2" maxlength="4000" aria-label="Your question"
+                  placeholder="Ask about your plants, boards or network" title="Enter sends, Shift+Enter starts a new line"></textarea>
+        <button class="btn btn-primary" id="chat-send" type="submit">Send</button>
+        <button class="btn btn-outline-secondary d-none" id="chat-stop" type="button">Stop</button>
+        <div class="form-text"><span id="chat-privacy"></span> It only reads, and can be wrong: check what matters
+          on the board's page.</div>
+      </form>
+    </div>
+  </section>
+
   <!-- Settings -->
   <section id="tab-border-router" class="tab d-none">
     <div class="alert alert-warning d-none" id="br-docker-missing" role="alert"></div>
@@ -1259,6 +1289,51 @@
             </div>
             <div class="form-text">The token stays in its own file in the data folder: never in backups, problem reports or
               this page. Importing twice adds nothing new.</div>
+          </div>
+        </div>
+        <div class="card mb-4" id="section-ai" data-page="ai" data-nav="AI assistant">
+          <div class="card-header">AI assistant</div>
+          <div class="card-body">
+            <p class="small text-body-secondary mb-2">Ask questions about the fleet in plain words, on the
+              <a href="#ask">Ask</a> page, answered by an AI service with your own key. It looks things up in the app
+              (readings, alerts, the network, firmware) and only reads: it never waters, renames or updates anything.
+              What it looks up, plant names and notes included, goes to the service you choose; Ollama keeps it on a
+              computer of yours.</p>
+            <p class="small text-body-secondary mb-2">The service bills the key for each question, usually a few cents
+              (a subscription such as Claude Pro or SuperGrok doesn't cover its API). Dashboard links don't get the
+              assistant.</p>
+            <form id="ai-form" class="row g-2 mb-2">
+              <div class="col-sm-6">
+                <label class="form-label small mb-1" for="ai-service">Service</label>
+                <select class="form-select form-select-sm" id="ai-service"></select>
+              </div>
+              <div class="col-sm-6 d-none" id="ai-url-col">
+                <label class="form-label small mb-1" for="ai-url">Address</label>
+                <input class="form-control form-control-sm" id="ai-url" autocomplete="off">
+              </div>
+              <div class="col-sm-6 d-none" id="ai-key-col">
+                <label class="form-label small mb-1" for="ai-key">Key</label>
+                <input class="form-control form-control-sm" id="ai-key" type="password" autocomplete="off">
+                <div class="form-text" id="ai-key-hint"></div>
+              </div>
+              <div class="col-sm-6 d-none" id="ai-model-col">
+                <label class="form-label small mb-1" for="ai-model">Model</label>
+                <input class="form-control form-control-sm" id="ai-model" list="ai-models" autocomplete="off"
+                       placeholder="Check lists them">
+                <datalist id="ai-models"></datalist>
+              </div>
+              <div class="col-12 d-flex flex-wrap gap-2 align-items-center">
+                <button class="btn btn-sm btn-primary" type="submit">Save</button>
+                <span class="d-flex flex-wrap gap-2 d-none" id="ai-buttons">
+                  <button class="btn btn-sm btn-outline-secondary" id="ai-check" type="button">Check</button>
+                  <button class="btn btn-sm btn-outline-danger d-none" id="ai-forget" type="button">Remove the key</button>
+                </span>
+                <span class="small text-body-secondary" id="ai-state"></span>
+              </div>
+            </form>
+            <div class="small mb-2" id="ai-usage"></div>
+            <div class="form-text">Each key stays in its own file in the data folder: never in backups, problem reports
+              or this page. The conversation is kept in the app for a day, not on disk.</div>
           </div>
         </div>
         <div class="card mb-4" id="section-other-devices" data-page="devices" data-nav="Other devices">

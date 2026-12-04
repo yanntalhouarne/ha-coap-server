@@ -357,6 +357,18 @@ async def test_a_view_only_link(services):
         assert (await dashboard.get("/api/status", headers={remote.KEY_HEADER: key})).json()["view_only"] is False
 
 
+async def test_a_dashboard_link_has_no_assistant(services):
+    """The assistant spends the key's credit: this computer and signed-in devices only."""
+    await allow_home_network(services)
+    key = (await make_link(services, "kitchen"))["link"]["key"]
+    async with client_for(services, "192.168.50.30", SERVER) as dashboard:
+        header = {remote.KEY_HEADER: key, **CHANGE}
+        assert (await dashboard.get("/api/assistant", headers=header)).status_code == 403
+        assert (await dashboard.post("/api/assistant/chat", headers=header, json={"question": "hi"})).status_code == 403
+        assert (await dashboard.put("/api/assistant", headers=header, json={"service": "grok"})).status_code == 403
+    assert services.settings.ai_service == ""
+
+
 async def test_links_from_another_device_take_the_password_again(services):
     await allow_home_network(services)
     key = (await make_link(services))["link"]["key"]
