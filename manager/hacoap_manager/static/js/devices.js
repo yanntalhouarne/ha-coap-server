@@ -89,6 +89,7 @@ async function loadForecasts() {
 // ------------------------------------------------------------------ what needs a look
 
 const LOW_BATTERY = 20;   // as the alerts (fleet.LOW_BATTERY)
+const LOW_BATTERY_DAYS = 30;  // ...or less than this left at its rate: the dashboard's "low battery" (fleet.dashboard)
 const WEAK_DB = 10;       // a link under this: weak (the Network tab's red)
 
 const lastSignal = (id) => { const points = (net.signalHistory || {})[id]; return points && points.length ? points[points.length - 1][1] : null; };
@@ -102,6 +103,10 @@ export function attention(device) {
   const failed = device.online ? device.sensors_failed || 0 : 0;
   if (failed & 2 || (device.battery === 0 && device.online && !onUsb(device))) found.push({ text: 'battery not measured', level: 'bad' });
   else if (!missing(device.battery) && !onUsb(device) && device.battery <= LOW_BATTERY) found.push({ text: 'low battery', level: 'bad' });
+  else if (!onUsb(device)) {
+    const forecast = (deviceView.forecasts.get(device.device_id) || {}).battery_forecast;
+    if (forecast && forecast.days_left < LOW_BATTERY_DAYS) found.push({ text: `low battery (${daysText(forecast)})`, level: 'bad' });
+  }
   if (failed & 4) found.push({ text: 'soil sensor not read', level: 'warn' });
   if (failed & 1) found.push({ text: 'air sensor not read', level: 'warn' });
   if (device.needs_water) found.push({ text: 'needs water', level: 'warn' });
