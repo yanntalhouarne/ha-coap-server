@@ -224,8 +224,8 @@ class AlertService:
         if newest:
             which = "the release image" if newest["source"] == "release" else "the newest build"
             found[f"firmware:{newest['image_hash'][:16]}"] = (
-                "firmware", "", f"Firmware {newest['version']} ({which}) isn't on every board yet: Update all, in "
-                                f"the fleet manager's alerts, dashboard or Devices view, updates them (or each "
+                "firmware", "", f"Firmware {newest['version']} ({which}) isn't on every board yet: Settings → "
+                                f"Firmware updates them (also Update all on the fleet manager's dashboard, or each "
                                 f"board's firmware update in Home Assistant)")
         return found
 

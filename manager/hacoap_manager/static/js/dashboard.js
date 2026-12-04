@@ -242,8 +242,9 @@ export function dismissAllAlerts() {
 }
 
 // An alert's fix, when the app can do it: a button beside it
-export function alertAction(alert) {
-  if (alert.kind === 'firmware') return firmwareAction();  // Update all: the boards not on it yet
+// 'simpleView': the simple view's alerts (also a dashboard link's), whose firmware alert leads to Settings
+export function alertAction(alert, simpleView = false) {
+  if (alert.kind === 'firmware') return firmwareAction(simpleView);  // Update all, or to Settings -> Firmware
   if (!alert.key || !alert.key.startsWith('srp-dup:')) return null;
   return h('button', { class: 'btn btn-sm btn-outline-primary text-nowrap', type: 'button',
     title: 'The border router forgets every name, and each board registers its own again within a minute',

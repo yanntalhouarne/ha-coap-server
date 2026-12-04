@@ -252,13 +252,17 @@ LINK_ALLOWED = [
     (("POST",), re.compile(r"^/api/devices/[^/]+/(pump|ping|tank/refilled)$")),
     (("GET", "HEAD"), re.compile(r"^/api/devices/[^/]+/care$")),
     (("GET", "HEAD"), re.compile(r"^/api/(weather|devices/[^/]+/weather)$")),  # (where the plants are left out)
-    (("GET", "HEAD"), re.compile(r"^/api/firmware/newest$")),  # the notice of a newer build (its Update button: the full app)
+    (("GET", "HEAD"), re.compile(r"^/api/firmware/newest$")),  # the notice of a newer build
+    # Updating the boards behind to the image the fleet should run, with the default options (never
+    # another image, never other options), and cancelling it: not from a view-only link
+    (("POST",), re.compile(r"^/api/firmware/update-all$")),
+    (("POST",), re.compile(r"^/api/updates/[^/]+/cancel$")),
     (("POST",), re.compile(r"^/api/care/\d+/done$")),  # a care task done (adding or removing them: the full app)
     (("POST",), re.compile(r"^/api/network/refresh$")),  # reading the network again (it changes nothing)
     (("POST",), re.compile(r"^/api/alerts/(dismiss|\d+/dismiss)$")),
     (("PATCH",), re.compile(r"^/api/devices/[^/]+$")),  # its plant's name only (edit_device)
 ]
-LINK_EVENTS = {"device", "devices", "alert", "alerts", "network", "traffic"}  # what its page is told live
+LINK_EVENTS = {"device", "devices", "alert", "alerts", "network", "traffic", "job"}  # what its page is told live
 # What a view-only link may still ask with a POST: it only looks
 VIEW_ONLY_POSTS = {"/api/network/refresh"}
 LINK_NETWORK_GAP_S = 60  # from a link, a network reading this soon after the last one is that one
@@ -798,6 +802,23 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         """The newest build, and the boards not running it yet (null when every board runs it):
         the dashboard's and the Devices view's notice, with its Update button."""
         return await asyncio.to_thread(fleet.newest_build, s.db, s.inventory.devices())
+
+    @app.post("/api/firmware/update-all")
+    async def update_all_firmware(body: dict = None):
+        """Updates the boards not running the image the fleet should run (fleet_image) to it, with
+        the default options: one after the other, stopping at the first failure, low batteries
+        skipped, a test the bootloader takes back if it fails. 'image_hash', when given, must be
+        that image (what the page showed, not a newer build since). A dashboard link may ask this,
+        not for another image or other options."""
+        newest = await asyncio.to_thread(fleet.newest_build, s.db, s.inventory.devices())
+        if newest is None:
+            raise _bad_request("Every board runs the newest firmware already")
+        wanted = str((body or {}).get("image_hash", "") or "")
+        if wanted and wanted != newest["image_hash"]:
+            raise HTTPException(409, f"The firmware to update to is now {newest['version']}: look again")
+        return await start_update({"image_hash": newest["image_hash"],
+                                   "targets": [{"device_id": b["device_id"]} for b in newest["boards"]],
+                                   "stop_on_failure": True, "staged": False, "ignore_battery": False, "permanent": False})
 
     @app.get("/api/wall")
     async def wall():

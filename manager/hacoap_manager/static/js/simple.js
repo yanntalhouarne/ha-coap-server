@@ -5,6 +5,7 @@
 import { ago, api, busy, h, linkMode, linkView, notify, onUsb, pct, powerText, state, svg } from './core.js';
 import { batteryRing } from './pages.js';
 import { linkMargin, waterIn } from './network.js';
+import { firmwareSection, loadNewBuild } from './newbuild.js';
 import { daysText, alertAction, dismissAlert, dismissAllAlerts, notificationsOn, toggleNotifications } from './dashboard.js';
 import { lineChart } from './charts.js';
 import { devicePath, pingDevice } from './devices.js';
@@ -484,7 +485,7 @@ export function renderSimpleAlerts() {
     h('ul', { class: 'simple-list' }, alerts.map((a) => h('li', { class: 'warn' }, icon('triangle-alert'),
       a.device_id ? h('a', { href: plantHref(a.device_id) }, a.message) : h('span', {}, a.message),
       h('time', {}, ago(a.raised)),
-      alertAction(a),
+      alertAction(a, true),
       h('button', { type: 'button', class: 'alert-dismiss link-action', title: 'Dismiss', 'aria-label': `Dismiss: ${a.message}`,
         onclick: () => dismissAlert(a) }, icon('x'))))),
     alerts.length > 1 ? h('button', { type: 'button', class: 'btn btn-sm btn-outline-secondary mt-2 link-action', onclick: dismissAllAlerts },
@@ -531,6 +532,8 @@ function renderSimpleMore() {
         row('Wall display', 'Every plant big, for a spare screen', h('a', { class: 'btn btn-sm btn-outline-secondary', href: '#wall' }, 'Open'))),
       h('h2', { class: 'simple-h' }, 'Going away'),
       h('div', { id: 'simple-away' }),
+      h('h2', { class: 'simple-h', id: 'simple-firmware' }, 'Firmware'),
+      h('div', { id: 'simple-firmware-body' }),
       h('h2', { class: 'simple-h' }, 'Colours'),
       h('div', { class: 'theme-pick' }, themes.map((t) => h('button', {
         class: `btn btn-sm ${t.id === current ? 'btn-primary' : 'btn-outline-secondary'}`, type: 'button', 'aria-pressed': String(t.id === current),
@@ -538,6 +541,8 @@ function renderSimpleMore() {
       h('p', { class: 'small text-body-secondary mt-3' }, 'Opened with a dashboard link: the plants only. The rest of the app opens on its ',
         'computer, or after signing in on a network it allows.'));
     renderAway().catch(() => {});
+    renderSimpleFirmware();
+    loadNewBuild().catch(() => {});
     return;
   }
   document.getElementById('simple-more').replaceChildren(
@@ -549,6 +554,8 @@ function renderSimpleMore() {
       row('Weekly summary', 'To read or print', h('a', { class: 'btn btn-sm btn-outline-secondary', href: '#summary' }, 'Open'))),
     h('h2', { class: 'simple-h' }, 'Going away'),
     h('div', { id: 'simple-away' }),
+    h('h2', { class: 'simple-h', id: 'simple-firmware' }, 'Firmware'),
+    h('div', { id: 'simple-firmware-body' }),
     h('h2', { class: 'simple-h' }, 'Notifications'),
     h('ul', { class: 'simple-list' },
       row('Alerts pop up on this device', notifications ? 'On, in this browser' : 'Off',
@@ -566,4 +573,15 @@ function renderSimpleMore() {
       signOut.classList.contains('d-none') ? null : row('Signed in from another network', 'This device stays signed in until you sign it out',
         h('button', { class: 'btn btn-sm btn-outline-secondary', type: 'button', onclick: () => signOut.click() }, 'Sign out'))));
   renderAway().catch(() => {});
+  renderSimpleFirmware();
+  loadNewBuild().catch(() => {});
 }
+
+// Settings -> Firmware: the boards not on the newest firmware and Update, or the update running
+// (each board's progress, Cancel); drawn again at each update event and each new build
+function renderSimpleFirmware() {
+  const body = document.getElementById('simple-firmware-body');
+  if (body) body.replaceChildren(firmwareSection());
+}
+
+document.addEventListener('hacoap-firmware', renderSimpleFirmware);

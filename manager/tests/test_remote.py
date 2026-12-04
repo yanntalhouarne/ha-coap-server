@@ -579,3 +579,43 @@ async def test_a_home_assistant_link_reads_the_plants_tanks_and_care(services):
             assert (await ha.request(method, path, headers=header, json={"what": "x"})).status_code == 403, path
     timeline = services.db.activity("1a2b3c4d")
     assert {(a["kind"], a["actor"]) for a in timeline if a["kind"] in ("care", "tank")} ==         {("care", "the link “Home Assistant”"), ("tank", "the link “Home Assistant”")}
+
+
+async def test_a_dashboard_link_updates_the_boards_behind_to_the_fleets_firmware_only(services):
+    await allow_home_network(services)
+    services.db.upsert_device("1a2b3c4d", name="ha-coap-1a2b3c4d", address="fd11::1", image_hash="a" * 64, image_version="1.0.0")
+    services.db.add_image("c" * 64, "1.1.345", "app_update.bin", 1000, "", git_commit="5d1f2aa")
+    build = services.db.add_build("Production", "battery", {})
+    services.db.update_build(build, result="done", image_hash="c" * 64, finished=time.time())
+    started = []
+
+    def start(image_hash, targets, stop_on_failure=True, staged=False, console=None, ignore_battery=False, permanent=False):
+        started.append((image_hash, targets, stop_on_failure, staged, ignore_battery, permanent))
+
+        class Job:
+            def as_dict(self):
+                return {"id": "job1"}
+        return Job()
+
+    services.updates.start = start
+    full = (await make_link(services))["link"]["key"]
+    async with client_for(services) as local:
+        view_only = (await local.post("/api/remote-access/links", json={"name": "tablet", "view_only": True},
+                                      headers=CHANGE)).json()["link"]["key"]
+    async with client_for(services, "192.168.50.30", SERVER) as dashboard:
+        # A view-only link only looks
+        refused = await dashboard.post("/api/firmware/update-all", headers={remote.KEY_HEADER: view_only, **CHANGE}, json={})
+        assert refused.status_code == 403 and started == []
+        header = {remote.KEY_HEADER: full, **CHANGE}
+        # Not another image, nor other options: only the fleet's, with the defaults
+        assert (await dashboard.post("/api/updates", headers=header, json={})).status_code == 403
+        stale = await dashboard.post("/api/firmware/update-all", headers=header, json={"image_hash": "e" * 64})
+        assert stale.status_code == 409 and "1.1.345" in stale.json()["detail"]
+        done = await dashboard.post("/api/firmware/update-all", headers=header, json={"image_hash": "c" * 64, "permanent": True})
+        assert done.status_code == 200, done.text
+        assert started == [("c" * 64, [{"device_id": "1a2b3c4d"}], True, False, False, False)]
+        assert (await dashboard.post("/api/updates/job1/cancel", headers=header)).status_code in (200, 404)  # may cancel it
+    services.db.upsert_device("1a2b3c4d", image_hash="c" * 64, image_version="1.1.345")
+    async with client_for(services, "192.168.50.30", SERVER) as dashboard:
+        nothing = await dashboard.post("/api/firmware/update-all", headers={remote.KEY_HEADER: full, **CHANGE}, json={})
+        assert nothing.status_code == 400 and "already" in nothing.json()["detail"]
