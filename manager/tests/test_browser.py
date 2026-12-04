@@ -155,19 +155,23 @@ def test_tree_view(page):
     assert "basil" in dom and " dB<" in dom                                    # a card with its signal
 
 
-def test_updates_tab(page):
-    dom = page("updates")
-    assert "browser test image" in dom          # the image choice
+def test_firmware_page(page):
+    dom = page("firmware")
+    assert 'class="fw-group"' in dom and "1 board" in dom and ">basil<" in dom   # what the boards run
+    assert "browser test image" in dom                                         # Update boards: the image choice
+    assert re.search(r'<button[^>]*class="active"[^>]*data-part="update"|data-part="update"[^>]*class="active"', dom)
+    dom = page("firmware/history")
     assert "Updated and confirmed" in dom       # the history
 
 
-def test_images_tab(page):
-    dom = page("images")
+def test_old_firmware_routes(page):
+    dom = page("images")                        # the old Images tab: Firmware -> Images
     assert "v1.1.0" in dom and "unsigned" in dom   # who signed it
+    assert re.search(r'<a href="#firmware" data-tab="firmware" class="link-hide active"', dom)
 
 
 def test_builds_tab(page):
-    dom = page("builds")
+    dom = page("firmware/build")
     assert "Production" in dom and "Sensor sampling period" in dom
     assert 'id="build-sign-with"' in dom and "the development key" in dom  # what to sign with
     assert "Set up this computer" in dom

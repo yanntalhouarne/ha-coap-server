@@ -7,7 +7,8 @@ import { boardCard, net, redrawNetwork } from './network.js';
 import { renderStatusDevices } from './live.js';
 import { renderConsoleBoards } from './console.js';
 import { openFleetSettings } from './board.js';
-import { renderUpdateDevices, statusClass } from './updates.js';
+import { statusClass } from './updates.js';
+import { onDevicesChanged } from './firmware.js';
 import { daysText } from './dashboard.js';
 import { loadNewBuild } from './newbuild.js';
 import { loadRoundTrips, loadSignalHistory, signalSpark } from './netplus.js';
@@ -279,8 +280,8 @@ for (const th of document.querySelectorAll('#devices-table th[data-sort]')) {
 }
 
 export function renderDevices() {
-  // The Updates tab lists the same boards, ticked there too
-  if (!document.getElementById('tab-updates').classList.contains('d-none')) renderUpdateDevices();
+  // The Firmware page lists the same boards, ticked there too, and what each runs
+  onDevicesChanged();
   const body = document.querySelector('#devices-table tbody');
   const visible = sortDevices(visibleDevices());
   const mode = ['cards', 'health'].includes(deviceView.mode) ? deviceView.mode : 'table';
@@ -420,7 +421,7 @@ export function deviceRow(device) {
   const firmware = h('td', { class: changedFrom(`row:${id}:image`, device.image_hash || null) !== null ? 'flip' : null },
     h('span', { class: 'mono', title: 'Git commit of the firmware' }, device.fw_version || '–'),
     status ? h('span', { class: `badge text-bg-${imageStatusClass[status]} ms-2`,
-      title: 'Compared with the release image (Images tab)' }, status) : null,
+      title: 'Compared with the release image (Firmware → Images)' }, status) : null,
     bootKeyBadge(device),
     updateBadge(id),
     device.image_version ? h('div', { class: 'small text-body-secondary', title: `Image ${device.image_hash}` },
@@ -691,8 +692,8 @@ document.getElementById('add-device').addEventListener('submit', (event) => {
 
 document.getElementById('update-selected').addEventListener('click', () => {
   document.getElementById('transport-udp').checked = true;
-  history.replaceState(null, '', '#updates');
-  showTab('updates');
+  history.replaceState(null, '', '#firmware/update');
+  showTab('firmware/update');
 });
 
 // ------------------------------------------------------------------ actions for the ticked devices

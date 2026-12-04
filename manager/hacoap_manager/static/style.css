@@ -868,6 +868,16 @@ body.map-big-open { overflow: hidden; }
 tr.device-row { cursor: pointer; }
 .device-panel { --bs-offcanvas-width: min(26rem, 100vw); background: var(--t-bg); color: var(--t-text); border-left: 1px solid var(--t-border-subtle); }
 .device-panel .offcanvas-header { border-bottom: 1px solid var(--t-border-subtle); }
+/* The Firmware page: what the boards run, one line per image; its parts */
+.fw-groups { display: flex; flex-direction: column; gap: .45rem; }
+.fw-group { display: grid; grid-template-columns: minmax(8.5rem, max-content) minmax(0, 1fr); gap: .15rem 1rem; align-items: baseline; }
+.fw-version { font-weight: 600; white-space: nowrap; }
+.fw-version .badge { font-weight: 500; margin-left: .4rem; }
+.fw-boards { color: var(--t-text-secondary); font-size: .9rem; }
+.fw-boards a { color: inherit; }
+.fw-boards a:hover { color: var(--t-brand); }
+.fw-parts { display: inline-flex; flex-wrap: wrap; }
+@media (max-width: 575.98px) { .fw-group { grid-template-columns: minmax(0, 1fr); } }
 /* The dashboard's cards with nothing to report, named in one line */
 .all-good { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; padding: .55rem .85rem; border-radius: .5rem;
   color: var(--t-text-muted); border: 1px solid color-mix(in srgb, var(--t-green) 35%, transparent);

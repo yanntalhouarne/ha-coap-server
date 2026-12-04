@@ -64,7 +64,7 @@ export async function loadDashboard() {
     tile('needs water', c.needs_water, c.needs_water ? 'warn' : 'ok', 'Plants whose soil is under their watering target',
       'droplet', d.trends.needs_water),
     tile('behind the release', d.release ? c.outdated : '–', c.outdated ? 'warn' : 'ok',
-      d.release ? 'Devices not running the release image' : 'No release image yet: mark one on the Images tab', 'circle-arrow-up'),
+      d.release ? 'Devices not running the release image' : 'No release image yet: mark one under Firmware → Images', 'circle-arrow-up'),
     tile('firmware unknown', c.unknown, c.unknown ? 'muted' : 'ok', 'Devices whose running image was never read', 'circle-help'),
     tile('low battery', c.low_battery, c.low_battery ? 'bad' : 'ok', 'Under 20 %, or less than a month left at the current rate',
       'battery-low', d.trends.low_battery),
@@ -78,7 +78,7 @@ export async function loadDashboard() {
   if (d.release) {
     firmware.push(h('p', {}, 'Release: ', h('b', {}, `v${d.release.version}`), ` · ${shortHash(d.release.hash)} · ${d.release.notes || d.release.filename}`));
   } else {
-    firmware.push(h('p', { class: 'text-body-secondary' }, 'No release image: on the Images tab, mark the image your fleet should run as the release.'));
+    firmware.push(h('p', { class: 'text-body-secondary' }, 'No release image: under Firmware → Images, mark the image your fleet should run as the release.'));
   }
   const actions = h('div', { class: 'd-flex flex-wrap gap-2 mb-3' });
   if (d.release && d.outdated.length) {
@@ -415,7 +415,7 @@ export async function renderGuide(d) {
     [doctorOk, 'Check the connection', 'each step from this computer to the boards', () => runDoctor()],
     [d.counts.devices > 0, 'Find your boards', 'Devices tab', runOnTab('devices', 'discover')],
     [!!d.network_read, 'Read the network', 'needs the border router\'s address', runOnTab('network', 'network-refresh')],
-    [!!d.release, 'Mark the release', 'the image your fleet should run (Images tab)', () => { location.hash = '#images'; }],
+    [!!d.release, 'Mark the release', 'the image your fleet should run (Firmware → Images)', () => { location.hash = '#firmware/images'; }],
     [anyPhoto, 'Add a plant photo', 'on a device\'s page', () => { location.hash = '#devices'; }],
     [autostart.enabled, 'Start with this computer', 'so history builds up (Settings)', () => { location.hash = '#settings/data'; }],
   ];

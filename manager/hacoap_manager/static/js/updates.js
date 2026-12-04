@@ -1,4 +1,5 @@
-// The Updates tab: starting updates, their progress and history, and who signed an image.
+// Firmware → Update boards: starting updates, their progress (at the top of the Firmware page) and
+// history, and who signed an image.
 
 import { ago, api, busy, h, notify, onUsb, pct, powerIcon, powerText, shortHash, state, svg, when } from './core.js';
 import { deviceName, loadDevices, renderDevices } from './devices.js';
@@ -12,7 +13,9 @@ export async function renderUpdateForm() {
   select.replaceChildren(...(state.images.length ? state.images.map((image) =>
     h('option', { value: image.hash }, `${image.release ? '★ ' : ''}v${image.version} · ${shortHash(image.hash)} · ${image.notes || image.filename}`))
     : [h('option', { value: '' }, 'No images in the library')]));
+  const release = state.images.find((image) => image.release);
   if (state.pendingImage) { select.value = state.pendingImage; state.pendingImage = null; } else if (previous) select.value = previous;
+  else if (release) select.value = release.hash;  // at first, the image the fleet should run
   renderUpdateChecks();
   renderUpdateDevices();
   if (!document.getElementById('serial-port').options.length) loadPorts();
@@ -108,7 +111,7 @@ document.getElementById('update-form').addEventListener('submit', (event) => {
     targets = [...state.selected].map((id) => ({ device_id: id, transport: 'udp' }));
   }
   const imageHash = document.getElementById('update-image').value;
-  if (!imageHash) return notify('Add an image on the Images tab first', 'warning');
+  if (!imageHash) return notify('Add an image first (Firmware → Images)', 'warning');
   const image = state.images.find((i) => i.hash === imageHash);
   const refused = !!image && REFUSED_SIGNERS.includes(image.signer);
   if (refused && !confirm(`${image.detail}.\n\nSend it anyway? Only for the simulator, or a board with a development bootloader.`)) return;
@@ -142,13 +145,13 @@ export const statusClass = {
   failed: 'danger', skipped: 'warning', cancelled: 'warning', done: 'success', paused: 'warning',
 };
 
-// Opens the Updates tab with an image and devices chosen.
+// Opens Firmware → Update boards with an image and devices chosen.
 export function prepareUpdate(imageHash, deviceIds, staged) {
   state.selected = new Set(deviceIds);
   state.pendingImage = imageHash;
   document.getElementById('transport-udp').checked = true;
   document.getElementById('staged').checked = !!staged;
-  location.hash = '#updates';
+  location.hash = '#firmware/update';
 }
 
 document.getElementById('whats-new').addEventListener('click', async () => {
@@ -345,6 +348,7 @@ function retryButton(job) {
 export function renderJobs() {
   const container = document.getElementById('jobs');
   const jobs = [...state.jobs.values()].sort((a, b) => b.created - a.created);
+  document.getElementById('jobs-box').classList.toggle('d-none', !jobs.length);
   if (!jobs.length) return;
   const cards = jobs.map((job) => {
     const head = `${job.state}|${job.cancelling ? 1 : 0}`;

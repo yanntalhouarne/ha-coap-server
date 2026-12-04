@@ -1,8 +1,7 @@
 // The tabs, and which page the address shows.
 
 import { loadAutostart, loadBackups, loadHomeAssistant, loadRemoteAccess, loadSettings, loadStorage, renderSimulatedCount, showSettingsPage } from './settings.js';
-import { loadBuilds, loadImages } from './images.js';
-import { loadBuildsTab } from './builds.js';
+import { OLD_FIRMWARE_ROUTES, loadFirmware } from './firmware.js';
 import { loadCoapTab } from './coap.js';
 import { loadBorderRouter } from './borderrouter.js';
 import { loadConsole } from './console.js';
@@ -11,7 +10,6 @@ import { loadWeather } from './weather.js';
 import { loadDashboard } from './dashboard.js';
 import { loadDevicePage } from './device.js';
 import { loadGraph } from './graphs.js';
-import { loadHistory, renderUpdateForm } from './updates.js';
 import { loadNetwork, net } from './network.js';
 import { loadSummary, loadWall, stopWall, wall } from './pages.js';
 import { setNetworkView } from './floorplan.js';
@@ -22,9 +20,10 @@ import { loadNewBuild } from './newbuild.js';
 
 // ------------------------------------------------------------------ tabs
 
-// The first ten have the keys 1 to 9, then 0 (themes.js); the border router has no key
-export const TABS = ['dashboard', 'devices', 'network', 'charts', 'updates', 'images', 'builds', 'console', 'coap', 'settings',
-  'border-router'];
+// The pages with a tab, and their keys (themes.js): 1 to 8 in this order, Settings 0
+export const TABS = ['dashboard', 'devices', 'network', 'charts', 'firmware', 'console', 'coap', 'border-router', 'settings'];
+export const tabKey = (tab) => (tab === 'settings' ? '0' : String(TABS.indexOf(tab) + 1));
+export const keyTab = (key) => (key === '0' ? 'settings' : key === '9' ? null : TABS[Number(key) - 1] || null);
 export const PAGES = ['wall', 'summary'];  // pages without a tab
 
 // Device pages opened from the wall display get a button back to it, until another tab is shown
@@ -40,6 +39,10 @@ export function showTab(route) {
   if (!linkMode() && route === 'more') {  // the plants' settings: Settings -> General in the full app
     history.replaceState(null, '', '#settings/general');
     route = 'settings/general';
+  }
+  if (OLD_FIRMWARE_ROUTES[route.split('/')[0]]) {  // #updates, #images, #builds: parts of the Firmware page now
+    route = OLD_FIRMWARE_ROUTES[route.split('/')[0]];
+    history.replaceState(null, '', `#${route}`);
   }
   const [name, ...rest] = route.split('/');
   if (SIMPLE_ROUTES.includes(name)) setMode('simple');
@@ -67,9 +70,7 @@ export function showTab(route) {
   if (tab === 'coap') loadCoapTab().catch(() => {});
   if (tab === 'border-router') loadBorderRouter().catch(() => {});
   if (tab === 'console') loadConsole(rest.length ? decodeURIComponent(rest.join('/')) : null).catch(() => {});
-  if (tab === 'updates') { renderUpdateForm(); loadHistory(); }
-  if (name === 'images') { loadImages(); loadBuilds(); }
-  if (name === 'builds') loadBuildsTab();
+  if (tab === 'firmware') loadFirmware(rest[0]);
   if (tab === 'network') {
     loadNetwork().then(() => setNetworkView(['mesh', 'tree', 'floorplan'].includes(rest[0]) ? rest[0] : net.view || 'mesh'), () => {});
   }
@@ -80,7 +81,7 @@ export function showTab(route) {
 function bottomTab(tab) {
   if (['plants', 'plant'].includes(tab)) return 'plants';
   if (linkMode()) return tab;
-  if (['dashboard', 'devices', 'device', 'charts'].includes(tab)) return 'dashboard';
+  if (['dashboard', 'devices', 'device', 'charts', 'firmware'].includes(tab)) return 'dashboard';
   if (['network', 'border-router'].includes(tab)) return 'network';
   return tab;
 }

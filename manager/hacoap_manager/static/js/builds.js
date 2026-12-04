@@ -1,4 +1,4 @@
-// The Builds tab: profiles, checks, builds, setting up this computer, flashing over SWD.
+// Firmware → Build: profiles, checks, builds, setting up this computer, flashing over SWD.
 
 import { REFUSED_SIGNERS } from './updates.js';
 import { ago, api, busy, h, notify, shortHash, state, when } from './core.js';

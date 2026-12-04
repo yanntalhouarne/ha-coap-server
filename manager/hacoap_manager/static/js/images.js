@@ -1,4 +1,4 @@
-// The Images tab: the image library and the builds on this computer.
+// Firmware → Images: the image library and the builds on this computer.
 
 import { api, busy, h, notify, shortHash, state, when } from './core.js';
 import { builds } from './builds.js';

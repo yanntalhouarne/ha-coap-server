@@ -129,20 +129,17 @@
     <div class="side-group link-hide">Fleet</div>
     <a href="#dashboard" data-tab="dashboard" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-layout-dashboard"/></svg><span>Dashboard</span><kbd>1</kbd></a>
     <a href="#devices" data-tab="devices" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg><span>Devices</span><kbd>2</kbd></a>
+    <a href="#firmware" data-tab="firmware" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg><span>Firmware</span><kbd>5</kbd></a>
     <div class="side-group link-only">More</div>
     <a href="#charts" data-tab="charts"><svg class="icon" aria-hidden="true"><use href="#i-spline"/></svg><span>Charts</span><kbd>4</kbd></a>
     <a href="/grafana/" target="_blank" rel="noopener" class="d-none link-hide" id="grafana-tab"
        title="Grafana: the fleet over months, from Prometheus (a new tab)"><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg><span>Grafana</span></a>
     <div class="side-group link-hide">Network</div>
     <a href="#network" data-tab="network"><svg class="icon" aria-hidden="true"><use href="#i-network"/></svg><span>Map</span><kbd>3</kbd></a>
-    <a href="#border-router" data-tab="border-router" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-router"/></svg><span>Border router</span></a>
-    <div class="side-group link-hide">Firmware</div>
-    <a href="#updates" data-tab="updates" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg><span>Updates</span><kbd>5</kbd></a>
-    <a href="#images" data-tab="images" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-package"/></svg><span>Images</span><kbd>6</kbd></a>
-    <a href="#builds" data-tab="builds" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-hammer"/></svg><span>Builds</span><kbd>7</kbd></a>
+    <a href="#border-router" data-tab="border-router" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-router"/></svg><span>Border router</span><kbd>8</kbd></a>
     <div class="side-group link-hide">Tools</div>
-    <a href="#console" data-tab="console" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg><span>Console</span><kbd>8</kbd></a>
-    <a href="#coap" data-tab="coap" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-radio-tower"/></svg><span>CoAP</span><kbd>9</kbd></a>
+    <a href="#console" data-tab="console" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg><span>Console</span><kbd>6</kbd></a>
+    <a href="#coap" data-tab="coap" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-radio-tower"/></svg><span>CoAP</span><kbd>7</kbd></a>
     <div class="side-group"></div>
     <a href="#settings" data-tab="settings" class="link-hide"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span><kbd>0</kbd></a>
     <a href="#more" data-tab="more" class="link-only"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></a>
@@ -626,230 +623,253 @@
     </div>
   </section>
 
-  <!-- Updates -->
-  <section id="tab-updates" class="tab d-none">
+  <!-- Firmware (js/firmware.js): what the boards run, the newest firmware not on them all yet, the updates
+       running; then its parts (#firmware/<part>): updating boards, building, the image library, the history -->
+  <section id="tab-firmware" class="tab d-none">
     <div class="card mb-4">
-      <div class="card-header">New update</div>
+      <div class="card-header">On the boards</div>
       <div class="card-body">
-        <form id="update-form" class="row g-3">
-          <div class="col-md-6">
-            <label class="form-label" for="update-image">Image</label>
-            <select class="form-select" id="update-image" required></select>
-            <div class="form-text" id="update-image-signer"></div>
-            <div class="form-text">Add images on the Images tab.</div>
-          </div>
-          <div class="col-md-6">
-            <label class="form-label">Devices</label>
-            <div class="form-check">
-              <input class="form-check-input" type="radio" name="update-transport" id="transport-udp" value="udp" checked>
-              <label class="form-check-label" for="transport-udp">Over the air, to the boards ticked here</label>
-            </div>
-            <div class="ms-4 mb-2">
-              <div class="d-flex gap-2 small mb-1">
-                <button class="btn btn-link btn-sm p-0" type="button" id="update-pick-all">all</button>
-                <button class="btn btn-link btn-sm p-0" type="button" id="update-pick-none">none</button>
-                <button class="btn btn-link btn-sm p-0" type="button" id="update-pick-behind" title="The boards that don't run the chosen image">not on this image</button>
-              </div>
-              <div class="update-devices" id="update-devices"></div>
-            </div>
-            <div class="form-check">
-              <input class="form-check-input" type="radio" name="update-transport" id="transport-serial" value="serial">
-              <label class="form-check-label" for="transport-serial">One board on USB:</label>
-            </div>
-            <div class="d-flex gap-2 ms-4">
-              <select class="form-select form-select-sm" id="serial-port"></select>
-              <button class="btn btn-sm btn-outline-secondary" type="button" id="refresh-ports">Refresh</button>
-            </div>
-          </div>
-          <div class="col-12 d-flex flex-wrap align-items-center gap-3">
-            <div class="form-check">
-              <input class="form-check-input" type="checkbox" id="stop-on-failure" checked>
-              <label class="form-check-label" for="stop-on-failure">Stop at the first failure</label>
-            </div>
-            <div class="form-check">
-              <input class="form-check-input" type="checkbox" id="staged">
-              <label class="form-check-label" for="staged">Update one device first, then wait for me</label>
-            </div>
-            <div class="form-check">
-              <input class="form-check-input" type="checkbox" id="ignore-battery">
-              <label class="form-check-label" for="ignore-battery" id="ignore-battery-label">Update low batteries too</label>
-            </div>
-            <div class="form-check" title="For boards whose firmware can't start right after a restart while its watchdog runs: their first start fails, the watchdog resets them, and they start cleanly then. A test would be reverted at that reset; a permanent image stays. There's no going back to the old image if the new one never starts.">
-              <input class="form-check-input" type="checkbox" id="permanent-update">
-              <label class="form-check-label" for="permanent-update">Permanent: no going back</label>
-            </div>
-            <div class="ms-auto d-flex flex-wrap align-items-center justify-content-end gap-2">
-              <button class="btn btn-outline-secondary" type="button" id="whats-new">What's new?</button>
-              <span class="small update-summary" id="update-summary"></span>
-              <button class="btn btn-success" type="submit" id="start-update">Start update</button>
-            </div>
-          </div>
-          <div class="col-12 small text-warning d-none" id="update-low-batteries"></div>
-          <div class="col-12 form-text">Each device gets the image, boots it as a test, and keeps it only once it
-            comes back running it. If it doesn't, MCUboot puts the previous firmware back. Devices are updated one at a time.</div>
-        </form>
+        <div id="fw-running"></div>
+        <div class="new-build d-none mt-3 mb-0" id="fw-new-build" role="status"></div>
       </div>
     </div>
-    <h5>Update jobs</h5>
-    <div id="jobs"><p class="text-body-secondary">No updates since the app started.</p></div>
-    <h5 class="mt-4">History</h5>
-    <div class="table-responsive">
-      <table class="table table-sm" id="history-table">
-        <thead><tr><th>Finished</th><th>Device</th><th>Via</th><th>Image</th><th>Result</th><th>Message</th></tr></thead>
-        <tbody></tbody>
-      </table>
+    <div class="d-none mb-4" id="jobs-box">
+      <h5>Update jobs</h5>
+      <div id="jobs"></div>
     </div>
-  </section>
+    <div class="map-seg fw-parts mb-3" role="tablist" aria-label="Firmware" id="fw-parts">
+      <button type="button" role="tab" data-part="update" aria-controls="fw-part-update"><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>Update boards</button>
+      <button type="button" role="tab" data-part="build" aria-controls="fw-part-build"><svg class="icon" aria-hidden="true"><use href="#i-hammer"/></svg>Build</button>
+      <button type="button" role="tab" data-part="images" aria-controls="fw-part-images"><svg class="icon" aria-hidden="true"><use href="#i-package"/></svg>Images</button>
+      <button type="button" role="tab" data-part="history" aria-controls="fw-part-history"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg>History</button>
+    </div>
 
-  <!-- Images -->
-  <section id="tab-images" class="tab d-none">
-    <div class="row g-4">
-      <div class="col-lg-5">
-        <div class="card mb-4">
-          <div class="card-header">Add an image</div>
-          <div class="card-body">
-            <input class="form-control mb-2" type="file" id="image-file" accept=".bin">
-            <input class="form-control mb-2" id="image-notes" placeholder="Notes (optional)">
-            <button class="btn btn-primary" id="upload-image">Add to library</button>
-            <div class="form-text">Use <code>app_update.bin</code> from a build
-              (<code>application/build/zephyr/</code>), signed with your key.</div>
-          </div>
-        </div>
-        <div class="card">
-          <div class="card-header">Builds on this computer</div>
-          <div class="card-body" id="builds"></div>
-        </div>
-      </div>
-      <div class="col-lg-7">
-        <h5>Library</h5>
-        <p class="small text-body-secondary">The <b>release</b> is the image your fleet should run: the dashboard
-          shows which devices are behind it, and can update them.</p>
-        <div class="table-responsive">
-          <table class="table table-sm align-middle" id="images-table">
-            <thead><tr><th>Version</th><th>Hash</th><th>Commit</th><th>Signed</th><th>Size</th><th>Added</th><th>Notes</th><th></th></tr></thead>
-            <tbody></tbody>
-          </table>
+    <!-- Update boards: an image to chosen boards -->
+    <div class="fw-part" data-part="update" id="fw-part-update" role="tabpanel">
+      <div class="card mb-4">
+        <div class="card-header">New update</div>
+        <div class="card-body">
+          <form id="update-form" class="row g-3">
+            <div class="col-md-6">
+              <label class="form-label" for="update-image">Image</label>
+              <select class="form-select" id="update-image" required></select>
+              <div class="form-text" id="update-image-signer"></div>
+              <div class="form-text">Add an image under <a href="#firmware/images">Images</a>, or build one under <a href="#firmware/build">Build</a>.</div>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Devices</label>
+              <div class="form-check">
+                <input class="form-check-input" type="radio" name="update-transport" id="transport-udp" value="udp" checked>
+                <label class="form-check-label" for="transport-udp">Over the air, to the boards ticked here</label>
+              </div>
+              <div class="ms-4 mb-2">
+                <div class="d-flex gap-2 small mb-1">
+                  <button class="btn btn-link btn-sm p-0" type="button" id="update-pick-all">all</button>
+                  <button class="btn btn-link btn-sm p-0" type="button" id="update-pick-none">none</button>
+                  <button class="btn btn-link btn-sm p-0" type="button" id="update-pick-behind" title="The boards that don't run the chosen image">not on this image</button>
+                </div>
+                <div class="update-devices" id="update-devices"></div>
+              </div>
+              <div class="form-check">
+                <input class="form-check-input" type="radio" name="update-transport" id="transport-serial" value="serial">
+                <label class="form-check-label" for="transport-serial">One board on USB:</label>
+              </div>
+              <div class="d-flex gap-2 ms-4">
+                <select class="form-select form-select-sm" id="serial-port"></select>
+                <button class="btn btn-sm btn-outline-secondary" type="button" id="refresh-ports">Refresh</button>
+              </div>
+            </div>
+            <div class="col-12 d-flex flex-wrap align-items-center gap-3">
+              <div class="form-check">
+                <input class="form-check-input" type="checkbox" id="stop-on-failure" checked>
+                <label class="form-check-label" for="stop-on-failure">Stop at the first failure</label>
+              </div>
+              <div class="form-check">
+                <input class="form-check-input" type="checkbox" id="staged">
+                <label class="form-check-label" for="staged">Update one device first, then wait for me</label>
+              </div>
+              <div class="form-check">
+                <input class="form-check-input" type="checkbox" id="ignore-battery">
+                <label class="form-check-label" for="ignore-battery" id="ignore-battery-label">Update low batteries too</label>
+              </div>
+              <div class="form-check" title="For boards whose firmware can't start right after a restart while its watchdog runs: their first start fails, the watchdog resets them, and they start cleanly then. A test would be reverted at that reset; a permanent image stays. There's no going back to the old image if the new one never starts.">
+                <input class="form-check-input" type="checkbox" id="permanent-update">
+                <label class="form-check-label" for="permanent-update">Permanent: no going back</label>
+              </div>
+              <div class="ms-auto d-flex flex-wrap align-items-center justify-content-end gap-2">
+                <button class="btn btn-outline-secondary" type="button" id="whats-new">What's new?</button>
+                <span class="small update-summary" id="update-summary"></span>
+                <button class="btn btn-success" type="submit" id="start-update">Start update</button>
+              </div>
+            </div>
+            <div class="col-12 small text-warning d-none" id="update-low-batteries"></div>
+            <div class="col-12 form-text">Each device gets the image, boots it as a test, and keeps it only once it
+              comes back running it. If it doesn't, MCUboot puts the previous firmware back. Devices are updated one after the other.</div>
+          </form>
         </div>
       </div>
     </div>
-  </section>
 
-  <!-- Builds -->
-  <section id="tab-builds" class="tab d-none">
-    <div class="row g-4">
-      <div class="col-xl-7">
-        <div class="card">
-          <div class="card-header d-flex flex-wrap align-items-center gap-2">
-            <span>Build profile</span>
-            <select class="form-select form-select-sm w-auto" id="profile-select"></select>
-            <button class="btn btn-sm btn-outline-secondary" id="profile-new">New…</button>
-            <button class="btn btn-sm btn-outline-secondary" id="profile-copy">Copy…</button>
-            <button class="btn btn-sm btn-outline-danger" id="profile-delete">Delete</button>
-          </div>
-          <div class="card-body">
-            <form id="profile-form">
-              <div class="row g-3 mb-3">
-                <div class="col-sm-5">
-                  <label class="form-label" for="profile-variant">Variant</label>
-                  <select class="form-select" id="profile-variant"></select>
-                </div>
-                <div class="col-sm-7">
-                  <label class="form-label" for="profile-notes">Notes</label>
-                  <input class="form-control" id="profile-notes" placeholder="What this profile is for">
-                </div>
-              </div>
-              <p class="form-text">Leave a setting empty to keep the firmware's default (shown in grey). Only the
-                settings you change are saved in the profile. The PSKd and the signing key stay in
-                <code>application/local.conf</code> and <code>application/keys/</code>.</p>
-              <div id="profile-settings"></div>
-              <div class="d-flex align-items-center gap-3 mt-3">
-                <button class="btn btn-primary" type="submit">Save profile</button>
-                <span class="small text-body-secondary" id="profile-changes"></span>
-              </div>
-            </form>
-          </div>
-        </div>
-      </div>
-      <div class="col-xl-5">
-        <div class="card mb-4">
-          <div class="card-header">Set up this computer</div>
-          <div class="card-body">
-            <ul class="list-unstyled small mb-2" id="build-checks"></ul>
-            <div class="d-flex align-items-center gap-2 mb-2">
-              <span id="setup-status" class="small"></span>
-              <button class="btn btn-sm btn-outline-danger d-none ms-auto" id="setup-cancel">Cancel</button>
+    <!-- Build: profiles, this computer's setup, flashing over SWD, building -->
+    <div class="fw-part d-none" data-part="build" id="fw-part-build" role="tabpanel">
+      <div class="row g-4">
+        <div class="col-xl-7">
+          <div class="card">
+            <div class="card-header d-flex flex-wrap align-items-center gap-2">
+              <span>Build profile</span>
+              <select class="form-select form-select-sm w-auto" id="profile-select"></select>
+              <button class="btn btn-sm btn-outline-secondary" id="profile-new">New…</button>
+              <button class="btn btn-sm btn-outline-secondary" id="profile-copy">Copy…</button>
+              <button class="btn btn-sm btn-outline-danger" id="profile-delete">Delete</button>
             </div>
-            <pre class="build-log d-none" id="setup-log"></pre>
-            <div class="form-text">Everything a new computer needs to build: the nRF Connect toolchain and SDK
-              (scripts/setup, about 1 GB, 5 to 15 minutes), your signing key, and your PSKd. The last two lines are
-              only for flashing new boards over SWD.</div>
-          </div>
-        </div>
-        <div class="card mb-4">
-          <div class="card-header">Flash a board over SWD</div>
-          <div class="card-body">
-            <p class="form-text mt-0">For a new board, or one that no longer boots: writes MCUboot and the application
-              with a J-Link (on the Tag-Connect pads). After that, update it over USB or the air.</p>
-            <p class="small text-body-secondary mb-0 d-none" id="swd-missing"></p>
-            <div class="d-none" id="swd-form">
-              <div class="row g-2 mb-1">
-                <div class="col-sm-6">
-                  <label class="form-label small mb-1" for="swd-build">Build</label>
-                  <select class="form-select form-select-sm" id="swd-build"></select>
-                </div>
-                <div class="col-sm-6">
-                  <label class="form-label small mb-1" for="swd-probe">J-Link</label>
-                  <div class="d-flex gap-2">
-                    <select class="form-select form-select-sm" id="swd-probe"></select>
-                    <button class="btn btn-sm btn-outline-secondary" id="swd-probes-find" type="button">Find</button>
+            <div class="card-body">
+              <form id="profile-form">
+                <div class="row g-3 mb-3">
+                  <div class="col-sm-5">
+                    <label class="form-label" for="profile-variant">Variant</label>
+                    <select class="form-select" id="profile-variant"></select>
+                  </div>
+                  <div class="col-sm-7">
+                    <label class="form-label" for="profile-notes">Notes</label>
+                    <input class="form-control" id="profile-notes" placeholder="What this profile is for">
                   </div>
                 </div>
-              </div>
-              <div class="form-text mb-2" id="swd-signer"></div>
-              <div class="form-check small">
-                <input class="form-check-input" type="radio" name="swd-erase" id="swd-erase-keep" value="keep" checked>
-                <label class="form-check-label" for="swd-erase-keep"><b>Keep its network:</b> rewrite only the
-                  firmware (like <code>west flash</code>).</label>
-              </div>
-              <div class="form-check small mb-2">
-                <input class="form-check-input" type="radio" name="swd-erase" id="swd-erase-all" value="all">
-                <label class="form-check-label" for="swd-erase-all"><b>Erase everything:</b> a new board, or a full
-                  reset (like <code>west flash --erase</code>). It then has to join the network again. Also unlocks a
-                  board whose debug port is locked.</label>
-              </div>
-              <button class="btn btn-sm btn-primary" id="swd-flash" type="button">Flash</button>
-              <span class="small text-body-secondary ms-2">Progress shows under <b>Set up this computer</b>.</span>
+                <p class="form-text">Leave a setting empty to keep the firmware's default (shown in grey). Only the
+                  settings you change are saved in the profile. The PSKd and the signing key stay in
+                  <code>application/local.conf</code> and <code>application/keys/</code>.</p>
+                <div id="profile-settings"></div>
+                <div class="d-flex align-items-center gap-3 mt-3">
+                  <button class="btn btn-primary" type="submit">Save profile</button>
+                  <span class="small text-body-secondary" id="profile-changes"></span>
+                </div>
+              </form>
             </div>
           </div>
         </div>
-        <div class="card mb-4">
-          <div class="card-header">Build</div>
-          <div class="card-body">
-            <div class="d-flex align-items-center gap-2 mb-2">
-              <button class="btn btn-success" id="build-start">Build with this profile</button>
-              <button class="btn btn-outline-danger d-none" id="build-cancel">Cancel</button>
-              <label class="small text-body-secondary ms-2" for="build-sign-with">sign with</label>
-              <select class="form-select form-select-sm w-auto" id="build-sign-with">
-                <option value="yours" selected>your key</option>
-                <option value="development">the development key</option>
-              </select>
-              <span id="build-status" class="small"></span>
+        <div class="col-xl-5">
+          <div class="card mb-4">
+            <div class="card-header">Set up this computer</div>
+            <div class="card-body">
+              <ul class="list-unstyled small mb-2" id="build-checks"></ul>
+              <div class="d-flex align-items-center gap-2 mb-2">
+                <span id="setup-status" class="small"></span>
+                <button class="btn btn-sm btn-outline-danger d-none ms-auto" id="setup-cancel">Cancel</button>
+              </div>
+              <pre class="build-log d-none" id="setup-log"></pre>
+              <div class="form-text">Everything a new computer needs to build: the nRF Connect toolchain and SDK
+                (scripts/setup, about 1 GB, 5 to 15 minutes), your signing key, and your PSKd. The last two lines are
+                only for flashing new boards over SWD.</div>
             </div>
-            <div class="form-text mb-1" id="build-sign-hint"></div>
-            <div class="form-text mb-2">Runs <code>scripts/build</code>, like a terminal would (about 2 minutes), into
-              the variant's usual build folder, then adds the image to the library. A board takes an update signed
-              with the key its bootloader was made with: <b>your key</b> once its bootloader is yours, <b>the
-              development key</b> while it still has MCUboot's development bootloader.</div>
-            <pre class="build-log" id="build-log"></pre>
+          </div>
+          <div class="card mb-4">
+            <div class="card-header">Flash a board over SWD</div>
+            <div class="card-body">
+              <p class="form-text mt-0">For a new board, or one that no longer boots: writes MCUboot and the application
+                with a J-Link (on the Tag-Connect pads). After that, update it over USB or the air.</p>
+              <p class="small text-body-secondary mb-0 d-none" id="swd-missing"></p>
+              <div class="d-none" id="swd-form">
+                <div class="row g-2 mb-1">
+                  <div class="col-sm-6">
+                    <label class="form-label small mb-1" for="swd-build">Build</label>
+                    <select class="form-select form-select-sm" id="swd-build"></select>
+                  </div>
+                  <div class="col-sm-6">
+                    <label class="form-label small mb-1" for="swd-probe">J-Link</label>
+                    <div class="d-flex gap-2">
+                      <select class="form-select form-select-sm" id="swd-probe"></select>
+                      <button class="btn btn-sm btn-outline-secondary" id="swd-probes-find" type="button">Find</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="form-text mb-2" id="swd-signer"></div>
+                <div class="form-check small">
+                  <input class="form-check-input" type="radio" name="swd-erase" id="swd-erase-keep" value="keep" checked>
+                  <label class="form-check-label" for="swd-erase-keep"><b>Keep its network:</b> rewrite only the
+                    firmware (like <code>west flash</code>).</label>
+                </div>
+                <div class="form-check small mb-2">
+                  <input class="form-check-input" type="radio" name="swd-erase" id="swd-erase-all" value="all">
+                  <label class="form-check-label" for="swd-erase-all"><b>Erase everything:</b> a new board, or a full
+                    reset (like <code>west flash --erase</code>). It then has to join the network again. Also unlocks a
+                    board whose debug port is locked.</label>
+                </div>
+                <button class="btn btn-sm btn-primary" id="swd-flash" type="button">Flash</button>
+                <span class="small text-body-secondary ms-2">Progress shows under <b>Set up this computer</b>.</span>
+              </div>
+            </div>
+          </div>
+          <div class="card mb-4">
+            <div class="card-header">Build</div>
+            <div class="card-body">
+              <div class="d-flex align-items-center gap-2 mb-2">
+                <button class="btn btn-success" id="build-start">Build with this profile</button>
+                <button class="btn btn-outline-danger d-none" id="build-cancel">Cancel</button>
+                <label class="small text-body-secondary ms-2" for="build-sign-with">sign with</label>
+                <select class="form-select form-select-sm w-auto" id="build-sign-with">
+                  <option value="yours" selected>your key</option>
+                  <option value="development">the development key</option>
+                </select>
+                <span id="build-status" class="small"></span>
+              </div>
+              <div class="form-text mb-1" id="build-sign-hint"></div>
+              <div class="form-text mb-2">Runs <code>scripts/build</code>, like a terminal would (about 2 minutes), into
+                the variant's usual build folder, then adds the image to the library. A board takes an update signed
+                with the key its bootloader was made with: <b>your key</b> once its bootloader is yours, <b>the
+                development key</b> while it still has MCUboot's development bootloader.</div>
+              <pre class="build-log" id="build-log"></pre>
+            </div>
+          </div>
+          <h6>Recent builds</h6>
+          <div class="table-responsive">
+            <table class="table table-sm align-middle" id="builds-table">
+              <thead><tr><th>Started</th><th>Profile</th><th>Result</th><th>Key</th><th>Image</th><th></th></tr></thead>
+              <tbody></tbody>
+            </table>
           </div>
         </div>
-        <h6>Recent builds</h6>
-        <div class="table-responsive">
-          <table class="table table-sm align-middle" id="builds-table">
-            <thead><tr><th>Started</th><th>Profile</th><th>Result</th><th>Key</th><th>Image</th><th></th></tr></thead>
-            <tbody></tbody>
-          </table>
+      </div>
+    </div>
+
+    <!-- Images: the library, adding one, the builds on this computer -->
+    <div class="fw-part d-none" data-part="images" id="fw-part-images" role="tabpanel">
+      <div class="row g-4">
+        <div class="col-lg-5">
+          <div class="card mb-4">
+            <div class="card-header">Add an image</div>
+            <div class="card-body">
+              <input class="form-control mb-2" type="file" id="image-file" accept=".bin">
+              <input class="form-control mb-2" id="image-notes" placeholder="Notes (optional)">
+              <button class="btn btn-primary" id="upload-image">Add to library</button>
+              <div class="form-text">Use <code>app_update.bin</code> from a build
+                (<code>application/build/zephyr/</code>), signed with your key.</div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-header">Builds on this computer</div>
+            <div class="card-body" id="builds"></div>
+          </div>
         </div>
+        <div class="col-lg-7">
+          <h5>Library</h5>
+          <p class="small text-body-secondary">The <b>release</b> is the image your fleet should run: the dashboard
+            shows which devices are behind it, and can update them.</p>
+          <div class="table-responsive">
+            <table class="table table-sm align-middle" id="images-table">
+              <thead><tr><th>Version</th><th>Hash</th><th>Commit</th><th>Signed</th><th>Size</th><th>Added</th><th>Notes</th><th></th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- History: every board's updates -->
+    <div class="fw-part d-none" data-part="history" id="fw-part-history" role="tabpanel">
+      <div class="table-responsive">
+        <table class="table table-sm" id="history-table">
+          <thead><tr><th>Finished</th><th>Device</th><th>Via</th><th>Image</th><th>Result</th><th>Message</th></tr></thead>
+          <tbody></tbody>
+        </table>
       </div>
     </div>
   </section>
@@ -880,7 +900,7 @@
       <b>second</b> USB serial port (the first one is mcumgr, for updates). On <b>uart-console</b>, use a USB-to-UART
       adapter on J4. The battery variant prints nothing.</p>
     <p class="form-text mt-2 console-air d-none">Shows a board's log over Thread, from firmware built with
-      <b>Log over the air</b> (a build profile on the Builds tab). The board keeps its last 4 KB of log, so the console
+      <b>Log over the air</b> (a build profile, under Firmware → Build). The board keeps its last 4 KB of log, so the console
       opens on its log since it started, until that fills; then it asks for new lines every second. While the console is
       open, the board polls its parent fast (as during an update), which uses more battery: close it when you're done.
       What happens before the board joins the network, or as it crashes, still needs USB.</p>
@@ -1498,7 +1518,7 @@
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
       <div class="modal-body">
         <table class="table table-sm keys mb-0"><tbody>
-          <tr><td><kbd>1</kbd> … <kbd>9</kbd>, <kbd>0</kbd></td><td>Go to a tab</td></tr>
+          <tr><td><kbd>1</kbd> … <kbd>8</kbd>, <kbd>0</kbd></td><td>Go to a page (the keys in the sidebar)</td></tr>
           <tr><td><kbd>Ctrl</kbd> <kbd>K</kbd></td><td>Search: a tab, a device or an action</td></tr>
           <tr><td><kbd>T</kbd> · <kbd>Shift</kbd> <kbd>T</kbd></td><td>Next · previous colour theme</td></tr>
           <tr><td><kbd>?</kbd></td><td>These shortcuts</td></tr>
