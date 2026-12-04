@@ -6,18 +6,18 @@ Start here when you come back. To pick up with Claude, say: *"Resume from docs/N
 
 | What | State |
 |---|---|
-| Boards | Nine in use: ha-coap-1, 2, 3, 4, 5, 7, 9, 10 and 11, all in one room since Dec 3 (ha-coap-4 and -10 a little further away). **Every bootloader has your own key** (flashed over SWD on 2026-11-30): updates are signed with your key. Firmware: **1.0.344** on ha-coap-3, 5, 9 and 11; **1.0.310** on ha-coap-1, 2, 4, 7 and 10. **1.1.345** is built (the same code as 1.0.344, with the new version rule) and not on any board yet. ha-coap-1 is a Rev 1 board (bad D2, noted on it) and drains about 4 % a day, ten times the others: about 3 weeks left (the dashboard's low battery). ha-coap-2 has all its LEDs fitted, ha-coap-4 only the USR one. **Every board's soil reads 100 %**: sensors not in soil, unplugged, or uncalibrated |
-| Updates | About 3 min 40 s per board on a good link; ha-coap-9 loses about one chunk in three even in the same room (6½ minutes). From the second board on, the next board uploads while the one before restarts. See `manager/README.md`, Updates |
+| Boards | Nine in use: ha-coap-1, 2, 3, 4, 5, 7, 9, 10 and 11, all in one room since Dec 3 (ha-coap-4 and -10 a little further away). **Every bootloader has your own key** (flashed over SWD on 2026-11-30): updates are signed with your key. Firmware: **1.1.345** on all nine (Dec 4). ha-coap-1 is a Rev 1 board (bad D2, noted on it) and drains about 4 % a day, ten times the others: about 3 weeks left (the dashboard's low battery). ha-coap-2 has all its LEDs fitted, ha-coap-4 only the USR one. **Every board's soil reads 100 %**: sensors not in soil, unplugged, or uncalibrated |
+| Updates | About 3 min 40 s per board on a good link; ha-coap-9 loses about one chunk in three even in the same room (6½ minutes). From the second board on, the next board uploads while the one before restarts. See `manager/README.md`, Firmware → Update boards |
 | Network | The border router is the Docker container `otbr` on the server, its transmit power kept at +8 dBm by the fleet manager |
 | Server | The VM `hacoap` (LAN 192.168.50.178, ZeroTier 10.243.120.130) runs the fleet manager (always on, deployed from `fleet-manager`; HTTPS for phones on 8711), the border router, and Prometheus with Grafana (`monitoring/`). Backups go nightly to TrueNAS, then Google Drive. See `manager/README.md` → Running it on a server, and Reaching the server |
 | Home Assistant | The [HA CoAP integration](https://github.com/yanntalhouarne/ha-coap-integration) v2.6.1. Its firmware updates now offer the newest build when no release image is marked; the fleet manager's page in it has Settings → Firmware |
-| `main` | Fleet manager 0.2.0 released on 2026-12-01; pull request #10 merged on 2026-12-02 (ce1b48d). `fleet-manager` has moved on since (Dec 3 and 4: faster updates, the new-firmware notice and alert, Cancel mid-upload, the version rule, tests in parallel): a pull request merges it when you're ready, and CI checks it on Windows, macOS and Linux |
+| `main` | Fleet manager 0.2.0 released on 2026-12-01; pull request #11 merged on 2026-12-04 (3cbd618: faster updates, the new-firmware notice and alert, Cancel mid-upload, the version rule). `fleet-manager` has moved on since (Dec 4, "Easier to use": one layout with a sidebar, short alerts, plant cards that say what to do, Settings in pages, read-first cards, the Devices list's side panel, one Firmware page, the app's own dialogs, buttons on phone notifications, a reading font): a pull request merges it when you're ready, and CI checks it on Windows, macOS and Linux |
 
 ## Next, in order
 
-1. **Update every board to 1.1.345:** the dashboard's **Update all 9**, or Settings → **Firmware** (also from Home Assistant). Worth trying **Cancel** once during an upload: the board should keep its firmware. Then click **Build** again: it should say "Already built" (nothing changed in the firmware).
+1. **Try the new layout on the phone:** the bottom bar and **Menu**, a plant's **Water**, and a notification's buttons (**Water now**, **Snooze 1 day**: on Android; an iPhone shows none). Then click **Build** (Firmware → Build): it should say "Already built" (nothing changed in the firmware since 1.1.345).
 2. **ha-coap-1's battery:** measure its sleep current against a Rev 2 board (a µA meter or a PPK2). D2, or something else on the Rev 1 layout, is the likely cause.
-3. **ha-coap-9's link:** why it loses so many chunks (the Network tab: its signal, its parent, its route). A router closer to it, or its antenna's position, would help its updates and its battery.
+3. **ha-coap-9's link:** why it loses so many chunks (the network map: its signal, its parent, its route). A router closer to it, or its antenna's position, would help its updates and its battery.
 4. **The soil sensors:** put them in the soil (or plug them in), then calibrate each (its page → Settings on the board → **Calibrate the soil sensor…**). Until then the **stuck sensor** alerts say which ones still read 100 %.
 5. **Set the plants up** (Devices → More → **Set up the plants…**: names, rooms, targets and tanks on one form; care tasks on each plant's page), and the **weather** (Settings → Weather: the town the plants are in) if it isn't set.
 6. **On your phone** (if not done): install the app from its secure address, and turn on notifications (Settings → Notifications). See `manager/README.md`, Installing it on a phone.
@@ -27,8 +27,9 @@ Start here when you come back. To pick up with Claude, say: *"Resume from docs/N
 
 - Adding boards over the air, and moving the network to another channel (Border router tab): tested only against a simulated border router.
 - An update over USB.
+- The buttons on phone notifications (Water now, Snooze 1 day, Dismiss): tried in a computer's browser only.
 - The console over the air (a **Log over the air** build).
-- Flashing over SWD from the app (Builds tab): the boards were flashed with `scripts/flash-swd.ps1` instead.
+- Flashing over SWD from the app (Firmware → Build): the boards were flashed with `scripts/flash-swd.ps1` instead.
 - The watchdog's record (`wdt` in `diag`): whether the nRF52840's RAM keeps it through a watchdog reset is only known once a board on the Dec 1 firmware has one.
 
 ## Still to decide
