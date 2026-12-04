@@ -868,6 +868,7 @@ body.net-wall .net-log { width: min(30rem, 34%); font-size: .82rem; max-height: 
 .plant-card-update .update-badge { margin: .2rem 0 0; }
 .plant-row-name .plant-row-update .update-badge { margin: .15rem 0 0; font-size: .7rem; color: var(--t-blue); overflow: visible; }
 .plant-sub .update-badge { margin-left: .4rem; }
+.device-title-update { font-size: .8rem; vertical-align: middle; margin-left: .6rem; }
 .node-label { font: 11px var(--mono); fill: var(--t-text-secondary); stroke: var(--t-bg-deep); stroke-width: 4px;
   stroke-linejoin: round; paint-order: stroke; pointer-events: none; }
 .node-label.board { fill: var(--t-text); font-weight: 600; }
