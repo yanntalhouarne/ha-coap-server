@@ -382,4 +382,6 @@ async def test_the_status_says_which_code_the_page_runs(client):
     # A page that loaded other code (before a deploy) loads again when it reconnects
     from hacoap_manager import app as app_module
     code = (await client.get("/api/status")).json()["code"]
-    assert len(code) == 16 and code == app_module.page_code_id()
+    assert code == app_module.static_version()
+    page = (await client.get("/")).text
+    assert f'/v/{code}/js/main.js' in page   # the version the page reads from its scripts' address

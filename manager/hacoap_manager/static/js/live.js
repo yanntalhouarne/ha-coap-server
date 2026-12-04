@@ -1,7 +1,7 @@
 // Live events from the app, the status bar, and the app's status.
 
 import { refreshGrafanaCards } from './grafana.js';
-import { api, h, notify, state, withKey } from './core.js';
+import { api, h, linkMode, notify, state, withKey } from './core.js';
 import { currentRoute } from './tabs.js';
 import { loadAlerts, loadDashboard, onAlert } from './dashboard.js';
 import { loadDevices, removing, renderDevices, renderUpdateBadges } from './devices.js';
@@ -23,7 +23,7 @@ import { loadNewBuild, renderNewBuild } from './newbuild.js';
 export function connectEvents(delay = 1000) {
   const indicator = document.getElementById('connection');
   // wss from the secure address (a page over HTTPS may not open a plain ws one)
-  const socket = new WebSocket(withKey(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/events`));
+  const socket = new WebSocket(withKey(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/events?v=${PAGE_VERSION}`));
   socket.addEventListener('open', () => {
     indicator.className = 'live';
     indicator.title = 'Connected to the app';
@@ -94,7 +94,7 @@ export function connectEvents(delay = 1000) {
       renderNewBuild();      // its button, not while an update runs
       if (finished) {
         loadNewBuild(true).catch(() => {});  // the boards it updated aren't behind any more
-        loadHistory().catch(() => {});
+        if (!linkMode()) loadHistory().catch(() => {});  // a dashboard link may not read the history
         notify(`Update ${event.job.state}`, event.job.state === 'done' ? 'success' : 'warning');
       }
     }
@@ -169,8 +169,9 @@ export async function loadStatus() {
 
 // The app restarted with other code for the page (a deploy): this page loads again, at once when
 // nothing is being typed or open in a dialog; otherwise a bar says so, with Reload. A page left
-// open (in Home Assistant, on a wall tablet) would otherwise run the old code for days.
-let loadedCode = null;
+// open (in Home Assistant, on a wall tablet) would otherwise run the old code for days. The page's
+// own version is in its scripts' address (/v/<version>/js/...), the app's in its status.
+const PAGE_VERSION = (import.meta.url.match(/\/v\/([^/]+)\//) || [])[1] || '';
 
 function busyTyping() {
   const el = document.activeElement;
@@ -179,9 +180,7 @@ function busyTyping() {
 }
 
 function newCode(code) {
-  if (!code) return;
-  if (loadedCode === null) { loadedCode = code; return; }
-  if (code === loadedCode) return;
+  if (!code || !PAGE_VERSION || code === PAGE_VERSION) return;
   if (!busyTyping()) { location.reload(); return; }
   if (document.getElementById('app-updated')) return;
   document.body.append(h('div', { id: 'app-updated', class: 'app-updated', role: 'status' },

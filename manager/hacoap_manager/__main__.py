@@ -82,7 +82,19 @@ def _log_to_file(folder, name=LOG_NAME):
     return path
 
 
+def _printable_output():
+    """What the app prints ("Settings → Other devices") on any console: Windows' redirected output
+    is cp1252, which has no "→", and the app stopped there at start. UTF-8, and anything it can't
+    write replaced, never an error."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass  # no console (pythonw), or a stream that can't change
+
+
 def main(argv=None):
+    _printable_output()
     parser = argparse.ArgumentParser(prog="hacoap-manager", description="HA-CoAP Fleet Manager")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"port on 127.0.0.1 (default {DEFAULT_PORT})")
     parser.add_argument("--data-dir", default=None, help=f"data folder (default {default_data_dir()})")
