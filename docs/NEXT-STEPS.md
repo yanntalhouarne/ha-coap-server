@@ -1,4 +1,4 @@
-# Next steps (updated 2026-12-01)
+# Next steps (updated 2026-12-04)
 
 Start here when you come back. To pick up with Claude, say: *"Resume from docs/NEXT-STEPS.md"*.
 
@@ -6,25 +6,29 @@ Start here when you come back. To pick up with Claude, say: *"Resume from docs/N
 
 | What | State |
 |---|---|
-| Boards | Nine in use: ha-coap-1, 2, 3, 4, 5, 7, 9, 10 and 11. **Every bootloader has your own key** (flashed over SWD on 2026-11-30): updates are signed with your key. All run **1.0.306** (22cf1ef: a beep after 30 min without a network, how the parent heard it in `diag`); ha-coap-9 took five tries on Dec 1 (four "no answer": the weakest link in the fleet, -79 dBm). ha-coap-1 is a Rev 1 board; ha-coap-2 has all its LEDs fitted, ha-coap 4 only the USR one (both drain faster). **Every board's soil reads 100 %**: sensors not in soil, unplugged, or uncalibrated |
-| Network | The border router is the Docker container `otbr` on the server, its transmit power kept at +8 dBm by the fleet manager. ha-coap-9 and -10 are in the bedroom, with a router dongle there. **Router changes jumped on Nov 30 and Dec 1** (17 and 23 a day, against 0 to 3 before; 26 to 30 dropouts a day), the days of the updates, the transmit power change and the name registry restart: the Network tab's changes now show per day whether it settles |
-| Server | The VM `hacoap` (LAN 192.168.50.178, ZeroTier 10.243.120.130) runs the fleet manager (always on, deployed from `fleet-manager`) and the border router. See `manager/README.md` → Running it on a server, and Reaching the server |
-| Home Assistant | The [HA CoAP integration](https://github.com/yanntalhouarne/ha-coap-integration): v2.6.0 is tagged (Needs attention, the fleet manager's alerts as Repairs, unknown readings, Battery voltage) |
-| `main` | Merged from `fleet-manager` on 2026-11-13 (4b6a857); `fleet-manager` has moved on a long way since: a pull request merges it (Fleet manager 0.2.0) |
+| Boards | Nine in use: ha-coap-1, 2, 3, 4, 5, 7, 9, 10 and 11, all in one room since Dec 3 (ha-coap-4 and -10 a little further away). **Every bootloader has your own key** (flashed over SWD on 2026-11-30): updates are signed with your key. Firmware: **1.0.344** on ha-coap-3, 5, 9 and 11; **1.0.310** on ha-coap-1, 2, 4, 7 and 10. **1.1.345** is built (the same code as 1.0.344, with the new version rule) and not on any board yet. ha-coap-1 is a Rev 1 board (bad D2, noted on it) and drains about 4 % a day, ten times the others: about 3 weeks left (the dashboard's low battery). ha-coap-2 has all its LEDs fitted, ha-coap-4 only the USR one. **Every board's soil reads 100 %**: sensors not in soil, unplugged, or uncalibrated |
+| Updates | About 3 min 40 s per board on a good link; ha-coap-9 loses about one chunk in three even in the same room (6½ minutes). From the second board on, the next board uploads while the one before restarts. See `manager/README.md`, Updates |
+| Network | The border router is the Docker container `otbr` on the server, its transmit power kept at +8 dBm by the fleet manager |
+| Server | The VM `hacoap` (LAN 192.168.50.178, ZeroTier 10.243.120.130) runs the fleet manager (always on, deployed from `fleet-manager`; HTTPS for phones on 8711), the border router, and Prometheus with Grafana (`monitoring/`). Backups go nightly to TrueNAS, then Google Drive. See `manager/README.md` → Running it on a server, and Reaching the server |
+| Home Assistant | The [HA CoAP integration](https://github.com/yanntalhouarne/ha-coap-integration) v2.6.1. Its firmware updates now offer the newest build when no release image is marked; the fleet manager's page in it has Settings → Firmware |
+| `main` | Fleet manager 0.2.0 released on 2026-12-01; pull request #10 merged on 2026-12-02 (ce1b48d). `fleet-manager` has moved on since (Dec 3 and 4: faster updates, the new-firmware notice and alert, Cancel mid-upload, the version rule, tests in parallel): a pull request merges it when you're ready, and CI checks it on Windows, macOS and Linux |
 
 ## Next, in order
 
-1. **Watch the network settle** for a day without updates: the Network tab → **changes** → Per day. Changes with a cause (after an update or a restart, a router gone, several boards at once) are grey and no longer count toward the "changed routers" alert. If changes down to the link stay over about 10 a day, try the border router's transmit power back at its default (Settings → Network and timing → empty) for a day, and compare.
-2. **The firmware of Dec 1** (Builds → Production → Build, then Updates, when you choose): what the watchdog caught (ha-coap-7 and -11 restarted by the watchdog on Nov 30, with no clue why) and each board's radio counters (frames sent again, lost, a busy channel, attach attempts), on its page. Needs no Home Assistant change. A board that doesn't answer when its update starts is now waited for, up to 30 minutes (Settings → **Wait for a silent board**).
-3. **The soil sensors:** put them in the soil (or plug them in), then calibrate each (its page → Settings on the board → **Calibrate the soil sensor…**). Until then the **stuck sensor** alerts say which ones still read 100 %.
-4. **Set the plants up** (Devices → More → **Set up the plants…**: names, rooms, targets and tanks on one form; care tasks on each plant's page).
-5. **Dismiss** the old watchdog alerts of ha-coap-7 and -11 once read; mark the image the fleet runs as the **release** (Images).
+1. **Update every board to 1.1.345:** the dashboard's **Update all 9**, or Settings → **Firmware** (also from Home Assistant). Worth trying **Cancel** once during an upload: the board should keep its firmware. Then click **Build** again: it should say "Already built" (nothing changed in the firmware).
+2. **ha-coap-1's battery:** measure its sleep current against a Rev 2 board (a µA meter or a PPK2). D2, or something else on the Rev 1 layout, is the likely cause.
+3. **ha-coap-9's link:** why it loses so many chunks (the Network tab: its signal, its parent, its route). A router closer to it, or its antenna's position, would help its updates and its battery.
+4. **The soil sensors:** put them in the soil (or plug them in), then calibrate each (its page → Settings on the board → **Calibrate the soil sensor…**). Until then the **stuck sensor** alerts say which ones still read 100 %.
+5. **Set the plants up** (Devices → More → **Set up the plants…**: names, rooms, targets and tanks on one form; care tasks on each plant's page), and the **weather** (Settings → Weather: the town the plants are in) if it isn't set.
+6. **On your phone** (if not done): install the app from its secure address, and turn on notifications (Settings → Notifications). See `manager/README.md`, Installing it on a phone.
+7. **The pull request** `fleet-manager` → `main` once all of the above works.
 
 ## Not tried on the real hardware yet
 
 - Adding boards over the air, and moving the network to another channel (Border router tab): tested only against a simulated border router.
 - An update over USB.
 - The console over the air (a **Log over the air** build).
+- Flashing over SWD from the app (Builds tab): the boards were flashed with `scripts/flash-swd.ps1` instead.
 - The watchdog's record (`wdt` in `diag`): whether the nRF52840's RAM keeps it through a watchdog reset is only known once a board on the Dec 1 firmware has one.
 
 ## Still to decide
@@ -32,6 +36,13 @@ Start here when you come back. To pick up with Claude, say: *"Resume from docs/N
 - **PSKd:** left as it is for now (your call, 2026-11-11).
 - **Rev 2.1 hardware:** remove the power LED and rework SW2/R36 (about 1.3 mA together, about 100 times what the firmware draws: they decide the battery life).
 - **Current measurement:** a PPK2 or a µA meter would confirm the power review's estimates (`docs/firmware/ha-coap-node-power-review.pdf`). The dashboard's **Battery drain by firmware** gives the real drain meanwhile.
+- **Faster updates, if they ever feel slow** (left for now, 2026-12-03): a 20 ms poll during updates (`CONFIG_HACOAP_MCUMGR_POLL_PERIOD_MS`, about 15 s per board, with the next firmware change), or sending the next chunk before the last one's answer (maybe 30–40 s per board, a bigger change).
+
+## With the next firmware change
+
+Anything under `application/` (but its unit tests) or in the build scripts makes a new firmware version, so these wait for a real firmware change rather than making a version of their own:
+- **The board doc** (`application/boards/arm/hacoap/doc/index.rst`): updated (the board, every pin, flashing, the repository's link), kept in a git stash on the main PC ("board doc update: commit with the next firmware change"). With it, leave `application/boards/arm/hacoap/doc` out of the firmware's paths (`FIRMWARE_PATHS`: `application/CMakeLists.txt`, `application/scripts/generate_version.cmake`, `scripts/build.sh` and `.ps1`, `manager/hacoap_manager/images.py`), so a doc change never makes a version again.
+- The 20 ms poll during updates, if wanted (Still to decide).
 
 ## Housekeeping left
 
@@ -40,6 +51,8 @@ Start here when you come back. To pick up with Claude, say: *"Resume from docs/N
 
 ## Where the details are
 
-- The firmware: `README.md` (building, flashing, joining, the CoAP API, pushes, settings, updates, restarts and crashes).
+- The firmware: `README.md` (building, flashing, joining, the CoAP API, pushes, settings, updates and versions, restarts and crashes).
 - The fleet manager: `manager/README.md`, its changes in `manager/CHANGELOG.md`, and how it was planned in `docs/FLEET-MANAGER-PLAN.md`.
-- The reviews: `docs/hardware/` and `docs/firmware/` (PDF).
+- The long-term charts: `monitoring/README.md`.
+- The whole setup on one page: `HA-CoAP System Map.html`.
+- The reviews (October 2026): `docs/hardware/` and `docs/firmware/` (PDF).
