@@ -2,6 +2,7 @@
 // its own settings (the firmware's 'hacoap' mcumgr group), on its page.
 
 import { api, busy, h, notify, state, when } from './core.js';
+import { ask } from './dialog.js';
 import { deviceName } from './devices.js';
 import { detailsTable } from './network.js';
 import { countTo, waitForBoard } from './motion.js';
@@ -137,10 +138,10 @@ export function renderBoardSettings(device) {
     renderSettingsForm(device, await api('POST', `/api/devices/${encodeURIComponent(device.device_id)}/board-settings/read`, how), how);
   }, device.device_id) }, 'Read from the board');
   const forget = h('button', { class: 'btn btn-sm btn-outline-danger ms-auto', type: 'button',
-    title: 'To move it to another Thread network', onclick: (e) => {
-      if (!confirm(`${device.name || device.device_id} forgets its Thread network and restarts. It drops off the network ` +
+    title: 'To move it to another Thread network', onclick: async (e) => {
+      if (!await ask(`${device.name || device.device_id} forgets its Thread network and restarts. It drops off the network ` +
         'until a commissioner lets it join again (on your border router: commissioner start, then joiner add with its PSKd). ' +
-        'Its settings stay. Go ahead?')) return;
+        'Its settings stay. Go ahead?', { ok: 'Forget its network', danger: true })) return;
       busy(e.target, async () => {
         await api('POST', `/api/devices/${encodeURIComponent(device.device_id)}/forget-network`,
           { transport: transport.value, serial_port: device.serial_port });

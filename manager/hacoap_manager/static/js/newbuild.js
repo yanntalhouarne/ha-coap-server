@@ -5,6 +5,7 @@
 // test the bootloader can take back).
 
 import { ago, api, busy, h, linkMode, linkView, notify, state, svg, when } from './core.js';
+import { ask } from './dialog.js';
 import { renderJobs } from './updates.js';
 
 const PLACES = ['dash-new-build', 'devices-new-build', 'fw-new-build'];
@@ -135,8 +136,9 @@ async function updateAll() {
   const target = newest;
   if (!target || runningJob()) return;
   const list = target.boards.map((b) => `• ${b.name} (${b.image_version || 'version unknown'})`).join('\n');
-  if (!confirm(`Update ${plural(target.boards.length, 'board')} to firmware ${target.version}?\n\n${list}\n\n`
-    + 'One after the other; it stops at the first failure, and boards under the battery limit are skipped.')) return;
+  if (!await ask(`Update ${plural(target.boards.length, 'board')} to firmware ${target.version}?\n\n${list}\n\n`
+    + 'One after the other; it stops at the first failure, and boards under the battery limit are skipped.',
+  { ok: target.boards.length === 1 ? 'Update it' : `Update all ${target.boards.length}` })) return;
   let job = null;
   if (linkMode()) {
     // From a dashboard link: the image the fleet should run, with the default options only
@@ -159,7 +161,7 @@ async function updateAll() {
         const unverified = /Start it anyway/.test(error.message) && !body.allow_unverified;
         const keyChange = /signed with the development key/.test(error.message) && !body.allow_key_change;
         if (!unverified && !keyChange) { notify(error.message, 'danger'); return; }
-        if (!confirm(`${error.message}\n\nUpdate anyway?`)) return;
+        if (!await ask(`${error.message}\n\nUpdate anyway?`, { ok: 'Update anyway', danger: true })) return;
         Object.assign(body, unverified ? { allow_unverified: true } : { allow_key_change: true });
       }
     }

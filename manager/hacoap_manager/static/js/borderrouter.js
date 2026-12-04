@@ -3,6 +3,7 @@
 // the app's backups, shown and imported here), and setting it up on a new computer.
 
 import { ago, api, busy, h, notify, when } from './core.js';
+import { ask, showText } from './dialog.js';
 
 const br = { status: null, network: null, revealed: null, reloadTimer: null, scan: null };
 const $ = (id) => document.getElementById(id);
@@ -110,10 +111,12 @@ function renderNames() {
 
   const restart = h('button', { class: 'btn btn-sm btn-outline-secondary', type: 'button',
     title: 'The border router forgets every name, and each board registers its own again within a minute',
-    onclick: (event) => {
-      if (!confirm('Restart the name registry? The border router forgets every name, and each board registers its own '
-        + 'again within a minute or so (Home Assistant can\'t find them by name meanwhile). Use it for a name it refuses.')) return;
-      during(event.currentTarget, async () => {
+    onclick: async (event) => {
+      const button = event.currentTarget;
+      if (!await ask('Restart the name registry? The border router forgets every name, and each board registers its own '
+        + 'again within a minute or so (Home Assistant can\'t find them by name meanwhile). Use it for a name it refuses.',
+      { ok: 'Restart it' })) return;
+      during(button, async () => {
         await api('POST', '/api/border-router/names/restart');
         notify('Name registry restarted: the boards register their names again within a minute.');
         setTimeout(() => loadNames(), 5000);
@@ -329,7 +332,7 @@ function renderNetworkSettings() {
 }
 
 async function reveal() {
-  if (!confirm('Show the network key? With it, any device can join your Thread network.')) return;
+  if (!await ask('Show the network key? With it, any device can join your Thread network.', { ok: 'Show it' })) return;
   br.revealed = await api('POST', '/api/border-router/network/reveal');
   renderNetworkSettings();
 }
@@ -339,15 +342,16 @@ async function copyDataset() {
     await navigator.clipboard.writeText(br.revealed.dataset);
     notify('Copied: the whole dataset (hex), network key included', 'success', 3000);
   } catch (error) {
-    prompt('Copy the dataset (hex):', br.revealed.dataset);
+    await showText('The dataset (hex), the network key in it: copy it from here.', br.revealed.dataset);
   }
 }
 
-$('br-import').addEventListener('submit', (event) => {
+$('br-import').addEventListener('submit', async (event) => {
   event.preventDefault();
   const dataset = $('br-import-dataset').value.trim();
   if (!dataset) return;
-  if (!confirm('The border router leaves the network it\'s on and joins this one. Continue?')) return;
+  if (!await ask('The border router leaves the network it\'s on and joins this one. Continue?',
+    { ok: 'Join this network', danger: true })) return;
   busy(event.submitter, async () => {
     br.status = { ...br.status, job: await api('POST', '/api/border-router/network', { dataset }) };
     $('br-import-dataset').value = '';
@@ -376,11 +380,11 @@ async function loadCandidates() {
   iface.value = config.infra_if || (found.interfaces.find((i) => i.default) || found.interfaces[0] || {}).name || '';
 }
 
-$('br-setup').addEventListener('submit', (event) => {
+$('br-setup').addEventListener('submit', async (event) => {
   event.preventDefault();
   const body = { rcp_device: $('br-radio').value, infra_if: $('br-interface').value };
-  if (br.status?.container && !confirm('The border router container is made again with these. Its network stays '
-    + '(its data is kept), and it\'s off the network for a minute or two. Continue?')) return;
+  if (br.status?.container && !await ask('The border router container is made again with these. Its network stays '
+    + '(its data is kept), and it\'s off the network for a minute or two. Continue?', { ok: 'Make it again' })) return;
   busy(event.submitter, async () => {
     br.status = { ...br.status, job: await api('POST', '/api/border-router/setup', body) };
     renderStatus();
@@ -439,12 +443,13 @@ function renderChannelChoices(thread) {
     : ['To see which channels are quiet: ', h('b', {}, 'Scan'), ' on the ', h('a', { href: '#network' }, 'Network tab'), ' first.']));
 }
 
-$('br-channel').addEventListener('submit', (event) => {
+$('br-channel').addEventListener('submit', async (event) => {
   event.preventDefault();
   const channel = Number($('br-channel-new').value);
   const delay = Number($('br-channel-delay').value);
-  if (!confirm(`Move the whole Thread network to channel ${channel} in ${delay / 60} minutes? Every device gets it first, `
-    + 'then they all switch together. A board that\'s off now finds the network again by itself later.')) return;
+  if (!await ask(`Move the whole Thread network to channel ${channel} in ${delay / 60} minutes? Every device gets it first, `
+    + 'then they all switch together. A board that\'s off now finds the network again by itself later.',
+  { ok: `Move to channel ${channel}` })) return;
   during(event.submitter, async () => {
     br.status = { ...br.status, job: await api('POST', '/api/border-router/channel', { channel, delay_s: delay }) };
     renderStatus();
@@ -453,10 +458,13 @@ $('br-channel').addEventListener('submit', (event) => {
 
 // ------------------------------------------------------------------ actions and log
 
+const ACTION_BUTTONS = { restart: 'Restart it', update: 'Update it', rollback: 'Go back' };
+
 function action(id, name, question) {
-  $(id).addEventListener('click', (event) => {
-    if (question && !confirm(question)) return;
-    during(event.currentTarget, async () => {
+  $(id).addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    if (question && !await ask(question, { ok: ACTION_BUTTONS[name] || 'Go ahead' })) return;
+    during(button, async () => {
       br.status = { ...br.status, job: await api('POST', `/api/border-router/${name}`) };
       renderStatus();
     });

@@ -3,6 +3,7 @@
 // and the changes and channels under the map.
 
 import { ago, api, busy, h, notify, state, svg, when } from './core.js';
+import { ask } from './dialog.js';
 import { hoverNode, linkMargin, linkStrength, marginLabel, loadNetwork, meshTree, net, nodeLabel, nodeShape, nodeStyle, selectNode, shownTopology,
   signalBars, wayLink, weakness } from './network.js';
 import { radioFigure, renderRadio, renderWeakPoints } from './netlive.js';
@@ -155,7 +156,7 @@ floorplanFile.addEventListener('change', () => busy(document.getElementById('flo
 }));
 
 document.getElementById('floorplan-remove').addEventListener('click', async () => {
-  if (!confirm('Remove the floor plan picture? The positions are kept.')) return;
+  if (!await ask('Remove the floor plan picture? The positions are kept.', { ok: 'Remove', danger: true })) return;
   await api('DELETE', '/api/network/floorplan').catch(() => {});
   await loadNetwork();
 });

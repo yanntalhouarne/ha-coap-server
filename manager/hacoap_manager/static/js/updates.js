@@ -2,6 +2,7 @@
 // history, and who signed an image.
 
 import { ago, api, busy, h, notify, onUsb, pct, powerIcon, powerText, shortHash, state, svg, when } from './core.js';
+import { ask } from './dialog.js';
 import { deviceName, loadDevices, renderDevices } from './devices.js';
 
 // ------------------------------------------------------------------ updates
@@ -98,7 +99,7 @@ export async function loadPorts() {
 
 document.getElementById('refresh-ports').addEventListener('click', loadPorts);
 
-document.getElementById('update-form').addEventListener('submit', (event) => {
+document.getElementById('update-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const transport = document.querySelector('input[name="update-transport"]:checked').value;
   let targets;
@@ -114,12 +115,13 @@ document.getElementById('update-form').addEventListener('submit', (event) => {
   if (!imageHash) return notify('Add an image first (Firmware → Images)', 'warning');
   const image = state.images.find((i) => i.hash === imageHash);
   const refused = !!image && REFUSED_SIGNERS.includes(image.signer);
-  if (refused && !confirm(`${image.detail}.\n\nSend it anyway? Only for the simulator, or a board with a development bootloader.`)) return;
+  if (refused && !await ask(`${image.detail}.\n\nSend it anyway? Only for the simulator, or a board with a development bootloader.`,
+    { ok: 'Send it anyway', danger: true })) return;
   const permanent = document.getElementById('permanent-update').checked;
-  if (permanent && !confirm('Permanent update: the bootloader won\'t go back to the current image, even if the new one '
+  if (permanent && !await ask('Permanent update: the bootloader won\'t go back to the current image, even if the new one '
     + 'fails to start. If it never starts, the board stays offline until it\'s flashed over SWD.\n\n'
     + 'Use it for boards whose first start after a restart fails (the watchdog resets them, then they start cleanly), '
-    + 'with an image known to run. Go on?')) return;
+    + 'with an image known to run. Go on?', { ok: 'Update for good', danger: true })) return;
   busy(event.submitter, async () => {
     const body = {
       image_hash: imageHash, targets, stop_on_failure: document.getElementById('stop-on-failure').checked,
@@ -132,7 +134,7 @@ document.getElementById('update-form').addEventListener('submit', (event) => {
     } catch (error) {
       // Boards with a development-key bootloader, and an image signed with your key: say so first
       if (!/signed with the development key/.test(error.message)) { notify(error.message, 'danger'); return; }
-      if (!confirm(`${error.message}\n\nUpdate anyway?`)) return;
+      if (!await ask(`${error.message}\n\nUpdate anyway?`, { ok: 'Update anyway', danger: true })) return;
       job = await api('POST', '/api/updates', { ...body, allow_key_change: true });
     }
     state.jobs.set(job.id, job);
@@ -336,7 +338,7 @@ function retryButton(job) {
         retry = await api('POST', '/api/updates', body, { quiet: true });
       } catch (error) {
         if (!/signed with the development key/.test(error.message)) { notify(error.message, 'danger'); return; }
-        if (!confirm(`${error.message}\n\nUpdate anyway?`)) return;
+        if (!await ask(`${error.message}\n\nUpdate anyway?`, { ok: 'Update anyway', danger: true })) return;
         retry = await api('POST', '/api/updates', { ...body, allow_key_change: true });
       }
       state.jobs.set(retry.id, retry);

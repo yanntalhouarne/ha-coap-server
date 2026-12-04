@@ -1,6 +1,7 @@
 // The Devices tab: the list, groups, actions on the ticked devices, labels, the connection check.
 
 import { ago, api, busy, h, notify, onUsb, pct, photoUrl, powerIcon, shortHash, state, svg, undoable, when } from './core.js';
+import { askText } from './dialog.js';
 import { changedFrom, countTo, pulse, reducedMotion, showPumping, slide, waitForBoard } from './motion.js';
 import { currentRoute, showTab } from './tabs.js';
 import { boardCard, net, redrawNetwork } from './network.js';
@@ -528,13 +529,13 @@ export async function pingDevice(device, button = null) {
 }
 
 export async function renameDevice(device) {
-  const name = prompt('Name', deviceName(device));
+  const name = await askText('Its name', deviceName(device), { ok: 'Rename' });
   if (name === null) return;
   await api('PATCH', `/api/devices/${encodeURIComponent(device.device_id)}`, { name }).catch(() => {});
 }
 
 export async function editNotes(device) {
-  const notes = prompt('Notes (location, plant, ...)', device.notes || '');
+  const notes = await askText('Notes (location, plant, ...)', device.notes || '');
   if (notes === null) return;
   await api('PATCH', `/api/devices/${encodeURIComponent(device.device_id)}`, { notes }).catch(() => {});
 }
@@ -717,22 +718,26 @@ export const bulkActions = [
   ['Read firmware', () => forSelected('Read', (d) => api('POST', devicePath(d, '/slots'), { transport: 'udp' }, { quiet: true }))],
   ['Beep', () => forSelected('Beeped', (d) => api('POST', devicePath(d, '/ping'), undefined, { quiet: true }))],
   null,
-  ['Add to a group…', () => {
-    const tag = prompt('The group to add them to (for example greenhouse)');
+  ['Add to a group…', async () => {
+    const tags = [...new Set([...state.devices.values()].flatMap(deviceTags))].sort();
+    const tag = await askText('The group to add them to (for example greenhouse)', '', { ok: 'Add', list: tags });
     if (tag && tag.trim()) forSelected('Added to the group', (d) => patchDevice(d, { tags: [...deviceTags(d), tag.trim()] }));
   }],
-  ['Remove from a group…', () => {
+  ['Remove from a group…', async () => {
     const tags = [...new Set([...state.selected].flatMap((id) => deviceTags(state.devices.get(id) || {})))];
-    const tag = prompt(`The group to remove them from${tags.length ? ` (${tags.join(', ')})` : ''}`);
+    const tag = await askText(`The group to remove them from${tags.length ? ` (${tags.join(', ')})` : ''}`, '',
+      { ok: 'Remove', list: tags });
     if (tag && tag.trim()) forSelected('Removed from the group', (d) => patchDevice(d, { tags: deviceTags(d).filter((t) => t !== tag.trim().toLowerCase()) }));
   }],
-  ['Set the location…', () => {
-    const location_ = prompt('Location (for example kitchen window)');
+  ['Set the location…', async () => {
+    const places = [...new Set([...state.devices.values()].map((d) => (d.location || '').trim()).filter(Boolean))].sort();
+    const location_ = await askText('Location (for example kitchen window)', '', { ok: 'Set', list: places });
     if (location_ !== null) forSelected('Location set', (d) => patchDevice(d, { location: location_ }));
   }],
   ['Change the boards\' settings…', () => openFleetSettings([...state.selected])],
-  ['Set the watering target…', () => {
-    const value = prompt('They need water below this soil moisture (%). Leave it empty for the default (Settings).', '');
+  ['Set the watering target…', async () => {
+    const value = await askText('They need water below this soil moisture (%). Leave it empty for the default (Settings).', '',
+      { ok: 'Set', placeholder: 'the default' });
     if (value !== null) forSelected('Watering target set', (d) => patchDevice(d, { water_below: value.trim() }));
   }],
   null,

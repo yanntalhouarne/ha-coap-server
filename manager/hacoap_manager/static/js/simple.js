@@ -3,6 +3,7 @@
 // view, one link away.
 
 import { ago, api, busy, h, linkMode, linkView, notify, onUsb, pct, photoUrl, powerText, state, svg } from './core.js';
+import { ask, askText } from './dialog.js';
 import { linkMargin, waterIn } from './network.js';
 import { firmwareSection, loadNewBuild } from './newbuild.js';
 import { daysText, alertItem, dismissAllAlerts } from './dashboard.js';
@@ -443,9 +444,9 @@ function renderPlant(details) {
       waterMenu.scrollIntoView({ block: 'nearest', behavior: 'smooth' });  // above the bottom bar (scroll-margin)
     }
   }
-  function water(seconds) {
+  async function water(seconds) {
     toggleWaterMenu(false);
-    if (!confirm(`Water ${name} for ${seconds} second${seconds === 1 ? '' : 's'}?`)) return;
+    if (!await ask(`Water ${name} for ${seconds} second${seconds === 1 ? '' : 's'}?`, { ok: 'Water it' })) return;
     waitForBoard(waterButton, async () => {
       const result = await api('POST', devicePath(device, '/pump'), { seconds, on: true });
       startPumping(id, result.duration || seconds);
@@ -516,7 +517,7 @@ function reportCard(report) {
 
 // The plant's name (its plant field), from its page
 async function renamePlant(device) {
-  const value = prompt('What should this plant be called?', device.plant || '');
+  const value = await askText('What should this plant be called?', device.plant || '');
   if (value === null) return;
   await api('PATCH', devicePath(device), { plant: value.trim() });
   await loadPlant(device.device_id, simple.fromWall);
@@ -525,7 +526,8 @@ async function renamePlant(device) {
 // Its room (its board's location), with the rooms there are as a hint
 async function moveToRoom(device) {
   const known = [...new Set(simple.plants.map((p) => (p.location || '').trim()).filter(Boolean))];
-  const value = prompt(`Which room is it in?${known.length ? ` (${known.join(', ')})` : ''}`, device.location || '');
+  const value = await askText(`Which room is it in?${known.length ? ` (${known.join(', ')})` : ''}`, device.location || '',
+    { ok: 'Move it', list: known });
   if (value === null) return;
   const typed = value.trim();
   const same = known.find((room) => room.toLowerCase() === typed.toLowerCase());  // "Kitchen" for "kitchen"

@@ -39,3 +39,14 @@ def test_page_ids_are_unique():
     page = (Path(__file__).resolve().parents[1] / "hacoap_manager" / "static" / "index.html").read_text(encoding="utf-8")
     ids = re.findall(r'\bid="([^"]+)"', page)
     assert not {i for i in ids if ids.count(i) > 1}
+
+
+def test_no_browser_dialogs():
+    """Questions use the app's own dialogs (js/dialog.js), not the browser's confirm() and prompt(), which
+    look out of place, can't say what their button does, and are blocked in some embedded views."""
+    import re
+    for module in MODULES:
+        if module.name == "dialog.js":
+            continue
+        found = re.findall(r".*(?<![\w.])(?:confirm|prompt|alert)\(.*", module.read_text(encoding="utf-8"))
+        assert not found, f"{module.name}: {found}"

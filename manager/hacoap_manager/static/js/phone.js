@@ -4,6 +4,7 @@
 // them is listed, to remove one.
 
 import { api, busy, h, linkMode, notify, when } from './core.js';
+import { ask } from './dialog.js';
 
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const ANDROID = /Android/.test(navigator.userAgent);
@@ -165,8 +166,8 @@ export async function loadPush() {
       h('ul', { class: 'list-unstyled mb-0' }, others.map((sub) => h('li', { class: 'd-flex align-items-center gap-2 py-1' },
         h('div', { class: 'flex-grow-1' }, ...deviceText(sub),
           h('div', { class: 'text-body-secondary' }, `${sub.groups.length} kind(s) of alerts`)),
-        h('button', { class: 'btn btn-sm btn-outline-danger text-nowrap', type: 'button', onclick: (e) => {
-          if (!confirm(`Stop the notifications to ${sub.device || 'this device'}?`)) return;
+        h('button', { class: 'btn btn-sm btn-outline-danger text-nowrap', type: 'button', onclick: async (e) => {
+          if (!await ask(`Stop the notifications to ${sub.device || 'this device'}?`, { ok: 'Stop them', danger: true })) return;
           busy(e.target, async () => { await api('DELETE', `/api/push/subscriptions/${sub.id}`); loadPush(); });
         } }, 'Remove')))));
   } else if (!entry && !parts.length) {

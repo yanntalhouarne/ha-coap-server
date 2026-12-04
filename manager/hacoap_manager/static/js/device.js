@@ -1,6 +1,7 @@
 // A device's page: status, firmware, controls, form, charts, plant photos and presets.
 
 import { ago, api, busy, h, notify, onUsb, pct, photoUrl, powerText, shortHash, state, svg, when, withKey } from './core.js';
+import { ask } from './dialog.js';
 import { daysText, renderDeviceDrain } from './dashboard.js';
 import { detailsTable, waterIn } from './network.js';
 import { bootKeyBadge, deviceName, devicePath, deviceTags, otherName, pingDevice, refreshDevice, removeDevice, runDoctor, showSlots, soilGauge,
@@ -554,7 +555,7 @@ export function renderDevicePhoto(device) {
       `raises its soil by about ${Math.round(effect.rise)} % (from ${effect.runs} run${effect.runs > 1 ? 's' : ''} started here).`) : null,
     h('div', { class: 'd-flex flex-wrap gap-2 mt-2' }, choose,
       taken ? h('button', { class: 'btn btn-sm btn-outline-danger', type: 'button', onclick: async () => {
-        if (confirm('Remove this photo?')) await api('DELETE', devicePath(device, `/photos/${taken}`)).catch(() => {});
+        if (await ask('Remove this photo?', { ok: 'Remove', danger: true })) await api('DELETE', devicePath(device, `/photos/${taken}`)).catch(() => {});
       } }, timeline.taken.length > 1 ? 'Remove this one' : 'Remove photo') : null),
     input].filter(Boolean));
   renderDeviceHero(device);

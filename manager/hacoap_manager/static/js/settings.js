@@ -1,6 +1,7 @@
 // The Settings tab: settings, data, background running, Home Assistant, the demo.
 
 import { api, busy, h, notify, state, when } from './core.js';
+import { ask, showText } from './dialog.js';
 import { checkAppUpdate, renderNotificationState } from './dashboard.js';
 import { renderInstall } from './phone.js';
 import { loadDevices } from './devices.js';
@@ -164,8 +165,9 @@ function renderKeyBackup(key) {
         : `⚠ The backups hold another key (${key.saved.fingerprint}) than this computer's (${key.here}): add this one again.`),
     h('div', { class: 'd-flex flex-wrap gap-2 mb-2' },
       h('a', { class: 'btn btn-sm btn-outline-secondary', href: '/api/signing-key/backup/file', download: '' }, 'Download the encrypted key'),
-      h('button', { class: 'btn btn-sm btn-outline-danger', type: 'button', onclick: (e) => {
-        if (!confirm('Remove the encrypted key from the next backups? (Those already made keep it.)')) return;
+      h('button', { class: 'btn btn-sm btn-outline-danger', type: 'button', onclick: async (e) => {
+        if (!await ask('Remove the encrypted key from the next backups? (Those already made keep it.)',
+          { ok: 'Remove it', danger: true })) return;
         busy(e.target, async () => renderKeyBackup(await api('DELETE', '/api/signing-key/backup')));
       } }, 'Remove it from the backups')));
   }
@@ -197,7 +199,8 @@ export async function loadBackups() {
 document.getElementById('restore').addEventListener('click', (event) => busy(event.target, async () => {
   const file = document.getElementById('restore-file').files[0];
   if (!file) return notify('Choose a backup file first', 'warning');
-  if (!confirm(`Replace all the app's data with ${file.name}? The current data is saved as a backup first.`)) return;
+  if (!await ask(`Replace all the app's data with ${file.name}? The current data is saved as a backup first.`,
+    { ok: 'Replace the data', danger: true })) return;
   const result = await api('POST', '/api/restore', file);
   notify(`Restored ${result.devices} device(s) and ${result.images} image(s). The previous data is in ${result.safety_backup}.`, 'success', 10000);
   document.getElementById('restore-file').value = '';
@@ -267,9 +270,10 @@ export function renderSimulatedCount() {
   document.getElementById('remove-simulated').disabled = !count;
 }
 
-document.getElementById('remove-simulated').addEventListener('click', (event) => {
+document.getElementById('remove-simulated').addEventListener('click', async (event) => {
   const count = simulated().length;
-  if (!count || !confirm(`Remove the ${count} simulated board(s), with their readings and history?`)) return;
+  if (!count || !await ask(`Remove the ${count} simulated board(s), with their readings and history?`,
+    { ok: 'Remove them', danger: true })) return;
   busy(event.target, async () => {
     const result = await api('POST', '/api/devices/remove-simulated');
     notify(`Removed ${result.removed.length} simulated board(s)`, 'success', 3000);
@@ -302,7 +306,7 @@ document.getElementById('autostart-toggle').addEventListener('change', async (ev
   }
 });
 document.getElementById('quit-app').addEventListener('click', async () => {
-  if (!confirm('Stop the fleet manager? It stops collecting readings until it starts again.')) return;
+  if (!await ask('Stop the fleet manager? It stops collecting readings until it starts again.', { ok: 'Stop it', danger: true })) return;
   try {
     await api('POST', '/api/quit');
   } catch (error) {
@@ -439,8 +443,8 @@ function renderLinks(st) {
       link.kind === 'home_assistant' ? h('span', { class: 'tag ms-2' }, 'HA CoAP: firmware, tanks, care') : null,
       h('div', { class: 'text-body-secondary' }, `made ${when(link.created)}, `,
         link.last_used ? `last used ${when(link.last_used)} from ${link.address}` : 'never used yet')),
-    h('button', { class: 'btn btn-sm btn-outline-danger text-nowrap', type: 'button', onclick: (e) => {
-      if (!confirm(`Revoke the link "${link.name}"? Whatever shows it stops working at once.`)) return;
+    h('button', { class: 'btn btn-sm btn-outline-danger text-nowrap', type: 'button', onclick: async (e) => {
+      if (!await ask(`Revoke the link "${link.name}"? Whatever shows it stops working at once.`, { ok: 'Revoke', danger: true })) return;
       busy(e.target, async () => {
         await api('DELETE', `/api/remote-access/links/${encodeURIComponent(link.id)}`, undefined, confirmed());
         document.getElementById('remote-link-new').replaceChildren();
@@ -474,7 +478,7 @@ document.getElementById('remote-link-form').addEventListener('submit', (event) =
       return;
     }
     const copy = (text) => h('button', { class: 'btn btn-sm btn-outline-secondary ms-2', type: 'button', onclick: async () => {
-      try { await navigator.clipboard.writeText(text); notify('Copied', 'success', 2000); } catch (error) { prompt('Copy the link:', text); }
+      try { await navigator.clipboard.writeText(text); notify('Copied', 'success', 2000); } catch (error) { await showText('Copy the link from here:', text); }
     } }, 'Copy');
     document.getElementById('remote-link-new').replaceChildren(h('div', { class: 'alert alert-info py-2 small' },
       h('div', { class: 'mb-1' }, h('b', {}, 'Copy it now: '), "it isn't shown again (make another if it's lost). In Home ",
@@ -515,7 +519,7 @@ document.getElementById('demo-start').addEventListener('click', (event) => busy(
   }
 }));
 document.getElementById('demo-stop').addEventListener('click', async () => {
-  if (!confirm('Stop the demo? Its data is thrown away.')) return;
+  if (!await ask('Stop the demo? Its data is thrown away.', { ok: 'Stop the demo', danger: true })) return;
   try {
     await api('POST', '/api/quit');
   } catch (error) {
