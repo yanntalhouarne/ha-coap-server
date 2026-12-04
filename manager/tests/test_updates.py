@@ -63,6 +63,21 @@ async def test_updates_one_device(fleet, start_sim):
         assert step in steps
 
 
+async def test_a_restarted_board_is_noticed_soon(fleet, start_sim):
+    # The board is gone for 2 s after its reset (swapping the images, joining again). Each
+    # "are you back?" waits probe_timeout_s (4 s), not the full timeout (10 s here, twice: at
+    # connect and for the request), so the update ends a few seconds after it's back.
+    server = await start_sim(reboot_s=2.0)
+    fast_settings(fleet.settings, server)
+    fleet.settings.mcumgr_timeout_s = 10.0
+    fleet.db.upsert_device("1a2b3c4d", address="127.0.0.1", name="tomatoes")
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    job = await run(fleet, [{"device_id": "1a2b3c4d"}])
+    assert (job.state, job.targets[0].status) == ("done", "updated"), job.targets[0].message
+    assert loop.time() - start < 8.0  # 21 s or more before
+
+
 async def test_a_device_already_running_the_image_is_left_alone(fleet, start_sim):
     server = await start_sim()
     fast_settings(fleet.settings, server)

@@ -5,6 +5,7 @@
 - **On a phone:** the app serves HTTPS too (on the port after its own, 8711), with a certificate authority it makes for itself and that can only vouch for private addresses. Settings → Other devices gives the steps to trust it and install the app on an iPhone or Android phone. A service worker shows a page that says so when the app can't be reached.
 - **Phone notifications:** an installed app gets the alerts as Web Push, even when it's closed. Each phone chooses the kinds, can send itself a test, and is listed in Settings → Notifications. Alerts raised together come as one notification, the same alert at most once every 6 hours. Encrypted (RFC 8291) and signed (VAPID) by the app itself: no account and no new dependency.
 - **Weather:** Settings → Weather, from Open-Meteo. A board's charts show the temperature outside and the sunshine; **Drying and the weather** compares each plant's drying with them. A plant that clearly dries faster on sunny (or warm) days gets a watering forecast that uses the coming days' weather.
+- **Faster updates over the air:** a lost chunk is sent again after a few of its usual round trips (about 2 s), not 10 s; it used to be most of an update's time on a board with a weak link (24 of the 54 minutes of a 9-board update). The app also notices a board back from its restart within seconds, instead of half a minute or more later.
 - Also since 0.2.0: Grafana's charts in the app, a charts menu, 29 colour themes, the heatmap shows a weak board as weak, and no battery forecast from a single 1 % step.
 
 ## 0.2.0 (2026-12-01)

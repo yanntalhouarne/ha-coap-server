@@ -21,7 +21,7 @@ import asyncio
 import logging
 import time
 import uuid
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 
 from .fleet import ON_USB
 from .mcumgr import DeviceLink, McumgrError
@@ -332,18 +332,21 @@ class UpdateManager:
         return "updated", "Updated (permanent)" if job.permanent else "Updated and confirmed"
 
     async def _wait_for_new_image(self, target, image_hash, old_hash, settings):
-        """Waits until the device runs the new image (slot 0) after the reset."""
+        """Waits until the device runs the new image (slot 0) after the reset. It's asked often,
+        each time briefly (probe_timeout_s), on a new link: while it swaps the images and joins
+        the network again, a long wait for each answer only noticed it was back half a minute late."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.settings.reboot_timeout_s
+        probe = replace(settings, timeout_s=min(settings.timeout_s, settings.probe_timeout_s))
         await asyncio.sleep(1.0)  # the device takes a moment to reset
         last_error = "no answer"
         while loop.time() < deadline:
             try:
-                async with DeviceLink(target.transport, target.address, settings) as link:
-                    slots = {s.slot: s for s in await link.image_states()}
+                async with DeviceLink(target.transport, target.address, probe) as link:
+                    slots = {s.slot: s for s in await link.image_states(retries=0)}
             except McumgrError as exc:
                 last_error = str(exc)
-                await asyncio.sleep(2.0)
+                await asyncio.sleep(1.0)
                 continue
             running, staged = slots.get(0), slots.get(1)
             if running is not None and running.hash == image_hash:
