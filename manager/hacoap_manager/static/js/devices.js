@@ -347,21 +347,25 @@ export function updateActivity(id) {
   return { text: 'update starting', title: `Updating${to}`, busy: true };
 }
 
-// A place for it in a row or card, filled by renderUpdateBadges (at each update event, without
-// drawing the list again)
-function updateBadge(id, extra = '') {
-  return h('span', { class: `update-badge d-none${extra}`, 'data-update-badge': id });
+// A place for it in a row or card (the Devices list, the simple view's plants): filled as it's
+// made, then by renderUpdateBadges at each update event, without drawing the list again
+export function updateBadge(id, extra = '') {
+  const badge = h('span', { class: `update-badge d-none${extra}`, 'data-update-badge': id });
+  fillUpdateBadge(badge);
+  return badge;
+}
+
+function fillUpdateBadge(badge) {
+  const activity = updateActivity(badge.dataset.updateBadge);
+  badge.classList.toggle('d-none', !activity);
+  if (!activity) return;
+  if (badge.textContent !== activity.text) badge.textContent = activity.text;
+  badge.title = activity.title;
+  badge.classList.toggle('busy', activity.busy);
 }
 
 export function renderUpdateBadges() {
-  for (const badge of document.querySelectorAll('[data-update-badge]')) {
-    const activity = updateActivity(badge.dataset.updateBadge);
-    badge.classList.toggle('d-none', !activity);
-    if (!activity) continue;
-    if (badge.textContent !== activity.text) badge.textContent = activity.text;
-    badge.title = activity.title;
-    badge.classList.toggle('busy', activity.busy);
-  }
+  for (const badge of document.querySelectorAll('[data-update-badge]')) fillUpdateBadge(badge);
 }
 
 export function bootKeyBadge(device, long = false) {

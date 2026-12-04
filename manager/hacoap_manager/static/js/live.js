@@ -7,7 +7,7 @@ import { loadAlerts, loadDashboard, onAlert } from './dashboard.js';
 import { loadDevices, removing, renderDevices, renderUpdateBadges } from './devices.js';
 import { pulse } from './motion.js';
 import { loadHistory, loadJobs, renderJobs } from './updates.js';
-import { loadNetwork, net, pulseBoard, showNodeDetails } from './network.js';
+import { loadNetwork, net, onUpdateStates, pulseBoard, showNodeDetails } from './network.js';
 import { trafficPulse, updateTraffic } from './netlive.js';
 import { onlineLine, trafficLine } from './netplus.js';
 import { loadWallSoon } from './pages.js';
@@ -30,7 +30,7 @@ export function connectEvents(delay = 1000) {
     document.getElementById('connection-text').textContent = 'live';
     delay = 1000;
     loadDevices().catch(() => {});
-    loadJobs().then(renderUpdateBadges, () => {});
+    loadJobs().then(() => { renderUpdateBadges(); onUpdateStates(); }, () => {});
     loadStatus().catch(() => {});
     loadAlerts().catch(() => {});
     api('GET', '/api/setup').then((setup) => { state.setup = setup.current; renderActivity(); }, () => {});
@@ -90,6 +90,7 @@ export function connectEvents(delay = 1000) {
       renderJobs();
       renderActivity();
       renderUpdateBadges();  // the boards' rows and cards: updating, restarting...
+      onUpdateStates();      // the network map: a board that starts or stops updating, or restarts
       renderNewBuild();      // its button, not while an update runs
       if (finished) {
         loadNewBuild(true).catch(() => {});  // the boards it updated aren't behind any more

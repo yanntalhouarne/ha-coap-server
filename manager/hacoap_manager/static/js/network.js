@@ -5,7 +5,7 @@
 import { ago, api, busy, h, linkMode, notify, onUsb, pct, photoUrl, powerText, state, svg, when } from './core.js';
 import { currentRoute } from './tabs.js';
 import { daysText } from './dashboard.js';
-import { deviceName, devicePath, imageStatus, otherName, pingDevice } from './devices.js';
+import { deviceName, devicePath, imageStatus, otherName, pingDevice, updateActivity } from './devices.js';
 import { startPumping, waitForBoard } from './motion.js';
 import { renderChannelScan, renderFloorplan } from './floorplan.js';
 import { renderNetFrame, renderNetworkEvents } from './netframe.js';
@@ -144,6 +144,13 @@ function jarWater(device, r, clip) {
 export function nodeBadge(node) {
   const device = node.device_id ? state.devices.get(node.device_id) : null;
   if (!device) return null;
+  // In an update: what it's doing (its % in the text), before anything else: a restarting board
+  // that doesn't answer isn't offline
+  const update = updateActivity(node.device_id);
+  if (update && update.busy) {
+    const restarting = ['restarting', 'confirming'].includes(update.text);
+    return { icon: restarting ? 'refresh-cw' : 'upload', tone: `update${restarting ? ' restarting' : ''}`, text: update.text };
+  }
   if (!device.online) return { icon: 'wifi-off', tone: 'bad', text: 'offline' };
   if (device.battery !== null && device.battery !== undefined && device.battery <= LOW_BATTERY && !onUsb(device)) return { icon: 'battery-low', tone: 'warn', text: 'battery low' };
   if (device.needs_water) return { icon: 'droplet', tone: 'warn', text: 'needs water' };
@@ -169,6 +176,9 @@ export function nodeShape(node, scale = 1, quality = undefined) {
     r = style.r * scale;
     el = svg('g', { class: `shape-node ${node.parent ? 'shape-child' : 'shape-router'}${ring}` }, svg('circle', { r }), iconUse(style.icon, r * 1.05));
   }
+  // A board in an update: a blue dashed ring turning around it, seen from across the map
+  const update = node.device_id ? updateActivity(node.device_id) : null;
+  if (update && update.busy) el = svg('g', {}, svg('circle', { r: r + 3, class: 'node-update-ring' }), el);
   const badge = nodeBadge(node);
   if (!badge) return { r, el };
   const b = 7 * Math.max(0.75, scale);
@@ -602,6 +612,19 @@ export function renderNetwork() {
 }
 
 // Every view, the list and the figures, after a new reading or a change of what's shown.
+// At each update event: the map again when a board starts or stops updating, or starts restarting
+// (not at each % of an upload: its node card says that)
+let updateStates = '';
+export function onUpdateStates() {
+  const now = [...state.devices.keys()].map((id) => {
+    const a = updateActivity(id);
+    return a && a.busy ? `${id}:${a.text.startsWith('updating') ? 'updating' : a.text}` : '';
+  }).filter(Boolean).join(',');
+  if (now === updateStates) return;
+  updateStates = now;
+  if (!document.getElementById('tab-network').classList.contains('d-none')) redrawNetwork();
+}
+
 export function redrawNetwork() {
   renderNetwork();
   renderTree();
@@ -942,7 +965,7 @@ export function renderNetworkLegend() {
   const mini = (shape) => svg('svg', { class: 'legend-node', viewBox: '-28 -28 56 56' }, shape);
   const help = h('div', { class: 'legend-help d-none' },
     'Your boards show their plant photo (or the logo), ringed by their soil moisture; a badge marks one that is offline, ',
-    'low on battery or needs water. A router\'s ring is the strength of its way to the border router. Lines: thick and ',
+    'low on battery or needs water, and a blue one a board in an update (uploading, or restarting into the new firmware). A router\'s ring is the strength of its way to the border router. Lines: thick and ',
     'green is a strong link, thin and red a weak one; the moving dots flow towards the border router. Only each node\'s ',
     'way to the border router is drawn: a router\'s other links show when you point at it, or with "all links". On the ',
     'mesh, the closer a board is to its parent, the stronger its link. Point at a node to see its way to the border ',

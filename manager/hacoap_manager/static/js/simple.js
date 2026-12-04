@@ -8,7 +8,7 @@ import { linkMargin, waterIn } from './network.js';
 import { firmwareSection, loadNewBuild } from './newbuild.js';
 import { daysText, alertAction, dismissAlert, dismissAllAlerts, notificationsOn, toggleNotifications } from './dashboard.js';
 import { lineChart } from './charts.js';
-import { devicePath, pingDevice } from './devices.js';
+import { devicePath, pingDevice, updateBadge } from './devices.js';
 import { showPumping, startPumping, waitForBoard } from './motion.js';
 import { setTheme } from './themes.js';
 import { refillTank, tankBar, tankLasts, tankText, wateringReport } from './watering.js';
@@ -181,7 +181,7 @@ function renderPlants() {
     h('a', { class: `plant-card${p.needs_water ? ' thirsty' : ''}${p.online ? '' : ' offline'}`, href: plantHref(p.device_id) },
       batteryRing(p, 'plant-ring'),
       h('div', { class: 'plant-card-name' }, title(p)),
-      h('div', { class: 'plant-card-board' }, boardName(p)),
+      h('div', { class: 'plant-card-board' }, boardName(p), updateBadge(p.device_id)),  // updating, restarting...
       h('div', { class: 'plant-card-soil' }, has(p.soil_moisture) ? `${p.soil_moisture} %` : '–', h('small', {}, ' soil')),
       h('div', { class: 'plant-card-note' }, plantNote(p)),
       batteryLasts(p) ? h('div', { class: `plant-card-battery${onUsb(p) ? ' usb' : has(p.battery) && p.battery <= 20 ? ' low' : ''}`,
@@ -272,7 +272,7 @@ function renderToday(plants) {
 function plantRow(p, note = boardName(p) || plantNote(p)) {
   return h('li', {},
     h('a', { class: `plant-row${p.needs_water ? ' thirsty' : ''}${p.online ? '' : ' offline'}`, href: plantHref(p.device_id) },
-      h('div', { class: 'plant-row-name' }, h('b', {}, title(p)), h('span', {}, note)),
+      h('div', { class: 'plant-row-name' }, h('b', {}, title(p), updateBadge(p.device_id)), h('span', {}, note)),
       h('div', { class: 'plant-row-soil' }, h('span', {}, has(p.soil_moisture) ? `${p.soil_moisture} %` : '–'),
         h('div', { class: 'soil-bar' }, h('i', { style: `width: ${has(p.soil_moisture) ? Math.max(0, Math.min(100, p.soil_moisture)) : 0}%` }),
           p.water_target ? h('b', { style: `left: ${p.water_target}%` }) : null)),
@@ -406,7 +406,8 @@ function renderPlant(details) {
       batteryRing(device, 'plant-hero-ring'),
       h('h1', {}, name),
       h('div', { class: 'plant-sub' }, [boardName(device), device.location].filter(Boolean).join(' · '),
-        boardName(device) || device.location ? ' · ' : '', h('span', { class: device.online ? 'text-success' : 'text-body-secondary' }, device.online ? 'online' : 'offline')),
+        boardName(device) || device.location ? ' · ' : '', h('span', { class: device.online ? 'text-success' : 'text-body-secondary' }, device.online ? 'online' : 'offline'),
+        updateBadge(device.device_id)),
       h('div', { class: 'plant-name-actions' },
         h('button', { class: 'btn btn-sm btn-link plant-rename link-action', type: 'button', onclick: () => renamePlant(device) },
           device.plant ? 'Rename' : 'Give it a name'),
