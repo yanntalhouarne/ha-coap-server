@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Installs work again:** opentelemetry-api 1.46 (Dec 4) changed a function FastAPI calls on every request, so a fresh install answered every page with an error. `requirements.txt` now keeps opentelemetry-api below 1.46 until FastAPI catches up. Existing installs are unaffected.
 - **Easier to use, first part:**
   - **Plant cards say what to do:** the ring around a plant fills with its soil moisture (it was its battery), with a mark at its watering target, coloured by what it needs; a word under the soil ("OK", "Water tomorrow", "Water today", "Water now", "Not answering"); a **Water** button on the card when it's due (its page, with How long? open). A plant's page has the same ring.
   - **Short alerts:** each alert has a short title ("basil needs water", "orchid hears its router badly") and how bad it is (red, amber, blue), with its details in two lines under it (a click shows them all) and its button under them; the same on the dashboard and the simple view's Alerts.
