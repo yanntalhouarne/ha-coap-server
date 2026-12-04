@@ -864,7 +864,10 @@ body.net-wall .net-log { width: min(30rem, 34%); font-size: .82rem; max-height: 
 @keyframes update-ring { to { stroke-dashoffset: -48; } }
 @media (prefers-reduced-motion: reduce) { .node-badge.update circle, .node-update-ring { animation: none; } }
 /* The simple view's plants: the update badge on a card, a row and a plant's page */
-.plant-card-board .update-badge, .plant-row-name .update-badge, .plant-sub .update-badge { margin-left: .4rem; }
+/* On its own line on a card and a row: the lines above end with "…" when a name is long */
+.plant-card-update .update-badge { margin: .2rem 0 0; }
+.plant-row-name .plant-row-update .update-badge { margin: .15rem 0 0; font-size: .7rem; color: var(--t-blue); overflow: visible; }
+.plant-sub .update-badge { margin-left: .4rem; }
 .node-label { font: 11px var(--mono); fill: var(--t-text-secondary); stroke: var(--t-bg-deep); stroke-width: 4px;
   stroke-linejoin: round; paint-order: stroke; pointer-events: none; }
 .node-label.board { fill: var(--t-text); font-weight: 600; }

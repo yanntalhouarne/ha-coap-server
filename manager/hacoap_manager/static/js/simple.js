@@ -181,7 +181,8 @@ function renderPlants() {
     h('a', { class: `plant-card${p.needs_water ? ' thirsty' : ''}${p.online ? '' : ' offline'}`, href: plantHref(p.device_id) },
       batteryRing(p, 'plant-ring'),
       h('div', { class: 'plant-card-name' }, title(p)),
-      h('div', { class: 'plant-card-board' }, boardName(p), updateBadge(p.device_id)),  // updating, restarting...
+      h('div', { class: 'plant-card-board' }, boardName(p)),
+      h('div', { class: 'plant-card-update' }, updateBadge(p.device_id)),  // updating, restarting: its own line (the name above can be cut off)
       h('div', { class: 'plant-card-soil' }, has(p.soil_moisture) ? `${p.soil_moisture} %` : '–', h('small', {}, ' soil')),
       h('div', { class: 'plant-card-note' }, plantNote(p)),
       batteryLasts(p) ? h('div', { class: `plant-card-battery${onUsb(p) ? ' usb' : has(p.battery) && p.battery <= 20 ? ' low' : ''}`,
@@ -272,7 +273,8 @@ function renderToday(plants) {
 function plantRow(p, note = boardName(p) || plantNote(p)) {
   return h('li', {},
     h('a', { class: `plant-row${p.needs_water ? ' thirsty' : ''}${p.online ? '' : ' offline'}`, href: plantHref(p.device_id) },
-      h('div', { class: 'plant-row-name' }, h('b', {}, title(p), updateBadge(p.device_id)), h('span', {}, note)),
+      h('div', { class: 'plant-row-name' }, h('b', {}, title(p)), h('span', {}, note),
+        h('div', { class: 'plant-row-update' }, updateBadge(p.device_id))),
       h('div', { class: 'plant-row-soil' }, h('span', {}, has(p.soil_moisture) ? `${p.soil_moisture} %` : '–'),
         h('div', { class: 'soil-bar' }, h('i', { style: `width: ${has(p.soil_moisture) ? Math.max(0, Math.min(100, p.soil_moisture)) : 0}%` }),
           p.water_target ? h('b', { style: `left: ${p.water_target}%` }) : null)),
