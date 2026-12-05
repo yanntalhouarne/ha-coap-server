@@ -6,7 +6,7 @@
 import { ago, api, closeButton, h, notify, state, svg } from './core.js';
 import { currentRoute } from './tabs.js';
 import { deviceName } from './devices.js';
-import { LENSES, calm, linkMargin, meshTree, net, nodeLabel, redrawNetwork, selectNode, shownTopology } from './network.js';
+import { LENSES, calm, linkMargin, loadLinks, meshTree, net, nodeLabel, redrawNetwork, selectNode, shownTopology } from './network.js';
 import { weakPoints } from './netlive.js';
 
 const onNetwork = () => currentRoute().split('/')[0] === 'network';
@@ -416,6 +416,7 @@ export function toggleWall() {
     document.getElementById('lens-select').value = net.lens;
     tickClock();
     redrawNetwork();
+    loadLinks();  // readings on time, radio resends: kept a few minutes, then asked again
   }, 30000);
   try { document.documentElement.requestFullscreen?.().catch(() => {}); } catch (error) { /* a window then */ }
   setTimeout(redrawNetwork, 150);  // sized to the screen

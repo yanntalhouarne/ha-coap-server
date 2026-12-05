@@ -15,6 +15,7 @@ import { drawTrails, drawWhatIf, flyTo, initNetPlus, linkHistory, loadRoundTrips
   whatIfSamples } from './netplus.js';
 import { afterPlace, decorateMesh, initNetExtra, markRoute, routePick, twoWayDetails } from './netextra.js';
 import { renderGrafanaCard } from './grafana.js';
+import { boardLinkDetails, loadBoardLinks, radioRing, readsRing } from './netlinks.js';
 
 // ------------------------------------------------------------------ network
 
@@ -53,8 +54,9 @@ export let clipIds = 0;
 // What a board's ring shows (Lens on the map's toolbar): how long its battery lasts (the default),
 // its soil, its firmware against the release, its signal to its parent, how long ago it was heard from,
 // or its soil as water in a jar (its photo filled up to its soil moisture, with a gentle wave).
-export const LENSES = [['battery', 'battery life'], ['soil', 'soil'], ['firmware', 'firmware'], ['signal', 'signal'], ['heard', 'last heard'],
-  ['jar', 'water jars']];
+export const LENSES = [['battery', 'battery life'], ['soil', 'soil'], ['firmware', 'firmware'], ['signal', 'signal'],
+  ['reads', 'reads answered'], ['radio', 'radio resends'], ['heard', 'last heard'], ['jar', 'water jars']];
+const LINK_LENSES = ['reads', 'radio'];  // from the board links (netlinks.js)
 const FULL_LIFE_DAYS = 180;  // the battery lens's ring is full from six months left
 const POLL_S = { battery: 3, usb: 0.5 };  // how often a board checks in with its parent: the default poll period, or on USB
 
@@ -85,6 +87,10 @@ export function lensRing(node, device) {
     ring = margin !== null ? { fraction: clamp(margin / 40), tone: margin > 20 ? 'ok' : margin > 10 ? 'warn' : 'bad', text: `${margin} dB to its parent` }
       : quality !== null ? { fraction: quality / 3, tone: quality >= 3 ? 'ok' : quality === 2 ? 'warn' : 'bad', text: `link quality ${quality} of 3` }
         : { fraction: null, tone: 'off', text: 'signal unknown' };
+  } else if (net.lens === 'reads') {
+    ring = readsRing(device);
+  } else if (net.lens === 'radio') {
+    ring = radioRing(device);
   } else if (net.lens === 'heard') {
     const window_ = ((state.status && state.status.settings && state.status.settings.online_minutes) || 60) * 60;
     const age = device.last_seen ? Date.now() / 1000 - device.last_seen : Infinity;
@@ -876,6 +882,7 @@ export function showNodeDetails(node, reveal = false) {
         : (node.ipv6 || []).join(', ')],
     ]),
     links.length ? h('div', { class: 'mt-2' }, h('b', {}, 'Links'), h('ul', { class: 'list-unstyled net-links mb-0' }, links)) : null,
+    node.device_id ? boardLinkDetails(node.device_id) : null,
     node.device_id ? roundTripDetails(node.device_id) : null,
     radioDetails(node),
   ].filter(Boolean));  // replaceChildren would write out a null
@@ -974,7 +981,8 @@ export function renderNetworkLegend() {
     'mesh, the closer a board is to its parent, the stronger its link. Point at a node to see its way to the border ',
     'router, click it for details; drag it to tidy up (Read the network puts it back). Scroll to zoom, drag the ',
     'background to move around, double-click to fit. Lens recolours your boards\' rings (soil, battery, firmware, ',
-    'signal, last heard). Each board ripples at the rhythm it checks in with its parent (every 3 s, faster on USB). ',
+    'signal, reads answered: the app\'s reads every 15 minutes it answered, amber or red too when requests had ',
+    'to be sent again; radio resends: frames its parent didn\'t acknowledge at first; last heard). Each board ripples at the rhythm it checks in with its parent (every 3 s, faster on USB). ',
     'Dots run along a board\'s way when it talks: green when it pushes, blue when the app reads it, amber for a ',
     'command, violet for an update. Weak points rings the routers your boards depend on. What if puts a router you ',
     'can drag around, to see which boards it would reach. Arrow keys hop from the selected node to the next one.');
@@ -999,8 +1007,14 @@ export async function loadBatteryLife() {
   if (net.lens === 'battery') redrawNetwork();
 }
 
+// Each board's readings on time and radio resends (netlinks.js), for their lenses and its details
+export function loadLinks(force = false) {
+  loadBoardLinks(force).then((asked) => { if (asked && LINK_LENSES.includes(net.lens)) redrawNetwork(); }, () => {});
+}
+
 export async function loadNetwork() {
   loadBatteryLife().catch(() => {});
+  loadLinks(true);
   // The fleet's router changes and signal over months, from Grafana (while it's there)
   renderGrafanaCard({ box: document.getElementById('net-grafana-panels'), select: document.getElementById('net-grafana-days'),
     chooser: document.getElementById('net-grafana-charts') }, 'grafana_network_panels');
@@ -1230,5 +1244,6 @@ try { net.lens = localStorage.getItem('hacoap-map-lens') || 'battery'; } catch (
     net.lens = select.value;
     try { localStorage.setItem('hacoap-map-lens', net.lens); } catch (error) { /* not remembered */ }
     redrawNetwork();
+    if (LINK_LENSES.includes(net.lens)) loadLinks();  // again, when what's kept is a few minutes old
   });
 }

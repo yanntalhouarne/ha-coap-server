@@ -113,6 +113,27 @@ CREATE TABLE IF NOT EXISTS readings (
     power         TEXT NOT NULL DEFAULT ''    -- the device's power then (as devices.power)
 );
 CREATE INDEX IF NOT EXISTS readings_device_time ON readings (device_id, time);
+CREATE TABLE IF NOT EXISTS radio_samples (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_id TEXT NOT NULL,
+    time      REAL NOT NULL,
+    boots     INTEGER,                         -- its boot count then: the counters start again at a restart
+    tx        INTEGER NOT NULL,                -- 'diag' radio counters since its boot: frames sent (acknowledged ones)...
+    retry     INTEGER NOT NULL,                -- ...sent again...
+    tx_fail   INTEGER NOT NULL,                -- ...given up on...
+    cca       INTEGER NOT NULL,                -- ...not sent, the channel busy...
+    attach    INTEGER NOT NULL                 -- ...and attach attempts while detached
+);
+CREATE INDEX IF NOT EXISTS radio_samples_device_time ON radio_samples (device_id, time);
+CREATE TABLE IF NOT EXISTS read_results (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_id TEXT NOT NULL,
+    time      REAL NOT NULL,
+    answered  INTEGER NOT NULL,                -- 1: the board answered the app's read (a refresh), 0: it didn't
+    requests  INTEGER NOT NULL,                -- the CoAP requests the read sent...
+    resends   INTEGER NOT NULL                 -- ...and how many times they had to be sent again (no answer in time)
+);
+CREATE INDEX IF NOT EXISTS read_results_time ON read_results (time);
 CREATE TABLE IF NOT EXISTS link_samples (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     device_id    TEXT NOT NULL,
@@ -338,8 +359,8 @@ class Database:
     def purge_device(self, device_id):
         """Deletes a device and everything recorded about it."""
         with self._lock:
-            for table in ("readings", "link_samples", "activity", "alerts", "updates", "network_events", "care_tasks",
-                          "devices"):
+            for table in ("readings", "link_samples", "radio_samples", "read_results", "activity", "alerts", "updates",
+                          "network_events", "care_tasks", "devices"):
                 self._conn.execute(f"DELETE FROM {table} WHERE device_id = ?", (device_id,))
             self._conn.execute("DELETE FROM floorplan_positions WHERE node_key = ?", (device_id,))
             self._conn.commit()
@@ -527,6 +548,28 @@ class Database:
                                    "temperature, power) VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
             self._conn.commit()
 
+    def add_read_result(self, device_id, answered, requests, resends, when=None):
+        """How one of the app's reads of a board went: whether it answered, the requests sent, the resends."""
+        self._execute("INSERT INTO read_results (device_id, time, answered, requests, resends) VALUES (?, ?, ?, ?, ?)",
+                      (device_id, when or time.time(), int(bool(answered)), requests, resends))
+
+    def read_totals(self, since):
+        """The app's reads of each board since 'since': {device_id: {reads, answered, requests, resends}}."""
+        return {row.pop("device_id"): row for row in self._query(
+            "SELECT device_id, COUNT(*) AS reads, SUM(answered) AS answered, SUM(requests) AS requests, "
+            "SUM(resends) AS resends FROM read_results WHERE time >= ? GROUP BY device_id", (since,))}
+
+    def add_radio_sample(self, device_id, boots, radio, when=None):
+        """A board's radio counters since its boot ('diag'), as read: {tx, retry, tx_fail, cca, attach}."""
+        self._execute("INSERT INTO radio_samples (device_id, time, boots, tx, retry, tx_fail, cca, attach) "
+                      "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                      (device_id, when or time.time(), boots, radio["tx"], radio["retry"], radio["tx_fail"],
+                       radio["cca"], radio["attach"]))
+
+    def radio_samples(self, since):
+        return self._query("SELECT device_id, time, boots, tx, retry, tx_fail, cca, attach FROM radio_samples "
+                           "WHERE time >= ? ORDER BY device_id, time", (since,))
+
     def add_readings(self, rows):
         """Adds many readings at once: [(device_id, time, battery, soil, air, temperature)]."""
         with self._lock:
@@ -640,7 +683,8 @@ class Database:
         Returns how many rows went."""
         removed = 0
         with self._lock:
-            for table in ("readings", "link_samples", "activity", "network_events", "round_trips", "weather"):
+            for table in ("readings", "link_samples", "radio_samples", "read_results", "activity", "network_events",
+                          "round_trips", "weather"):
                 removed += self._conn.execute(f"DELETE FROM {table} WHERE time < ?", (before,)).rowcount
             self._conn.commit()
         return removed

@@ -29,7 +29,7 @@ from . import (__version__, aiproviders, assistant, autostart, backup, coap, con
                homeassistant, housekeeping,
                grafana, kconfig, keybackup, mcuboot, metrics, naming, otctl, push, remote, report, serial_ports, signing, summary,
                swd, tls, weather)
-from . import mcpserver
+from . import linkhealth, mcpserver
 from .alerts import AlertService
 from .autowater import AutoWatering, RuleError, checked_rule, rule_of
 from .autowater import watch as autowater_watch
@@ -1455,6 +1455,13 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         days = max(1, min(30, days))
         rows = await asyncio.to_thread(s.db.round_trips, time.time() - days * 86400)
         return round_trip_history(rows, days=days)
+
+    @app.get("/api/network/board-links")
+    async def network_board_links():
+        """How well each board's link really works over the last day and week (linkhealth.py): the
+        app's reads it answered, and the requests sent again; its radio's frames sent, resent and
+        given up on: {device_id: {reads: {day, week}, radio: {day, week}}}."""
+        return await asyncio.to_thread(linkhealth.board_links, s.db, time.time())
 
     @app.get("/api/network/changes")
     async def network_changes(days: int = 14):

@@ -22,7 +22,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import aiproviders, fleet, network, summary
+from . import aiproviders, fleet, linkhealth, network, summary
 from .aiproviders import AIError
 from .inventory import reset_text
 from .naming import board_name, display_name
@@ -352,6 +352,9 @@ def tool_board(services, clock, args):
                                       for d in fleet.battery_drain(services.db, device, now=now)],
         "pings_last_7_days": {"median_ms": round_trips.get("median_ms"), "answered_pct": round_trips.get("answered_pct")}
         if round_trips else None,
+        # The app's reads it answered (and the requests sent again: no answer in time), and what its
+        # radio sent, resent (retry), gave up on (tx_fail), couldn't send for a busy channel (cca)
+        "link_last_day_and_week": linkhealth.board_links(services.db, now).get(device_id),
         "weather_effect": weather.get("model") if weather.get("enabled") else None,
     }, clock)
 
@@ -516,7 +519,9 @@ TOOLS = [
     {"name": "board_details", "label": _board_label("Looking at"),
      "description": "One board in depth: everything in the overview plus its notes, automatic watering and why it "
                     "did or didn't water, how well watering works, care tasks, restarts and their causes, its last "
-                    "updates, network events, battery drain under each firmware, ping times and the weather's effect.",
+                    "updates, network events, battery drain under each firmware, ping times, how many of the app's "
+                    "reads (every 15 min) it answered and how many requests had to be sent again, how often its own "
+                    "radio resent frames (over the last day and week), and the weather's effect.",
      "parameters": {"type": "object", "properties": {
          "board": {"type": "string", "description": "The plant's name, the board's name (ha-coap-...) or its ID"}},
          "required": ["board"], "additionalProperties": False}, "run": tool_board},

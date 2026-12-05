@@ -334,7 +334,22 @@ class Inventory:
 
     async def refresh(self, device_id, rediscover=True):
         """Reads 'info', 'data' and (newer firmware) 'diag' and 'hist' over CoAP. A board that
-        doesn't answer is looked for again on the network, and asked at its new address if it moved."""
+        doesn't answer is looked for again on the network, and asked at its new address if it moved.
+        How it went is kept (read_results): whether it answered, and how many of the requests had
+        to be sent again, for how well its link works (linkhealth.py)."""
+        counts = {"requests": 0, "resends": 0}
+        token = coap.tally.set(counts)
+        answered = False
+        try:
+            device = await self._refresh(device_id, rediscover)
+            answered = not device["last_error"]
+            return device
+        finally:
+            coap.tally.reset(token)
+            if counts["requests"]:
+                self.db.add_read_result(device_id, answered, counts["requests"], counts["resends"])
+
+    async def _refresh(self, device_id, rediscover):
         device = self._device(device_id)
         if not device["address"]:
             raise InventoryError(f"{device_id} has no network address")
@@ -359,7 +374,7 @@ class Inventory:
                 if not isinstance(answer, (coap.CoapError, TimeoutError, OSError)):
                     raise answer
                 if rediscover and await self._found_again(device):
-                    return await self.refresh(device_id, rediscover=False)
+                    return await self._refresh(device_id, rediscover=False)
                 return self._changed(self.db.upsert_device(device_id, last_error=f"No answer: {answer}"))
         if not same_board(info.device_id, device_id):
             return self._changed(self.db.upsert_device(
@@ -462,6 +477,7 @@ class Inventory:
             fields["parent_changes"] = diag.parent_changes
         if diag.radio is not None:
             fields["radio"] = json.dumps(diag.radio)
+            self.db.add_radio_sample(device["device_id"], diag.boots, diag.radio, when=now)  # its rates over a day, a week
         if diag.forgot:
             fields["forgot"] = diag.forgot
         if diag.button_s is not None:
