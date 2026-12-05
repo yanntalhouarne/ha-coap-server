@@ -6,6 +6,7 @@
 
 import { api, busy, h, notify, state, when } from './core.js';
 import { ask, showText } from './dialog.js';
+import { SETUP_NAME, unixSetup, windowsSetup } from './mcpsetup.js';
 
 const STORE = 'hacoap-chat';  // this tab's conversation (sessionStorage): the page reloaded keeps it
 const EXAMPLES = [
@@ -377,8 +378,25 @@ function mcpSetup(url, key) {
   const copy = (text) => h('button', { class: 'btn btn-sm btn-outline-secondary', type: 'button', onclick: async () => {
     try { await navigator.clipboard.writeText(text); notify('Copied', 'success', 2000); } catch { await showText('Copy it from here:', text); }
   } }, 'Copy');
+  // The setup file (mcpsetup.js): this computer's kind first
+  const windows = /Windows/i.test(navigator.userAgent);
+  const download = (label, file, text, primary) => h('button', {
+    class: `btn btn-sm ${primary ? 'btn-primary' : 'btn-outline-secondary'}`, type: 'button', onclick: () => {
+      const link = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'application/octet-stream' })), download: file });
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    } }, label);
+  const forWindows = download('Setup for Windows (.cmd)', `${SETUP_NAME}.cmd`, windowsSetup(url, key), windows);
+  const forUnix = download('Setup for Mac or Linux (.sh)', `${SETUP_NAME}.sh`, unixSetup(url, key), !windows);
   return [
-    h('div', { class: 'mt-2 mb-1' }, h('b', {}, 'Claude Code'), ': run this once, in a terminal:'),
+    h('div', { class: 'mt-2 mb-1' }, h('b', {}, 'Claude Code, in one go'), ': on the computer it\'s for, download the setup and open it ',
+      '(Windows), or run it in a terminal with ', h('code', {}, `sh ~/Downloads/${SETUP_NAME}.sh`), ' (Mac, Linux). ',
+      'It installs Claude Code if it isn\'t there, puts it on the PATH, adds the fleet with this key, checks that the fleet ',
+      'answers, then deletes itself (it holds the key). Windows may warn about a downloaded file: More info → Run anyway.'),
+    h('div', { class: 'd-flex flex-wrap gap-2' }, windows ? [forWindows, forUnix] : [forUnix, forWindows]),
+    h('div', { class: 'mt-2 mb-1' }, h('b', {}, 'Claude Code'), ', or by hand: run this once, in a terminal:'),
     h('div', { class: 'd-flex gap-2 align-items-start' }, h('pre', { class: 'mcp-snippet flex-grow-1 mb-0' }, code), copy(code)),
     h('div', { class: 'mt-2 mb-1' }, h('b', {}, 'Claude Desktop'), ': in Settings → Developer → Edit Config, put this in ',
       h('code', {}, 'claude_desktop_config.json'), ' (next to what\'s there already, under "mcpServers"), then quit and open ',

@@ -21,7 +21,7 @@ Start here when you come back. To pick up with Claude, say: *"Resume from docs/N
 4. **The soil sensors:** put them in the soil (or plug them in), then calibrate each (its page → Settings on the board → **Calibrate the soil sensor…**). Until then the **stuck sensor** alerts say which ones still read 100 %.
 5. **Set the plants up** (Devices → More → **Set up the plants…**: names, rooms, targets and tanks on one form; care tasks on each plant's page), and the **weather** (Settings → Weather: the town the plants are in) if it isn't set.
 6. **Try Ask, the AI assistant:** Settings → **AI assistant**: choose the service, paste an API key (from the service's console, billed per question: a subscription doesn't cover it), **Check**, pick a model, **Save**, then ask on the **Ask** page. Ask only reads.
-7. **Try Claude Desktop or Claude Code on the fleet:** Settings → AI assistant → **Claude Desktop and Claude Code** → **Make a key**, then the command (Claude Code) or the config (Claude Desktop, with Node.js) it shows, with the server's address. Ask Claude which plants need water; try **water_plant** on one that does.
+7. **Try Claude Desktop or Claude Code on the fleet:** Settings → AI assistant → **Claude Desktop and Claude Code** → **Make a key**, then **Setup for Windows** (Claude Code in one go), or the command (Claude Code) or the config (Claude Desktop, with Node.js) it shows, with the server's address. Ask Claude which plants need water; try **water_plant** on one that does.
 8. **On your phone** (if not done): install the app from its secure address, and turn on notifications (Settings → Notifications). See `manager/README.md`, Installing it on a phone.
 9. **The pull request** `fleet-manager` → `main` once all of the above works.
 
