@@ -186,7 +186,8 @@ class Clock:
 
 
 TIME_KEYS = {"time", "raised", "cleared", "ended", "started", "finished", "added", "due", "last_done", "start", "end",
-             "built", "filled", "last_seen", "created", "updated", "snoozed_until", "tank_filled", "diag_time", "fetched"}
+             "built", "filled", "last_seen", "created", "updated", "snoozed_until", "tank_filled", "diag_time", "fetched",
+             "comparable_from"}
 
 
 def compact(value, clock, key=None):
@@ -303,6 +304,20 @@ def tool_fleet(services, clock, args):
     }, clock)
 
 
+MARKERS_SHOWN = 5  # the newest changes marked on a board (or the whole network), in its details
+
+
+def _marked_change(services, marker, device_id, now):
+    """A change marked on the board (or the whole network), with its link before and after."""
+    compared = linkhealth.compare(services.db, marker, now)
+    board = next((b for b in compared["boards"] if b["device_id"] == device_id), None)
+    return {"time": marker["time"], "what": marker["text"], "whole_network": not marker["device_id"],
+            "compared": compared["status"] == "compared", "hours_each_side": compared.get("side_h"),
+            "comparable_from": compared.get("ready_at"),
+            "before_and_after": [{k: m[k] for k in ("label", "unit", "before", "after", "verdict")}
+                                 for m in (board["metrics"] if board else [])]}
+
+
 def tool_board(services, clock, args):
     device = find_board(services, args.get("board"))
     device_id = device["device_id"]
@@ -355,6 +370,7 @@ def tool_board(services, clock, args):
         # The app's reads it answered (and the requests sent again: no answer in time), and what its
         # radio sent, resent (retry), gave up on (tx_fail), couldn't send for a busy channel (cca)
         "link_last_day_and_week": linkhealth.board_links(services.db, now).get(device_id),
+        "marked_changes": [_marked_change(services, m, device_id, now) for m in services.db.markers(device_id)[:MARKERS_SHOWN]],
         "weather_effect": weather.get("model") if weather.get("enabled") else None,
     }, clock)
 
@@ -521,7 +537,8 @@ TOOLS = [
                     "did or didn't water, how well watering works, care tasks, restarts and their causes, its last "
                     "updates, network events, battery drain under each firmware, ping times, how many of the app's "
                     "reads (every 15 min) it answered and how many requests had to be sent again, how often its own "
-                    "radio resent frames (over the last day and week), and the weather's effect.",
+                    "radio resent frames (over the last day and week), the changes marked on it or the whole network "
+                    "(moved, new antenna, new router) with its link before and after each, and the weather's effect.",
      "parameters": {"type": "object", "properties": {
          "board": {"type": "string", "description": "The plant's name, the board's name (ha-coap-...) or its ID"}},
          "required": ["board"], "additionalProperties": False}, "run": tool_board},

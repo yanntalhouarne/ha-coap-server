@@ -16,6 +16,7 @@ import { drawTrails, drawWhatIf, flyTo, initNetPlus, linkHistory, loadRoundTrips
 import { afterPlace, decorateMesh, initNetExtra, markRoute, routePick, twoWayDetails } from './netextra.js';
 import { renderGrafanaCard } from './grafana.js';
 import { boardLinkDetails, loadBoardLinks, radioRing, readsRing } from './netlinks.js';
+import { loadMarkers, markerDetails } from './netmarkers.js';
 
 // ------------------------------------------------------------------ network
 
@@ -883,6 +884,7 @@ export function showNodeDetails(node, reveal = false) {
     ]),
     links.length ? h('div', { class: 'mt-2' }, h('b', {}, 'Links'), h('ul', { class: 'list-unstyled net-links mb-0' }, links)) : null,
     node.device_id ? boardLinkDetails(node.device_id) : null,
+    node.device_id ? markerDetails(node.device_id) : null,
     node.device_id ? roundTripDetails(node.device_id) : null,
     radioDetails(node),
   ].filter(Boolean));  // replaceChildren would write out a null
@@ -1015,6 +1017,7 @@ export function loadLinks(force = false) {
 export async function loadNetwork() {
   loadBatteryLife().catch(() => {});
   loadLinks(true);
+  loadMarkers().catch(() => {});
   // The fleet's router changes and signal over months, from Grafana (while it's there)
   renderGrafanaCard({ box: document.getElementById('net-grafana-panels'), select: document.getElementById('net-grafana-days'),
     chooser: document.getElementById('net-grafana-charts') }, 'grafana_network_panels');

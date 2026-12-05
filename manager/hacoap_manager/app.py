@@ -253,7 +253,8 @@ LINK_ALLOWED = [
     (("PUT",), re.compile(r"^/api/away$")),  # going away (or back): it only sets the date the plants are checked for
     (("GET", "HEAD"), re.compile(r"^/api/devices/[^/]+/(details|photo)$")),
     # Read-only: the network's map (mesh, tree, floor plan) and its history, and the charts
-    (("GET", "HEAD"), re.compile(r"^/api/(network|network/history|network/signal-history|network/round-trips|network/floorplan|graph|readings\.csv)$")),
+    (("GET", "HEAD"), re.compile(r"^/api/(network|network/history|network/signal-history|network/round-trips|network/floorplan|"
+                                 r"network/board-links|network/markers|graph|readings\.csv)$")),
     (("GET", "HEAD"), re.compile(r"^/api/network/history/[^/]+$")),
     (("POST",), re.compile(r"^/api/devices/[^/]+/(pump|ping|tank/refilled)$")),
     (("GET", "HEAD"), re.compile(r"^/api/devices/[^/]+/care$")),
@@ -272,6 +273,8 @@ LINK_EVENTS = {"device", "devices", "alert", "alerts", "network", "traffic", "jo
 # What a view-only link may still ask with a POST: it only looks
 VIEW_ONLY_POSTS = {"/api/network/refresh"}
 LINK_NETWORK_GAP_S = 60  # from a link, a network reading this soon after the last one is that one
+MARKER_TEXT_MAX = 200    # a marked change's words
+MARKER_PAST_DAYS = 90    # how far back a change can be marked (the data before it is kept about that long)
 
 
 def _link_allows(method, path):
@@ -1462,6 +1465,43 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         app's reads it answered, and the requests sent again; its radio's frames sent, resent and
         given up on: {device_id: {reads: {day, week}, radio: {day, week}}}."""
         return await asyncio.to_thread(linkhealth.board_links, s.db, time.time())
+
+    @app.get("/api/network/markers")
+    async def network_markers(device_id: str = ""):
+        """The changes marked (a board moved, a new antenna, a router added), newest first, each with
+        its board's link (every board's, for the whole network) before and after it (linkhealth.compare).
+        With 'device_id': that board's and the whole network's."""
+        def compared():
+            now = time.time()
+            return [linkhealth.compare(s.db, m, now) for m in s.db.markers(device_id or None)]
+        return await asyncio.to_thread(compared)
+
+    @app.post("/api/network/markers")
+    async def add_network_marker(body: dict):
+        """Marks a change: {text, device_id ('' or none: the whole network), time (default now)}."""
+        text = str(body.get("text") or "").strip()
+        device_id = str(body.get("device_id") or "")
+        now = time.time()
+        try:
+            when = float(body["time"]) if body.get("time") is not None else now
+        except (TypeError, ValueError):
+            raise HTTPException(400, "The time isn't a time")
+        if not text or len(text) > MARKER_TEXT_MAX:
+            raise HTTPException(400, f"Say what changed (up to {MARKER_TEXT_MAX} characters)")
+        if not now - MARKER_PAST_DAYS * 86400 <= when <= now + 60:
+            raise HTTPException(400, f"A change from the last {MARKER_PAST_DAYS} days, not later than now")
+        if device_id and s.db.device(device_id) is None:
+            raise HTTPException(404, f"No board {device_id}")
+        marker = s.db.add_marker(when, text, device_id, actor=current_actor.get())
+        if device_id:
+            s.db.add_activity(device_id, "network", f"Marked a change: {text}", when=when)  # in its timeline
+        return linkhealth.compare(s.db, marker, now)
+
+    @app.delete("/api/network/markers/{marker_id}")
+    async def delete_network_marker(marker_id: int):
+        if not s.db.delete_marker(marker_id):
+            raise HTTPException(404, "No such marker")
+        return {"deleted": marker_id}
 
     @app.get("/api/network/changes")
     async def network_changes(days: int = 14):

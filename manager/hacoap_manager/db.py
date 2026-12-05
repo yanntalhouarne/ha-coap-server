@@ -134,6 +134,14 @@ CREATE TABLE IF NOT EXISTS read_results (
     resends   INTEGER NOT NULL                 -- ...and how many times they had to be sent again (no answer in time)
 );
 CREATE INDEX IF NOT EXISTS read_results_time ON read_results (time);
+CREATE TABLE IF NOT EXISTS markers (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    time      REAL NOT NULL,                   -- when the change was made: its link is compared before and after
+    device_id TEXT NOT NULL DEFAULT '',        -- the board it's about; '' the whole network (a new router...)
+    text      TEXT NOT NULL,                   -- what changed: "moved it to the shelf", "new antenna"
+    created   REAL NOT NULL,
+    actor     TEXT NOT NULL DEFAULT ''         -- who marked it (as the activity's)
+);
 CREATE TABLE IF NOT EXISTS link_samples (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     device_id    TEXT NOT NULL,
@@ -359,8 +367,8 @@ class Database:
     def purge_device(self, device_id):
         """Deletes a device and everything recorded about it."""
         with self._lock:
-            for table in ("readings", "link_samples", "radio_samples", "read_results", "activity", "alerts", "updates",
-                          "network_events", "care_tasks", "devices"):
+            for table in ("readings", "link_samples", "radio_samples", "read_results", "markers", "activity", "alerts",
+                          "updates", "network_events", "care_tasks", "devices"):
                 self._conn.execute(f"DELETE FROM {table} WHERE device_id = ?", (device_id,))
             self._conn.execute("DELETE FROM floorplan_positions WHERE node_key = ?", (device_id,))
             self._conn.commit()
@@ -553,11 +561,32 @@ class Database:
         self._execute("INSERT INTO read_results (device_id, time, answered, requests, resends) VALUES (?, ?, ?, ?, ?)",
                       (device_id, when or time.time(), int(bool(answered)), requests, resends))
 
-    def read_totals(self, since):
-        """The app's reads of each board since 'since': {device_id: {reads, answered, requests, resends}}."""
+    def read_totals(self, since, until=None):
+        """The app's reads of each board from 'since' (until 'until'): {device_id: {reads, answered, requests, resends}}."""
         return {row.pop("device_id"): row for row in self._query(
             "SELECT device_id, COUNT(*) AS reads, SUM(answered) AS answered, SUM(requests) AS requests, "
-            "SUM(resends) AS resends FROM read_results WHERE time >= ? GROUP BY device_id", (since,))}
+            "SUM(resends) AS resends FROM read_results WHERE time >= ? AND time < ? GROUP BY device_id",
+            (since, float("inf") if until is None else until))}
+
+    # ------------------------------------------------------------ markers: a change made, to compare before and after
+
+    def add_marker(self, when, text, device_id="", actor=""):
+        cursor = self._execute("INSERT INTO markers (time, device_id, text, created, actor) VALUES (?, ?, ?, ?, ?)",
+                               (when, device_id or "", text, time.time(), actor or ""))
+        return self.marker(cursor.lastrowid)
+
+    def marker(self, marker_id):
+        rows = self._query("SELECT * FROM markers WHERE id = ?", (marker_id,))
+        return rows[0] if rows else None
+
+    def markers(self, device_id=None):
+        """The markers, newest first: all of them, or a board's and the whole network's."""
+        if device_id is None:
+            return self._query("SELECT * FROM markers ORDER BY time DESC, id DESC")
+        return self._query("SELECT * FROM markers WHERE device_id IN (?, '') ORDER BY time DESC, id DESC", (device_id,))
+
+    def delete_marker(self, marker_id):
+        return self._execute("DELETE FROM markers WHERE id = ?", (marker_id,)).rowcount > 0
 
     def add_radio_sample(self, device_id, boots, radio, when=None):
         """A board's radio counters since its boot ('diag'), as read: {tx, retry, tx_fail, cca, attach}."""

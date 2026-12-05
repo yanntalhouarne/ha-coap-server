@@ -591,6 +591,9 @@
         <div class="map-seg" role="tablist" aria-label="More">
           <button class="active" id="net-more-changes" type="button" role="tab" aria-selected="true" aria-controls="net-panel-changes">
             <svg class="icon" aria-hidden="true"><use href="#i-history"/></svg>changes <span class="net-count" id="net-changes-count"></span></button>
+          <button id="net-more-markers" type="button" role="tab" aria-selected="false" aria-controls="net-panel-markers"
+            title="Changes you marked (a board moved, a new antenna, a router added): the links before and after">
+            <svg class="icon" aria-hidden="true"><use href="#i-git-commit-horizontal"/></svg>before &amp; after <span class="net-count" id="net-markers-count"></span></button>
           <button id="net-more-weak" type="button" role="tab" aria-selected="false" aria-controls="net-panel-weak">
             <svg class="icon" aria-hidden="true"><use href="#i-triangle-alert"/></svg>weak points <span class="net-count" id="net-weak-count"></span></button>
           <button id="net-more-radio" type="button" role="tab" aria-selected="false" aria-controls="net-panel-radio">
@@ -604,6 +607,8 @@
         <div class="net-churn" id="network-churn"></div>
         <ul class="list-unstyled small p-2 mb-0 net-events" id="network-events"></ul>
       </div>
+      <!-- Changes marked, each with the links before and after it (js/netmarkers.js) -->
+      <div id="net-panel-markers" role="tabpanel" class="d-none"></div>
       <div id="net-panel-weak" role="tabpanel" class="d-none"></div>
       <div id="net-panel-radio" role="tabpanel" class="d-none"></div>
       <div id="net-panel-channels" role="tabpanel" class="d-none">

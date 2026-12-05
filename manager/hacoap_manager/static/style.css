@@ -1103,6 +1103,18 @@ body.net-wall .net-log { width: min(30rem, 34%); font-size: .82rem; max-height: 
 .net-events li:last-child { border-bottom: 0; }
 .net-event-time { flex: none; width: 6.5rem; color: var(--t-text-muted); }
 .net-event-why { color: var(--t-text-muted); }
+/* Changes marked, with the links before and after (js/netmarkers.js) */
+.marker-form { padding-bottom: .75rem; margin-bottom: .75rem; border-bottom: 1px solid var(--t-border-subtle); }
+.marker-fields { display: grid; grid-template-columns: minmax(9rem, 12rem) 1fr auto auto; gap: .5rem; }
+@media (max-width: 720px) { .marker-fields { grid-template-columns: 1fr; } }
+.marker-list { display: flex; flex-direction: column; gap: .6rem; max-height: 32rem; overflow-y: auto; }
+.marker-card { padding: .55rem .65rem; border: 1px solid var(--t-border-subtle); border-radius: .4rem; font-size: .875rem; }
+.marker-card .marker-table { margin-top: .35rem; }
+.marker-table th, .marker-table td { padding: .15rem .4rem; }
+.marker-table td { white-space: nowrap; }
+.marker-boards { margin-top: .35rem; }
+.marker-boards li { padding: .15rem 0; }
+.marker-change { white-space: nowrap; }
 /* Router changes and dropouts per day, over the changes list */
 .net-churn { padding: .5rem .6rem 0; }
 .net-churn:empty { display: none; }

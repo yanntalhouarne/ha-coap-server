@@ -438,6 +438,18 @@ async def test_links_from_another_device_take_the_password_again(services):
         assert (await dashboard.get("/api/wall", headers={remote.KEY_HEADER: key})).status_code == 403
 
 
+async def test_a_dashboard_link_sees_the_links_and_markers_but_doesnt_mark(services):
+    services.remote.configure(enabled=True, networks=["192.168.50.0/24"], password=PASSWORD)
+    key = {remote.KEY_HEADER: services.remote.create_link("kitchen tablet")}
+    services.db.add_marker(time.time(), "new router")
+    async with client_for(services, "192.168.50.30", SERVER) as tablet:
+        assert (await tablet.get("/api/network/board-links", headers=key)).status_code == 200   # the lenses
+        assert [m["text"] for m in (await tablet.get("/api/network/markers", headers=key)).json()] == ["new router"]
+        made = await tablet.post("/api/network/markers", json={"text": "moved"}, headers={**key, **CHANGE})
+        assert made.status_code == 403
+        assert (await tablet.delete("/api/network/markers/1", headers={**key, **CHANGE})).status_code == 403
+
+
 def test_a_dashboard_links_live_events(services, monkeypatch):
     from starlette.testclient import TestClient
     from starlette.websockets import WebSocketDisconnect
