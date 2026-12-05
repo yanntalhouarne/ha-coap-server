@@ -190,5 +190,5 @@ function fill(template, url, key) {
 }
 
 export const windowsSetup = (url, key) => fill(WINDOWS, url, key).replace(/\r?\n/g, '\r\n');
-export const unixSetup = (url, key) => fill(UNIX, url, key);
+export const unixSetup = (url, key) => fill(UNIX, url, key).replace(/\r\n/g, '\n');   // CRLF, from a Windows checkout, breaks sh
 export const SETUP_NAME = `${NAME}-claude-setup`;
