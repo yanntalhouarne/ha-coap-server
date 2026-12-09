@@ -21,18 +21,28 @@ if [ -e "$KEY" ]; then
     exit 1
 fi
 
-if command -v nrfutil > /dev/null; then
-    NRFUTIL="$(command -v nrfutil)"
-elif [ -x "$HOME/.local/bin/nrfutil" ]; then
-    NRFUTIL="$HOME/.local/bin/nrfutil"
+if [ "$(uname -s)-$(uname -m)" = "Linux-aarch64" ]; then
+    VENV="$REPO/.venv"
+    if [ ! -x "$VENV/bin/python" ] || [ ! -f "$REPO/external/bootloader/mcuboot/scripts/imgtool.py" ]; then
+        echo "ARM64 build environment not set up (.venv or external/ missing). Run scripts/setup.sh first." >&2
+        exit 1
+    fi
+    mkdir -p "$(dirname "$KEY")"
+    (cd "$REPO" && "$VENV/bin/python" external/bootloader/mcuboot/scripts/imgtool.py keygen -k "$KEY" -t ecdsa-p256)
 else
-    echo "nrfutil not found. Run scripts/setup.sh first." >&2
-    exit 1
-fi
+    if command -v nrfutil > /dev/null; then
+        NRFUTIL="$(command -v nrfutil)"
+    elif [ -x "$HOME/.local/bin/nrfutil" ]; then
+        NRFUTIL="$HOME/.local/bin/nrfutil"
+    else
+        echo "nrfutil not found. Run scripts/setup.sh first." >&2
+        exit 1
+    fi
 
-mkdir -p "$(dirname "$KEY")"
-"$NRFUTIL" toolchain-manager launch --ncs-version "$NCS_VERSION" --chdir "$REPO" -- \
-    python external/bootloader/mcuboot/scripts/imgtool.py keygen -k "$KEY" -t ecdsa-p256
+    mkdir -p "$(dirname "$KEY")"
+    "$NRFUTIL" toolchain-manager launch --ncs-version "$NCS_VERSION" --chdir "$REPO" -- \
+        python external/bootloader/mcuboot/scripts/imgtool.py keygen -k "$KEY" -t ecdsa-p256
+fi
 chmod 600 "$KEY"
 
 echo

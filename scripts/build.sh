@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds the firmware with the nRF Connect SDK toolchain (run scripts/setup.sh once first).
+# Builds the firmware with the nRF Connect SDK toolchain, or the native Zephyr SDK on
+# Linux aarch64 (run scripts/setup.sh once first).
 #
 # Usage: scripts/build.sh [variant] [extra CMake arguments...]
 #
@@ -18,6 +19,7 @@
 set -euo pipefail
 
 NCS_VERSION="${NCS_VERSION:-v2.4.3}"
+ZEPHYR_SDK_VERSION="${ZEPHYR_SDK_VERSION:-0.16.1}"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VARIANT="${1:-battery}"
 shift || true
@@ -50,13 +52,44 @@ else
     BUILD_DIR="application/build_${VARIANT//-/_}"
 fi
 
-if command -v nrfutil > /dev/null; then
-    NRFUTIL="$(command -v nrfutil)"
-elif [ -x "$HOME/.local/bin/nrfutil" ]; then
-    NRFUTIL="$HOME/.local/bin/nrfutil"
+if [ "$(uname -s)-$(uname -m)" = "Linux-aarch64" ]; then
+    VENV="$REPO/.venv"
+    ZEPHYR_SDK="${ZEPHYR_SDK_INSTALL_DIR:-$REPO/external/zephyr-sdk-$ZEPHYR_SDK_VERSION}"
+    HOSTTOOLS_BIN="$ZEPHYR_SDK/sysroots/aarch64-pokysdk-linux/usr/bin"
+    if [ ! -x "$VENV/bin/west" ] || [ ! -x "$ZEPHYR_SDK/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc" ] || [ ! -d "$REPO/external/zephyr" ]; then
+        echo "ARM64 build environment not set up (.venv, $ZEPHYR_SDK or external/zephyr missing). Run scripts/setup.sh first." >&2
+        exit 1
+    fi
+    if [ ! -x "$HOSTTOOLS_BIN/dtc" ] && ! command -v dtc > /dev/null; then
+        echo "dtc not found (neither in $HOSTTOOLS_BIN nor on PATH). Run scripts/setup.sh first." >&2
+        exit 1
+    fi
+    run_west() {
+        (
+            cd "$REPO"
+            if [ -d "$HOSTTOOLS_BIN" ]; then
+                export PATH="$VENV/bin:$HOSTTOOLS_BIN:$PATH"
+            else
+                export PATH="$VENV/bin:$PATH"
+            fi
+            export ZEPHYR_TOOLCHAIN_VARIANT=zephyr
+            export ZEPHYR_SDK_INSTALL_DIR="$ZEPHYR_SDK"
+            export ZEPHYR_BASE="$REPO/external/zephyr"
+            west "$@"
+        )
+    }
 else
-    echo "nrfutil not found. Run scripts/setup.sh first." >&2
-    exit 1
+    if command -v nrfutil > /dev/null; then
+        NRFUTIL="$(command -v nrfutil)"
+    elif [ -x "$HOME/.local/bin/nrfutil" ]; then
+        NRFUTIL="$HOME/.local/bin/nrfutil"
+    else
+        echo "nrfutil not found. Run scripts/setup.sh first." >&2
+        exit 1
+    fi
+    run_west() {
+        "$NRFUTIL" toolchain-manager launch --ncs-version "$NCS_VERSION" --chdir "$REPO" -- west "$@"
+    }
 fi
 
 # Reproducible: the compiler's __DATE__ and __TIME__ (in OpenThread's version string) are the
@@ -72,8 +105,7 @@ if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
     fi
 fi
 
-"$NRFUTIL" toolchain-manager launch --ncs-version "$NCS_VERSION" --chdir "$REPO" -- \
-    west build -p always -d "$BUILD_DIR" application -- ${VARIANT_ARGS[@]+"${VARIANT_ARGS[@]}"} "$@"
+run_west build -p always -d "$BUILD_DIR" application -- ${VARIANT_ARGS[@]+"${VARIANT_ARGS[@]}"} "$@"
 
 echo
 # MCUboot (swap using move) starts an image only if the slot keeps a free sector and its status
