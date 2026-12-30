@@ -9,7 +9,8 @@ import { countTo, waitForBoard } from './motion.js';
 // ------------------------------------------------------------------ the plants, all at once
 
 const SETUP_FIELDS = [
-  { name: 'plant', label: 'Plant', type: 'text', placeholder: 'basil', help: 'What it\'s called everywhere' },
+  { name: 'plant', label: 'Plant name', type: 'text', placeholder: 'spider plant', help: 'What it\'s called first, everywhere' },
+  { name: 'name', label: 'Node name', type: 'text', placeholder: 'ha-coap-7', help: 'The board\'s name, shown next to the plant\'s' },
   { name: 'location', label: 'Room', type: 'text', placeholder: 'kitchen', list: 'setup-rooms' },
   { name: 'water_below', label: 'Water under (%)', type: 'number', min: 0, max: 100, help: 'Empty: the default target' },
   { name: 'tank_ml', label: 'Tank (ml)', type: 'number', min: 10, help: 'Empty: no tank' },
@@ -26,7 +27,7 @@ export function openPlantSetup() {
     inputs.set(device.device_id, fields);
     return h('tr', {},
       h('td', { class: 'text-nowrap' }, h('span', { class: `online-dot ${device.online ? 'on' : 'off'}` }),
-        h('span', { class: 'small' }, device.name || device.device_id)),
+        h('span', { class: 'small font-monospace' }, device.device_id)),
       SETUP_FIELDS.map((f) => {
         fields[f.name] = h('input', { class: 'form-control form-control-sm', type: f.type, value: valueOf(device, f.name),
           placeholder: f.name === 'water_below' && device.water_target ? String(device.water_target) : f.placeholder || '',
@@ -36,7 +37,7 @@ export function openPlantSetup() {
   });
   const body = document.getElementById('setup-body');
   body.replaceChildren(
-    h('p', { class: 'small text-body-secondary' }, 'Every board on one form: its plant\'s name, the room it\'s in, the soil ',
+    h('p', { class: 'small text-body-secondary' }, 'Every board on one form: its plant\'s name, its node name, the room it\'s in, the soil ',
       'moisture under which it needs water, and its water tank\'s size. Only what you change is saved.'),
     devices.length ? h('div', { class: 'table-responsive' }, h('table', { class: 'table table-sm align-middle setup-table mb-0' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Board'), SETUP_FIELDS.map((f) => h('th', { title: f.help || '' }, f.label)))),

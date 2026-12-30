@@ -443,8 +443,8 @@ export function deviceRow(device) {
       device.photo ? h('img', { class: 'thumb', src: photoUrl(device), alt: '', loading: 'lazy' }) : null,
       h('div', {}, h('a', { href: `#device/${encodeURIComponent(id)}`, class: 'device-link' }, deviceName(device)),
         device.needs_water ? h('span', { class: 'badge water-badge ms-2', title: `Soil under its target of ${device.water_target} %` }, 'needs water') : null,
-        (device.plant || device.location) ? h('div', { class: 'small text-body-secondary' },
-          [device.plant, device.location].filter(Boolean).join(' · ')) : null,
+        (otherName(device) || device.location) ? h('div', { class: 'small text-body-secondary' },
+          [otherName(device), device.location].filter(Boolean).join(' · ')) : null,
         deviceTags(device).length ? h('div', {}, deviceTags(device).map((t) => h('span', { class: 'tag' }, t))) : null,
         reasons.length ? h('div', { class: `attn-reasons ${attentionLevel(reasons)}` }, reasons.map((f) => f.text).join(' · ')) : null))),
     h('td', { class: 'mono col-id' }, id),
@@ -529,7 +529,8 @@ export async function pingDevice(device, button = null) {
 }
 
 export async function renameDevice(device) {
-  const name = await askText('Its name', deviceName(device), { ok: 'Rename' });
+  const name = await askText(`Its node name (empty: ha-coap-${device.device_id}). Its plant's name is on its page.`,
+    device.name || '', { ok: 'Rename' });
   if (name === null) return;
   await api('PATCH', `/api/devices/${encodeURIComponent(device.device_id)}`, { name }).catch(() => {});
 }
@@ -614,8 +615,8 @@ export function renderFleetHealth(visible) {
     const [fwText, fwClass] = firmware[r.image_status] || ['–', 'secondary'];
     return h('tr', { 'data-board': d.device_id },
       h('td', {}, h('a', { href: `#device/${encodeURIComponent(d.device_id)}`, class: 'device-link' }, deviceName(d)),
-        (d.plant || d.location) ? h('div', { class: 'small text-body-secondary' },  // as in the table
-          [d.plant, d.location].filter(Boolean).join(' · ')) : null),
+        (otherName(d) || d.location) ? h('div', { class: 'small text-body-secondary' },  // as in the table
+          [otherName(d), d.location].filter(Boolean).join(' · ')) : null),
       h('td', { class: r.bad_restarts ? 'text-danger' : '' }, r.restarts ? `${r.restarts}${r.bad_restarts ? ` (${r.bad_restarts} bad)` : ''}` : '0',
         d.reset_cause ? h('div', { class: 'small text-body-secondary' }, `last: ${d.reset_cause}`) : null),
       h('td', { class: srpClass }, srpText),

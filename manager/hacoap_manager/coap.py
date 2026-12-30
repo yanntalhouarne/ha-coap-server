@@ -8,6 +8,7 @@ default).
 """
 
 import asyncio
+import contextvars
 import os
 import random
 import re
@@ -52,6 +53,17 @@ OPTION_OBSERVE, OPTION_URI_PATH, OPTION_URI_QUERY = 6, 11, 15
 
 ACK_TIMEOUT_S = 4.0  # longer than the device's poll period
 MAX_RETRANSMIT = 2
+
+# Who wants to know how the requests went (a refresh of a board: how well its link works): a dict
+# {"requests": n, "resends": n} the requests sent in this context (and the tasks it starts) add to
+tally = contextvars.ContextVar("hacoap_coap_tally", default=None)
+
+
+def _count(resends):
+    counts = tally.get()
+    if counts is not None:
+        counts["requests"] += 1
+        counts["resends"] += resends
 
 
 class CoapError(Exception):
@@ -226,10 +238,10 @@ async def request(host, path, method=GET, payload=b"", *, port=COAP_PORT, query=
         timeout = ack_timeout * (2 ** (max_retransmit + 1) - 1)
     deadline = loop.time() + timeout
     acknowledged = False
+    retransmits = 0
     try:
         wait = ack_timeout
         transport.sendto(data)
-        retransmits = 0
         next_send = loop.time() + wait
         while True:
             now = loop.time()
@@ -265,6 +277,7 @@ async def request(host, path, method=GET, payload=b"", *, port=COAP_PORT, query=
                 return message.code, message.payload
     finally:
         transport.close()
+        _count(retransmits)
 
 
 def parse_info(payload):
@@ -486,6 +499,7 @@ class Observer:
             timeout = ack_timeout * (2 ** (max_retransmit + 1) - 1)
         deadline = loop.time() + timeout
         wait = ack_timeout
+        resends = 0
         try:
             transport.sendto(data, (host, port))
             for _ in range(max_retransmit + 1):
@@ -496,6 +510,7 @@ class Observer:
                         break
                     if message_id not in self._acknowledged:
                         transport.sendto(data, (host, port))
+                        resends += 1
                     wait *= 2
             remaining = deadline - loop.time()
             if remaining > 0:
@@ -510,6 +525,7 @@ class Observer:
             self._acknowledged.discard(message_id)
             if not future.done():
                 future.cancel()
+            _count(resends)
 
     def _received(self, transport, data, addr):
         try:

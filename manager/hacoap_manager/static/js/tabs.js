@@ -17,6 +17,7 @@ import { LINK_ROUTES, SIMPLE_ROUTES, homeRoute, setMode } from './mode.js';
 import { linkMode } from './core.js';
 import { loadSimple, renderGeneralSettings, renderSimpleFirmware } from './simple.js';
 import { loadNewBuild } from './newbuild.js';
+import { loadAssistant, loadAssistantSettings } from './assistant.js';
 
 // ------------------------------------------------------------------ tabs
 
@@ -24,7 +25,7 @@ import { loadNewBuild } from './newbuild.js';
 export const TABS = ['dashboard', 'devices', 'network', 'charts', 'firmware', 'console', 'coap', 'border-router', 'settings'];
 export const tabKey = (tab) => (tab === 'settings' ? '0' : String(TABS.indexOf(tab) + 1));
 export const keyTab = (key) => (key === '0' ? 'settings' : key === '9' ? null : TABS[Number(key) - 1] || null);
-export const PAGES = ['wall', 'summary'];  // pages without a tab
+export const PAGES = ['wall', 'summary', 'ask'];  // pages without a number key (Ask: in the sidebar)
 
 // Device pages opened from the wall display get a button back to it, until another tab is shown
 let previousTab = null;
@@ -64,6 +65,7 @@ export function showTab(route) {
   document.body.classList.toggle('wall-mode', tab === 'wall');
   if (tab === 'wall') loadWall().catch(() => {}); else stopWall();
   if (tab === 'summary') loadSummary().catch(() => {});
+  if (tab === 'ask') loadAssistant().catch(() => {});
   if (tab === 'dashboard') loadDashboard().catch(() => {});
   if (tab === 'device') loadDevicePage(decodeURIComponent(rest.join('/'))).catch(() => {});
   if (tab === 'charts') loadGraph().catch(() => {});
@@ -74,7 +76,7 @@ export function showTab(route) {
   if (tab === 'network') {
     loadNetwork().then(() => setNetworkView(['mesh', 'tree', 'floorplan'].includes(rest[0]) ? rest[0] : net.view || 'mesh'), () => {});
   }
-  if (name === 'settings') { showSettingsPage(rest[0]); renderGeneralSettings(); renderSimpleFirmware(); loadNewBuild().catch(() => {}); loadSettings(); loadBackups(); loadStorage().catch(() => {}); loadAutostart().catch(() => {}); loadHomeAssistant().catch(() => {}); loadRemoteAccess().catch(() => {}); loadPush().catch(() => {}); loadWeather().catch(() => {}); renderSimulatedCount(); }
+  if (name === 'settings') { showSettingsPage(rest[0]); renderGeneralSettings(); renderSimpleFirmware(); loadNewBuild().catch(() => {}); loadSettings(); loadBackups(); loadStorage().catch(() => {}); loadAutostart().catch(() => {}); loadHomeAssistant().catch(() => {}); loadAssistantSettings().catch(() => {}); loadRemoteAccess().catch(() => {}); loadPush().catch(() => {}); loadWeather().catch(() => {}); renderSimulatedCount(); }
 }
 
 // The phone's bottom bar: which of its pages a route belongs to (the others are in Menu)

@@ -50,3 +50,16 @@ def test_no_browser_dialogs():
             continue
         found = re.findall(r".*(?<![\w.])(?:confirm|prompt|alert)\(.*", module.read_text(encoding="utf-8"))
         assert not found, f"{module.name}: {found}"
+
+
+def test_the_claude_setup_files_are_plain():
+    """The setup files for Claude Code (js/mcpsetup.js) are read by cmd and Windows PowerShell 5.1 in the
+    system's code page: ASCII only. And nothing in them may end the JS template early or be filled in by it."""
+    import re
+    source = (Path(__file__).resolve().parents[1] / "hacoap_manager" / "static" / "js" / "mcpsetup.js").read_text(encoding="utf-8")
+    templates = re.findall(r"String\.raw`(.*?)`;", source, re.S)
+    assert len(templates) == 2
+    for template in templates:
+        assert template.isascii(), [line for line in template.splitlines() if not line.isascii()]
+        assert "${" not in template
+        assert all(f"__{name}__" in template for name in ("URL", "KEY", "INITIALIZE"))

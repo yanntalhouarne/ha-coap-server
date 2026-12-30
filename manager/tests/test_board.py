@@ -101,6 +101,11 @@ async def test_a_refresh_reads_diag_and_records_restarts(client, services, start
     alerts = [a for a in services.db.open_alerts() if a["kind"] == "restart"]
     assert len(alerts) == 1 and "stuck taking a sample" in alerts[0]["message"]
     assert json.loads(device["radio"])["tx"] >= 50       # its radio's counters, kept
+    kept = services.db.radio_samples(0)                  # ...at each read, for its rates over a day and a week
+    assert len(kept) == 3 and [k["boots"] for k in kept] == [1, 2, device["boots"]]
+    links = (await client.get("/api/network/board-links")).json()["1a2b3c4d"]
+    assert links["radio"]["day"]["tx"] > 0               # summed across its restarts
+    assert links["reads"]["day"]["answered"] == links["reads"]["day"]["reads"] == 3   # each read, counted
     services.alerts.scan()  # an event: it stays until dismissed
     assert [a for a in services.db.open_alerts() if a["kind"] == "restart"]
 

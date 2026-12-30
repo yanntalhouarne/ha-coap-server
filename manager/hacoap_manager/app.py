@@ -19,14 +19,17 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.routing import Route
 
 import re
 
-from . import (__version__, autostart, backup, coap, config, demo, discovery, feed, fleet, homeassistant, housekeeping,
+from . import (__version__, aiproviders, assistant, autostart, backup, coap, config, demo, discovery, feed, fleet,
+               homeassistant, housekeeping,
                grafana, kconfig, keybackup, mcuboot, metrics, naming, otctl, push, remote, report, serial_ports, signing, summary,
                swd, tls, weather)
+from . import linkhealth, mcpserver
 from .alerts import AlertService
 from .autowater import AutoWatering, RuleError, checked_rule, rule_of
 from .autowater import watch as autowater_watch
@@ -95,6 +98,7 @@ class Services:
     push: "push.PushService" = None  # phone notifications (Web Push)
     certificates: "tls.Certificates" = None  # HTTPS for other devices
     weather: "weather.WeatherService" = None  # the weather where the plants are
+    assistant: "assistant.Assistant" = None  # the AI assistant (the Ask page)
 
 
 def create_services(data_dir, discover=discovery.discover):
@@ -127,13 +131,15 @@ def create_services(data_dir, discover=discovery.discover):
     signing_check = signing.SigningCheck(repository, data_dir)
     inventory.boot_key = boot_key_of(db, images, signing_check)
     inventory.updating = lambda device_id: any(t.device_id == device_id for t in (updates.running_job() or NO_JOB).targets)
-    return Services(data_dir, settings, db, events, inventory, images, updates, repository, builds, network,
-                    SerialConsole(events), setup, alerts, signing_check,
-                    PhotoStore(data_dir), UpdateCheck(), Doctor(db, settings, discover),
-                    homeassistant.TokenStore(data_dir), remote=remote.RemoteAccess(data_dir),
-                    border_router=border_router, autowater=AutoWatering(db, inventory, events, alerts, updates),
-                    push=push.PushService(data_dir), certificates=tls.Certificates(data_dir),
-                    weather=weather.WeatherService(db, settings))
+    services = Services(data_dir, settings, db, events, inventory, images, updates, repository, builds, network,
+                        SerialConsole(events), setup, alerts, signing_check,
+                        PhotoStore(data_dir), UpdateCheck(), Doctor(db, settings, discover),
+                        homeassistant.TokenStore(data_dir), remote=remote.RemoteAccess(data_dir),
+                        border_router=border_router, autowater=AutoWatering(db, inventory, events, alerts, updates),
+                        push=push.PushService(data_dir), certificates=tls.Certificates(data_dir),
+                        weather=weather.WeatherService(db, settings))
+    services.assistant = assistant.Assistant(services)
+    return services
 
 
 class NO_JOB:  # noqa: N801 (no update running: no targets)
@@ -194,7 +200,7 @@ def _access(services, client, host_header, cookies, key=None):
 
 
 # What each field a device's page changes is called, and its unit, for the activity log
-EDITED = {"name": ("name", ""), "plant": ("plant", ""), "location": ("room", ""), "address": ("address", ""),
+EDITED = {"name": ("node name", ""), "plant": ("plant name", ""), "location": ("room", ""), "address": ("address", ""),
           "water_below": ("watering target", " %"), "tank_ml": ("tank size", " ml"), "pump_ml_s": ("pump flow", " ml/s"),
           "tags": ("tags", "")}
 
@@ -247,7 +253,8 @@ LINK_ALLOWED = [
     (("PUT",), re.compile(r"^/api/away$")),  # going away (or back): it only sets the date the plants are checked for
     (("GET", "HEAD"), re.compile(r"^/api/devices/[^/]+/(details|photo)$")),
     # Read-only: the network's map (mesh, tree, floor plan) and its history, and the charts
-    (("GET", "HEAD"), re.compile(r"^/api/(network|network/history|network/signal-history|network/round-trips|network/floorplan|graph|readings\.csv)$")),
+    (("GET", "HEAD"), re.compile(r"^/api/(network|network/history|network/signal-history|network/round-trips|network/floorplan|"
+                                 r"network/board-links|network/markers|graph|readings\.csv)$")),
     (("GET", "HEAD"), re.compile(r"^/api/network/history/[^/]+$")),
     (("POST",), re.compile(r"^/api/devices/[^/]+/(pump|ping|tank/refilled)$")),
     (("GET", "HEAD"), re.compile(r"^/api/devices/[^/]+/care$")),
@@ -266,6 +273,8 @@ LINK_EVENTS = {"device", "devices", "alert", "alerts", "network", "traffic", "jo
 # What a view-only link may still ask with a POST: it only looks
 VIEW_ONLY_POSTS = {"/api/network/refresh"}
 LINK_NETWORK_GAP_S = 60  # from a link, a network reading this soon after the last one is that one
+MARKER_TEXT_MAX = 200    # a marked change's words
+MARKER_PAST_DAYS = 90    # how far back a change can be marked (the data before it is kept about that long)
 
 
 def _link_allows(method, path):
@@ -303,6 +312,7 @@ def _link_key(request):
 def create_app(services, background_tasks=True, on_quit=None, port=None):
     listener = None
     grafana_proxy = grafana.GrafanaProxy(services.settings.grafana_url)
+    mcp_endpoint = mcpserver.Endpoint(services, __version__)  # /mcp: Claude Desktop, Claude Code (mcpserver.py)
 
     async def follow_remote_access():
         """Listens for other devices on this computer's addresses in the chosen networks, as
@@ -334,6 +344,7 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         if listener is not None:
             await listener.stop()
         await grafana_proxy.close()
+        await mcp_endpoint.close()
         if services.push is not None:
             await services.push.close()
         if services.weather is not None:
@@ -346,9 +357,32 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
     s = services
     app.state.grafana = grafana_proxy  # the tests swap its client for a fake Grafana
 
+    async def mcp_guard(request, call_next):
+        """An AI client (/mcp, mcpserver.py): its key as a bearer token (an MCP client can't send the
+        app's header, and doesn't need to: a page from another site can't send the key), from this
+        computer or a chosen network. Never a browser's session: the key says which client it is."""
+        auth = request.headers.get("authorization", "")
+        key = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
+        address = request.client.host if request.client else ""
+        access = _access(s, request.client, request.headers.get("host", ""), {}, key)
+        if access is None:
+            return JSONResponse({"detail": "This app only answers on this computer (127.0.0.1)"}, status_code=403)
+        link = s.remote.link(key, address, even_off=access == "local")             if s.remote is not None and access in ("local", "link") else None
+        if (link or {}).get("kind") != "ai":
+            # 403, not 401: a 401 sends MCP clients looking for an OAuth sign-in the app doesn't have
+            return JSONResponse({"detail": "This needs an AI client key: Settings → AI assistant, in the app"},
+                                status_code=403)
+        request.state.access = "ai"
+        request.state.view_only = False
+        request.state.mcp_actor = f"the AI client “{link['name']}”"
+        request.state.base_url = f"{request.url.scheme}://{request.headers.get('host', '')}"
+        return await call_next(request)
+
     @app.middleware("http")
     async def guard(request: Request, call_next):
         path = request.url.path
+        if path == mcpserver.PATH:
+            return await mcp_guard(request, call_next)
         key = _link_key(request)
         access = _access(s, request.client, request.headers.get("host", ""), request.cookies, key)
         if access is None:
@@ -359,6 +393,8 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
                 return JSONResponse({"detail": "This dashboard link doesn't work any more"}, status_code=401)
             return HTMLResponse(LINK_REVOKED_PAGE, status_code=401)
         link = s.remote.link(key, request.client.host if request.client else "") if access == "link" else None
+        if access == "link" and (link or {}).get("kind") == "ai":
+            return JSONResponse({"detail": "An AI client key only opens /mcp"}, status_code=403)
         if access == "link" and (link or {}).get("kind") == "home_assistant":
             if not _ha_link_allows(request.method, path):
                 return JSONResponse({"detail": "A Home Assistant link only reads and updates the boards' firmware"},
@@ -482,6 +518,8 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         if s.db.device(device_id) is None:
             raise HTTPException(404, "Unknown device")
         fields = {k: str(v).strip() for k, v in body.items() if k in ("name", "notes", "address", "location", "plant")}
+        if "name" in fields and not fields["name"]:  # a node name cleared: the board's own again
+            fields["name"] = f"{discovery.NAME_PREFIX}-{device_id}"
         if "water_below" in body:
             value = body["water_below"]
             try:
@@ -1423,6 +1461,50 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         rows = await asyncio.to_thread(s.db.round_trips, time.time() - days * 86400)
         return round_trip_history(rows, days=days)
 
+    @app.get("/api/network/board-links")
+    async def network_board_links():
+        """How well each board's link really works over the last day and week (linkhealth.py): the
+        app's reads it answered, and the requests sent again; its radio's frames sent, resent and
+        given up on: {device_id: {reads: {day, week}, radio: {day, week}}}."""
+        return await asyncio.to_thread(linkhealth.board_links, s.db, time.time())
+
+    @app.get("/api/network/markers")
+    async def network_markers(device_id: str = ""):
+        """The changes marked (a board moved, a new antenna, a router added), newest first, each with
+        its board's link (every board's, for the whole network) before and after it (linkhealth.compare).
+        With 'device_id': that board's and the whole network's."""
+        def compared():
+            now = time.time()
+            return [linkhealth.compare(s.db, m, now) for m in s.db.markers(device_id or None)]
+        return await asyncio.to_thread(compared)
+
+    @app.post("/api/network/markers")
+    async def add_network_marker(body: dict):
+        """Marks a change: {text, device_id ('' or none: the whole network), time (default now)}."""
+        text = str(body.get("text") or "").strip()
+        device_id = str(body.get("device_id") or "")
+        now = time.time()
+        try:
+            when = float(body["time"]) if body.get("time") is not None else now
+        except (TypeError, ValueError):
+            raise HTTPException(400, "The time isn't a time")
+        if not text or len(text) > MARKER_TEXT_MAX:
+            raise HTTPException(400, f"Say what changed (up to {MARKER_TEXT_MAX} characters)")
+        if not now - MARKER_PAST_DAYS * 86400 <= when <= now + 60:
+            raise HTTPException(400, f"A change from the last {MARKER_PAST_DAYS} days, not later than now")
+        if device_id and s.db.device(device_id) is None:
+            raise HTTPException(404, f"No board {device_id}")
+        marker = s.db.add_marker(when, text, device_id, actor=current_actor.get())
+        if device_id:
+            s.db.add_activity(device_id, "network", f"Marked a change: {text}", when=when)  # in its timeline
+        return linkhealth.compare(s.db, marker, now)
+
+    @app.delete("/api/network/markers/{marker_id}")
+    async def delete_network_marker(marker_id: int):
+        if not s.db.delete_marker(marker_id):
+            raise HTTPException(404, "No such marker")
+        return {"deleted": marker_id}
+
     @app.get("/api/network/changes")
     async def network_changes(days: int = 14):
         """The network events of the last days, each parent change with why (after an update, a
@@ -1932,6 +2014,103 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
             raise _bad_request(exc)
         return {"results": results, "imported": sum(r["imported"] for r in results)}
 
+    # ------------------------------------------------------------ the AI assistant (assistant.py)
+
+    def _assistant_allowed(request):
+        """This computer and signed-in devices: never a dashboard link (it would spend the key's credit)."""
+        if request.state.access not in ("local", "remote"):
+            raise HTTPException(403, "The assistant is for this computer and signed-in devices")
+
+    @app.get("/api/assistant")
+    async def assistant_state(request: Request):
+        _assistant_allowed(request)
+        return s.assistant.state()
+
+    @app.put("/api/assistant")
+    async def assistant_set(request: Request, body: dict):
+        """{service, model, base_url, key, web_search}: a key of null keeps the saved one, "" removes it."""
+        _assistant_allowed(request)
+        service_id = str(body.get("service", s.settings.ai_service) or "")
+        if service_id and service_id not in aiproviders.SERVICE:
+            raise _bad_request("Unknown AI service")
+        base_url = str(body.get("base_url", s.settings.ai_base_url) or "").strip()
+        if base_url and not base_url.startswith(("http://", "https://")):
+            raise _bad_request("The address starts with http:// or https://")
+        changed = service_id != s.settings.ai_service
+        model = str(body.get("model", "" if changed else s.settings.ai_model) or "").strip()[:120]
+        web_search = bool(body.get("web_search", s.settings.ai_web_search))
+        s.settings.update({"ai_service": service_id, "ai_model": model, "ai_base_url": base_url,
+                           "ai_web_search": web_search})
+        config.save_settings(s.data_dir, s.settings)
+        if service_id and body.get("key") is not None:
+            s.assistant.keys.set(service_id, str(body["key"]))
+        return s.assistant.state()
+
+    @app.post("/api/assistant/models")
+    async def assistant_models(request: Request, body: dict = None):
+        """The models a service offers (with a key typed, not saved yet, or the saved one): also a check
+        that the key and the address work."""
+        _assistant_allowed(request)
+        body = body or {}
+        try:
+            return {"models": await s.assistant.models(body.get("service") or None, body.get("base_url") or None,
+                                                      body.get("key") or None)}
+        except aiproviders.AIError as exc:
+            raise _bad_request(exc)
+
+    @app.post("/api/assistant/chat")
+    async def assistant_chat(request: Request, body: dict):
+        """{chat_id, message, utc_offset_min}: the answer as server-sent events (assistant.ask), as it's
+        written. The page closing stops it (no more tokens spent)."""
+        _assistant_allowed(request)
+        queue = asyncio.Queue()
+        who = current_actor.get()  # (the answer runs on after this request's own context)
+
+        async def emit(event):
+            await queue.put(event)
+
+        async def run():
+            try:
+                await s.assistant.ask(body.get("chat_id"), body.get("message"), emit, body.get("utc_offset_min"), who)
+            except aiproviders.AIError as exc:
+                await queue.put({"type": "error", "text": str(exc)})
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 (said on the page; in the log in full)
+                log.exception("assistant")
+                await queue.put({"type": "error", "text": f"Something went wrong: {exc}"})
+            finally:
+                await queue.put(None)
+
+        async def events():
+            task = asyncio.create_task(run())
+            try:
+                while (event := await queue.get()) is not None:
+                    yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+            finally:
+                if not task.done():
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await task
+
+        return StreamingResponse(events(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    @app.post("/api/assistant/actions/{proposal_id}")
+    async def assistant_decide(request: Request, proposal_id: str, body: dict):
+        """{do}: the user's Do it (true) or Cancel on a change the assistant proposed."""
+        _assistant_allowed(request)
+        try:
+            return await s.assistant.decide(proposal_id, bool(body.get("do")), current_actor.get())
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from None
+
+    @app.delete("/api/assistant/chat/{chat_id}")
+    async def assistant_forget(request: Request, chat_id: str):
+        _assistant_allowed(request)
+        s.assistant.forget(chat_id)
+        return {"ok": True}
+
     # ------------------------------------------------------------ the data folder's size
 
     @app.get("/api/storage")
@@ -2141,7 +2320,10 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
                                           str(body.get("kind") or "dashboard"))
         except remote.RemoteError as exc:
             raise _bad_request(exc)
-        addresses = [f"http://{a}:{port}/?key={key}#plants" for a in s.remote.addresses()] if port else []
+        if body.get("kind") == "ai":  # where an AI client reaches the app (mcpserver.py): here, and on the networks
+            addresses = [f"http://{a}:{port}{mcpserver.PATH}" for a in ["127.0.0.1", *s.remote.addresses()]] if port else []
+        else:
+            addresses = [f"http://{a}:{port}/?key={key}#plants" for a in s.remote.addresses()] if port else []
         return {**(await remote_access(request)), "link": {"key": key, "addresses": addresses}}
 
     @app.delete("/api/remote-access/links/{link_id}")
@@ -2161,6 +2343,8 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         host = websocket.headers.get("host", "")
         key = websocket.query_params.get("key")
         access = _access(s, websocket.client, host, websocket.cookies, key)
+        if access == "link" and (s.remote.link(key, websocket.client.host) or {}).get("kind") == "ai":
+            access = None  # an AI client's key only opens /mcp
         if access not in ("local", "remote", "link") or (origin and origin.split("//", 1)[-1] != host):
             await websocket.close(code=1008)
             return
@@ -2190,6 +2374,8 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
                 pass
 
     # ------------------------------------------------------------ the page
+
+    app.router.routes.append(Route(mcpserver.PATH, endpoint=mcp_endpoint, methods=["GET", "POST", "DELETE"]))
 
     @app.get("/")
     async def index():

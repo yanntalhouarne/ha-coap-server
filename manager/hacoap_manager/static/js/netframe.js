@@ -170,7 +170,7 @@ document.getElementById('network-empty-settings').addEventListener('click', (eve
 // ------------------------------------------------------------------ changes and channels, under the map
 
 export function showMore(which) {
-  for (const name of ['changes', 'weak', 'radio', 'channels']) {
+  for (const name of ['changes', 'markers', 'weak', 'radio', 'channels']) {
     const tab = document.getElementById(`net-more-${name}`);
     tab.classList.toggle('active', name === which);
     tab.setAttribute('aria-selected', String(name === which));

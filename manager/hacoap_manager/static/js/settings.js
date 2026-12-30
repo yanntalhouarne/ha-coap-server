@@ -35,13 +35,13 @@ export const settingLabels = {
 };
 export const SETTINGS_ELSEWHERE = new Set(['home_assistant_url', 'grafana_board_panels', 'grafana_network_panels',
   'weather_place', 'weather_latitude', 'weather_longitude',
-  'border_router_container', 'away_until']);  // set in their own cards (the Border router tab, Going away), never shown raw
+  'border_router_container', 'away_until', 'ai_service', 'ai_model', 'ai_base_url', 'ai_web_search']);  // set in their own cards (the Border router tab, Going away), never shown raw
 // The pages of Settings (#settings/<page>), in the menu's order. The cards of the page say which
 // page they're on (data-page); the settings below go in a card per page, each with its Save
 export const SETTINGS_PAGES = [
   ['general', 'General'], ['plants', 'Plants & watering'], ['notifications', 'Notifications'], ['firmware', 'Firmware'],
   ['devices', 'Phone & other devices'], ['network', 'Network & border router'], ['homeassistant', 'Home Assistant'],
-  ['data', 'Data & backups'], ['advanced', 'Advanced'],
+  ['ai', 'AI assistant'], ['data', 'Data & backups'], ['advanced', 'Advanced'],
 ];
 // Each setting's page, and the title of its card there (one not listed: Advanced)
 export const SETTING_PAGES = {
@@ -441,6 +441,7 @@ function renderLinks(st) {
     h('div', { class: 'flex-grow-1 text-truncate' }, h('b', {}, link.name),
       link.view_only ? h('span', { class: 'tag ms-2' }, 'view only') : null,
       link.kind === 'home_assistant' ? h('span', { class: 'tag ms-2' }, 'HA CoAP: firmware, tanks, care') : null,
+      link.kind === 'ai' ? h('span', { class: 'tag ms-2' }, 'Claude Desktop or Code (Settings → AI assistant)') : null,
       h('div', { class: 'text-body-secondary' }, `made ${when(link.created)}, `,
         link.last_used ? `last used ${when(link.last_used)} from ${link.address}` : 'never used yet')),
     h('button', { class: 'btn btn-sm btn-outline-danger text-nowrap', type: 'button', onclick: async (e) => {

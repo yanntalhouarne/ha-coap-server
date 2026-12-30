@@ -290,8 +290,8 @@ export function renderDeviceForm(device) {
   const defaultTarget = state.status ? state.status.settings.water_below_default : null;
   const form = h('form', { id: 'device-form', class: 'row g-2' });
   form.replaceChildren(
-    field('name', 'Name', device.name || ''),
-    field('plant', 'Plant', device.plant || '', { placeholder: 'basil' }),
+    field('plant', 'Plant name', device.plant || '', { placeholder: 'spider plant' }),
+    field('name', 'Node name', device.name || '', { placeholder: `ha-coap-${device.device_id}` }),
     field('location', 'Location', device.location || '', { placeholder: 'kitchen window' }),
     field('tags', 'Groups', device.tags || '', { placeholder: 'greenhouse, test' }),
     field('water_below', 'Needs water below (%)', device.water_below ?? '', { type: 'number', min: 0, max: 100,
@@ -304,7 +304,7 @@ export function renderDeviceForm(device) {
         location.hash = '#devices';
       } }, 'Remove from the list')));
   const summary = facts([
-    ['Name', device.name || ''], ['Plant', device.plant || ''], ['Location', device.location || ''], ['Groups', device.tags || ''],
+    ['Plant name', device.plant || ''], ['Node name', device.name || ''], ['Location', device.location || ''], ['Groups', device.tags || ''],
     ['Needs water below', device.water_below !== null && device.water_below !== undefined && device.water_below !== ''
       ? `${device.water_below} %` : defaultTarget ? `${defaultTarget} % (the default)` : 'off (the default)'],
     device.notes ? ['Notes', device.notes] : null]);

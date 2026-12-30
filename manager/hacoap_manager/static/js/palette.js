@@ -38,6 +38,7 @@ export function paletteItems() {
   action('Set up the plants', 'names, rooms, watering targets and tanks, on one form', runOnTab('devices', 'setup-open'));
   action('Wall display', 'full screen, for a spare monitor', () => { location.hash = '#wall'; });
   action('Weekly summary', 'what happened this week, to print', () => { location.hash = '#summary'; });
+  action('Ask the assistant', 'questions about the fleet, answered by an AI service', () => { location.hash = '#ask'; });
   if (!(state.status && state.status.demo)) action('Start the demo', 'simulated boards, in a new tab', runOnTab('settings', 'demo-start'));
   action('Read the network', 'network', runOnTab('network', 'network-refresh'));
   action('Scan the channels', 'radio noise per channel', runOnTab('network', 'channel-scan'));

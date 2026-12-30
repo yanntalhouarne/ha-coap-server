@@ -44,7 +44,8 @@ WAIT_S = (30, 15 * 60)   # then 30 s, doubling with each wrong one, at most 15 m
 TOUCH_S = 600            # a session's last use is saved at most this often
 KEY_HEADER = "X-HACoap-Key"  # a dashboard link's key, as the page sends it (or ?key= in an address)
 MAX_LINKS = 20
-LINK_KINDS = ("dashboard", "home_assistant")  # the plants (in a dashboard), or the HA CoAP integration's firmware updates
+LINK_KINDS = ("dashboard", "home_assistant", "ai")  # the plants (in a dashboard), the HA CoAP integration's
+# firmware updates, or an AI client (Claude Desktop, Claude Code: /mcp, mcpserver.py)
 MAX_LINK_NAME = 80
 
 
@@ -260,7 +261,8 @@ class RemoteAccess:
         """A new dashboard link: returns its key (shown once: only its hash is kept). A view-only
         one shows the plants without watering, beeping, naming them or dismissing alerts. Kind
         "home_assistant": for the HA CoAP integration, which only reads the boards' firmware and
-        updates a board to the release image (/api/ha/...), nothing else."""
+        updates a board to the release image (/api/ha/...), nothing else. Kind "ai": an AI client's key
+(Claude Desktop, Claude Code), for /mcp only."""
         if kind not in LINK_KINDS:
             raise RemoteError(f"Unknown kind of link: {kind}")
         name = " ".join(str(name or "").split())[:MAX_LINK_NAME]
@@ -275,9 +277,10 @@ class RemoteAccess:
         log.info("dashboard link made: %s", name)
         return key
 
-    def link(self, key, address=""):
-        """The dashboard link for a key, or None (also while other devices are off). Notes its use."""
-        if not key or not self.enabled:
+    def link(self, key, address="", even_off=False):
+        """The dashboard link for a key, or None (also while other devices are off, unless 'even_off':
+        an AI client on this computer). Notes its use."""
+        if not key or not (self.enabled or even_off):
             return None
         link = self._state["links"].get(_token_hash(key))
         if link is None:

@@ -357,6 +357,46 @@ async def test_a_view_only_link(services):
         assert (await dashboard.get("/api/status", headers={remote.KEY_HEADER: key})).json()["view_only"] is False
 
 
+async def test_a_dashboard_link_has_no_assistant(services):
+    """The assistant spends the key's credit: this computer and signed-in devices only."""
+    await allow_home_network(services)
+    key = (await make_link(services, "kitchen"))["link"]["key"]
+    async with client_for(services, "192.168.50.30", SERVER) as dashboard:
+        header = {remote.KEY_HEADER: key, **CHANGE}
+        assert (await dashboard.get("/api/assistant", headers=header)).status_code == 403
+        assert (await dashboard.post("/api/assistant/chat", headers=header, json={"question": "hi"})).status_code == 403
+        assert (await dashboard.put("/api/assistant", headers=header, json={"service": "grok"})).status_code == 403
+    assert services.settings.ai_service == ""
+
+
+async def test_an_ai_client_key_opens_the_mcp_server_only(services):
+    pytest.importorskip("mcp")
+    await allow_home_network(services)
+    async with client_for(services) as local:
+        made = (await local.post("/api/remote-access/links", json={"name": "Claude Code", "kind": "ai"}, headers=CHANGE)).json()
+    key = made["link"]["key"]
+    assert made["link"]["addresses"] == ["http://127.0.0.1:8710/mcp", "http://192.168.50.178:8710/mcp"]
+    initialize = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}}
+    mcp_headers = {"Accept": "application/json, text/event-stream", "Authorization": f"Bearer {key}"}
+    async with client_for(services, "192.168.50.30", SERVER) as laptop:
+        response = await laptop.post("/mcp", json=initialize, headers=mcp_headers)
+        assert response.status_code == 200 and response.json()["result"]["serverInfo"]["name"] == "ha-coap-fleet"
+        # Not a dashboard link: no page, no plants, no live events
+        for path in ("/", "/api/devices", "/api/wall"):
+            assert (await laptop.get(path, headers={remote.KEY_HEADER: key})).status_code == 403, path
+            assert (await laptop.get(f"{path}?key={key}")).status_code == 403, path
+    # Another device that isn't signed in, or other devices turned off: nothing
+    async with client_for(services, "192.168.50.30", SERVER) as laptop:
+        assert (await laptop.post("/mcp", json=initialize, headers={**mcp_headers, "Authorization": "Bearer x"})).status_code == 403
+    async with client_for(services) as local:
+        assert (await local.put("/api/remote-access", json={"enabled": False}, headers=CHANGE)).status_code == 200
+    async with client_for(services, "192.168.50.30", SERVER) as laptop:
+        assert (await laptop.post("/mcp", json=initialize, headers=mcp_headers)).status_code == 403
+    async with client_for(services) as local:  # on this computer the key still works
+        assert (await local.post("/mcp", json=initialize, headers=mcp_headers)).status_code == 200
+
+
 async def test_links_from_another_device_take_the_password_again(services):
     await allow_home_network(services)
     key = (await make_link(services))["link"]["key"]
@@ -396,6 +436,18 @@ async def test_links_from_another_device_take_the_password_again(services):
         await local.put("/api/remote-access", json={"enabled": False}, headers=CHANGE)
     async with client_for(services, "192.168.50.30", SERVER) as dashboard:
         assert (await dashboard.get("/api/wall", headers={remote.KEY_HEADER: key})).status_code == 403
+
+
+async def test_a_dashboard_link_sees_the_links_and_markers_but_doesnt_mark(services):
+    services.remote.configure(enabled=True, networks=["192.168.50.0/24"], password=PASSWORD)
+    key = {remote.KEY_HEADER: services.remote.create_link("kitchen tablet")}
+    services.db.add_marker(time.time(), "new router")
+    async with client_for(services, "192.168.50.30", SERVER) as tablet:
+        assert (await tablet.get("/api/network/board-links", headers=key)).status_code == 200   # the lenses
+        assert [m["text"] for m in (await tablet.get("/api/network/markers", headers=key)).json()] == ["new router"]
+        made = await tablet.post("/api/network/markers", json={"text": "moved"}, headers={**key, **CHANGE})
+        assert made.status_code == 403
+        assert (await tablet.delete("/api/network/markers/1", headers={**key, **CHANGE})).status_code == 403
 
 
 def test_a_dashboard_links_live_events(services, monkeypatch):
@@ -460,9 +512,9 @@ async def test_what_is_done_is_noted_with_who_did_it(services):
         assert (await dashboard.post(f"/api/alerts/{alert['id']}/dismiss", headers=header)).status_code == 200
     rows = [(r["kind"], r["message"], r["actor"]) for r in services.db.activity("1a2b3c4d")]
     assert rows == [
-        ("edit", "Changed: plant “basil” → “Thai basil”, notes, watering target 30 % → 25 %", "this computer"),
+        ("edit", "Changed: plant name “basil” → “Thai basil”, notes, watering target 30 % → 25 %", "this computer"),
         ("tank", "Water tank refilled", "Chrome on Android"),
-        ("edit", "Changed: plant “Thai basil” → “basil”", "the link “Kitchen”"),
+        ("edit", "Changed: plant name “Thai basil” → “basil”", "the link “Kitchen”"),
         ("dismiss", "Alert dismissed: needs water (soil under 25 %)", "the link “Kitchen”"),
     ]
     # Outside a request (the board's own news, automatic watering): no one, unless said
