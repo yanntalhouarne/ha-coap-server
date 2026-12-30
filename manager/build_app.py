@@ -10,8 +10,13 @@ import sys
 from pathlib import Path
 
 import PyInstaller.__main__
+from PyInstaller.utils.hooks import collect_submodules
 
 HERE = Path(__file__).resolve().parent
+
+# The MCP SDK (/mcp, loaded at its first request), without its command-line tool (mcp.cli), which
+# stops the collection when typer isn't installed (it's mcp[cli]'s, not ours)
+MCP_MODULES = collect_submodules("mcp", filter=lambda name: not name.startswith("mcp.cli"))
 
 PyInstaller.__main__.run([
     str(HERE / "run_manager.py"),
@@ -31,6 +36,8 @@ PyInstaller.__main__.run([
     "--collect-submodules", "smpclient",
     "--collect-submodules", "smp",
     "--collect-submodules", "anthropic",  # imported when the assistant first asks Claude
-    "--collect-submodules", "mcp", "--collect-submodules", "mcp_types",  # /mcp, loaded at its first request
+    "--collect-submodules", "mcp_types",
+    "--exclude-module", "mcp.cli",
+    *[arg for name in MCP_MODULES for arg in ("--hidden-import", name)],
 ])
 print(f"Built {HERE / 'dist' / ('hacoap-manager.exe' if sys.platform == 'win32' else 'hacoap-manager')}")
