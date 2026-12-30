@@ -4,7 +4,7 @@
 // The answers are the model's: drawn from a little markdown by building elements (text only ever as
 // text), with links only to the app's own pages (#…) or to https:// addresses.
 
-import { api, busy, h, notify, state, when } from './core.js';
+import { api, busy, h, notify, state, svg, when } from './core.js';
 import { ask, showText } from './dialog.js';
 import { SETUP_NAME, unixSetup, windowsSetup } from './mcpsetup.js';
 
@@ -122,6 +122,79 @@ function restore() {
   } catch { /* none */ }
 }
 
+// ------------------------------------------------------------------ speaking and listening (the browser's own)
+
+const icon = (...paths) => svg('svg', { viewBox: '0 0 24 24', width: '18', height: '18', fill: 'none', stroke: 'currentColor',
+  'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
+...paths.map((d) => svg('path', { d })));
+const MIC = ['M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z', 'M19 11a7 7 0 0 1-14 0', 'M12 18v3'];
+const SPEAKER = ['M11 5 6 9H3v6h3l5 4z', 'M15.5 8.5a5 5 0 0 1 0 7', 'M18.5 5.5a9 9 0 0 1 0 13'];
+
+// An answer as plain words, to be read aloud: its text, without the markdown's marks
+function spoken(item) {
+  return item.parts.filter((part) => part.kind === 'text').map((part) => part.text).join('\n')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')   // [basil](#device/…): basil
+    .replace(/^\s*\|?[-: |]+\|?\s*$/gm, '')       // a table's rule
+    .replace(/[*_`#>|]/g, ' ')
+    .replace(/^\s*[-+]\s+/gm, '')
+    .replace(/[ \t]+/g, ' ')
+    .trim();
+}
+
+const reader = { item: null };
+function readAloud(item) {
+  const speaking = reader.item === item;
+  speechSynthesis.cancel();
+  reader.item = null;
+  if (!speaking) {
+    const utterance = new SpeechSynthesisUtterance(spoken(item));
+    utterance.onend = utterance.onerror = () => { if (reader.item === item) { reader.item = null; render(); } };
+    reader.item = item;
+    speechSynthesis.speak(utterance);
+  }
+  render();
+}
+
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const mic = document.getElementById('chat-mic');
+const listening = { recognition: null, before: '' };
+
+function setListening(recognition) {
+  listening.recognition = recognition;
+  mic.classList.toggle('chat-mic-on', Boolean(recognition));
+  mic.setAttribute('aria-pressed', String(Boolean(recognition)));
+  mic.title = recognition ? 'Listening… (click to stop)' : 'Speak your question (click again to stop)';
+}
+
+// Speak a question: the words go in the box as they're heard, to check before sending
+function listen() {
+  if (listening.recognition) { listening.recognition.stop(); return; }
+  if (chat.running) return;
+  const recognition = new Recognition();
+  recognition.lang = navigator.language || 'en-US';
+  recognition.interimResults = true;
+  recognition.continuous = false;
+  listening.before = input.value.trim() ? `${input.value.trim()} ` : '';
+  recognition.onresult = (event) => {
+    const heard = Array.from(event.results, (result) => result[0].transcript).join('');
+    input.value = listening.before + heard;
+  };
+  recognition.onerror = (event) => {
+    if (event.error === 'no-speech' || event.error === 'aborted') return;
+    notify(event.error === 'not-allowed' || event.error === 'service-not-allowed'
+      ? (window.isSecureContext ? 'The browser didn\'t allow the microphone: allow it for this page in its settings.'
+        : 'The browser only allows the microphone on a secure address: open the app at its https:// address (the phone app\'s).')
+      : event.error === 'network' ? 'The browser couldn\'t reach its speech service (it needs the internet).'
+        : `The microphone didn't work (${event.error}).`, 'warning');
+  };
+  recognition.onend = () => {
+    setListening(null);
+    input.focus();
+  };
+  setListening(recognition);
+  try { recognition.start(); } catch { setListening(null); }
+}
+
 const tokens = (n) => (n >= 10000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
 // A change the assistant proposed (watering, a watering target...): nothing happens until Do it
@@ -161,8 +234,13 @@ function renderAnswer(item) {
     item === chat.running?.item ? thinking(item) : null,
     item.notices?.map((text) => h('div', { class: 'chat-notice text-body-secondary' }, text)),
     item.error ? h('div', { class: 'chat-error text-danger' }, item.error) : null,
-    item.usage ? h('div', { class: 'chat-usage text-body-secondary', title: 'Tokens this answer used: read (what the app sent) and written' },
-      `${tokens(item.usage.input_tokens)} tokens read · ${tokens(item.usage.output_tokens)} written`) : null);
+    item.usage ? h('div', { class: 'chat-usage text-body-secondary' },
+      'speechSynthesis' in window && item.parts.some((part) => part.kind === 'text')
+        ? h('button', { type: 'button', class: `btn btn-link btn-sm chat-speak${reader.item === item ? ' chat-speaking' : ''}`,
+          'aria-pressed': String(reader.item === item), title: reader.item === item ? 'Stop reading' : 'Read it aloud',
+          'aria-label': reader.item === item ? 'Stop reading' : 'Read it aloud', onclick: () => readAloud(item) }, icon(...SPEAKER)) : null,
+      h('span', { title: 'Tokens this answer used: read (what the app sent) and written' },
+        `${tokens(item.usage.input_tokens)} tokens read · ${tokens(item.usage.output_tokens)} written`)) : null);
 }
 
 // While the answer runs and nothing is being written (before it starts, after each look-up, when
@@ -200,6 +278,7 @@ function renderSoon() {  // the answer as it's written: once a frame
 
 function setRunning(running) {
   chat.running = running;
+  mic.disabled = Boolean(running);
   sendButton.classList.toggle('d-none', Boolean(running));
   stopButton.classList.toggle('d-none', !running);
   input.disabled = Boolean(running);
@@ -237,6 +316,7 @@ function handle(item, event) {
 async function send(question) {
   question = question.trim();
   if (!question || chat.running) return;
+  listening.recognition?.abort();
   const item = { role: 'assistant', parts: [], notices: [], error: null, usage: null, started: Date.now() };
   chat.items.push({ role: 'user', text: question }, item);
   const controller = new AbortController();
@@ -291,6 +371,8 @@ async function send(question) {
 
 async function newChat() {
   if (chat.running) return;
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  reader.item = null;
   if (chat.id) api('DELETE', `/api/assistant/chat/${encodeURIComponent(chat.id)}`, undefined, { quiet: true }).catch(() => {});
   Object.assign(chat, { id: null, items: [] });
   save();
@@ -321,6 +403,11 @@ input.addEventListener('keydown', (event) => {  // Enter sends, Shift+Enter is a
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); send(input.value); }
 });
 stopButton.addEventListener('click', () => chat.running?.controller.abort());
+if (Recognition) {   // not in Firefox: no button there (the phone keyboard's microphone still works)
+  mic.append(icon(...MIC));
+  mic.classList.remove('d-none');
+  mic.addEventListener('click', listen);
+}
 document.getElementById('chat-new').addEventListener('click', newChat);
 document.getElementById('chat-examples').replaceChildren(...EXAMPLES.map((text) =>
   h('button', { type: 'button', class: 'btn btn-sm btn-outline-secondary chat-example', onclick: () => send(text) }, text)));

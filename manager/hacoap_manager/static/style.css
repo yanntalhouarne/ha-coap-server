@@ -1807,6 +1807,18 @@ td.flip { display: table-cell; animation: flip-cell 1.4s ease-out; }
 @media (prefers-reduced-motion: reduce) { .chat-dots span { animation: none; opacity: .7; } }
 .chat-notice, .chat-error { font-size: .875rem; margin-top: .3rem; }
 .chat-usage { font-size: .75rem; margin-top: .35rem; }
+.chat-usage { display: flex; align-items: center; gap: .35rem; }
+.chat-speak { padding: 0 .15rem; line-height: 1; color: inherit; }
+.chat-speak:hover, .chat-speaking { color: var(--t-blue); }
+.chat-mic { display: inline-flex; align-items: center; justify-content: center; }
+.chat-mic-on {  /* (Bootstrap's own variables: its hover and focus styles would win otherwise) */
+  --bs-btn-color: #fff; --bs-btn-bg: var(--bs-danger); --bs-btn-border-color: var(--bs-danger);
+  --bs-btn-hover-color: #fff; --bs-btn-hover-bg: var(--bs-danger); --bs-btn-hover-border-color: var(--bs-danger);
+  --bs-btn-active-color: #fff; --bs-btn-active-bg: var(--bs-danger); --bs-btn-active-border-color: var(--bs-danger);
+  animation: chat-mic 1.2s ease-in-out infinite;
+}
+@keyframes chat-mic { 50% { box-shadow: 0 0 0 .3rem rgba(var(--bs-danger-rgb), .25); } }
+@media (prefers-reduced-motion: reduce) { .chat-mic-on { animation: none; } }
 .chat-examples { display: flex; flex-wrap: wrap; gap: .4rem; flex-basis: 100%; margin-bottom: .25rem; }
 .chat-example { border-radius: 1rem; }
 .chat-form { position: sticky; bottom: 1.75rem; /* over the status bar */ display: flex; gap: .5rem; align-items: flex-end; padding: .5rem 0; background: var(--t-bg); }
