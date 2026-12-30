@@ -512,9 +512,9 @@ async def test_what_is_done_is_noted_with_who_did_it(services):
         assert (await dashboard.post(f"/api/alerts/{alert['id']}/dismiss", headers=header)).status_code == 200
     rows = [(r["kind"], r["message"], r["actor"]) for r in services.db.activity("1a2b3c4d")]
     assert rows == [
-        ("edit", "Changed: plant “basil” → “Thai basil”, notes, watering target 30 % → 25 %", "this computer"),
+        ("edit", "Changed: plant name “basil” → “Thai basil”, notes, watering target 30 % → 25 %", "this computer"),
         ("tank", "Water tank refilled", "Chrome on Android"),
-        ("edit", "Changed: plant “Thai basil” → “basil”", "the link “Kitchen”"),
+        ("edit", "Changed: plant name “Thai basil” → “basil”", "the link “Kitchen”"),
         ("dismiss", "Alert dismissed: needs water (soil under 25 %)", "the link “Kitchen”"),
     ]
     # Outside a request (the board's own news, automatic watering): no one, unless said

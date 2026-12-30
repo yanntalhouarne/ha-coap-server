@@ -470,7 +470,7 @@ function renderPlant(details) {
         updateBadge(device.device_id)),
       h('div', { class: 'plant-name-actions' },
         h('button', { class: 'btn btn-sm btn-link plant-rename link-action', type: 'button', onclick: () => renamePlant(device) },
-          device.plant ? 'Rename' : 'Give it a name'),
+          device.plant ? 'Plant name' : 'Name the plant'),
         linkMode() ? null : h('button', { class: 'btn btn-sm btn-link plant-rename', type: 'button', onclick: () => moveToRoom(device) },
           device.location ? 'Room' : 'Put it in a room'))),
     h('section', { class: `soil-card${device.needs_water ? ' thirsty' : ''}`, 'data-board': id },
@@ -515,9 +515,10 @@ function reportCard(report) {
   return body ? h('section', { class: 'care-card report-card' }, h('div', { class: 'care-head' }, h('span', {}, 'watering, last 30 days')), body) : null;
 }
 
-// The plant's name (its plant field), from its page
+// The plant's name (its plant field), from its page; the board keeps its node name
 async function renamePlant(device) {
-  const value = await askText('What should this plant be called?', device.plant || '');
+  const value = await askText(`What plant is it? Its name, such as "spider plant" (${device.name || device.device_id} stays the board's name)`,
+    device.plant || '');
   if (value === null) return;
   await api('PATCH', devicePath(device), { plant: value.trim() });
   await loadPlant(device.device_id, simple.fromWall);

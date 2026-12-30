@@ -20,7 +20,7 @@ WATER_AGAIN_S = 10 * 60  # a plant watered this recently isn't watered again by 
 MAX_SNOOZE_H = 7 * 24
 TEXT_MAX = 80            # a plant's name or room
 
-BOARD = {"board": {"type": "string", "description": "The plant's name, the board's name (ha-coap-…) or its ID."}}
+BOARD = {"board": {"type": "string", "description": "The plant's name, the board's node name (ha-coap-…) or its ID."}}
 ALERT_ID = {"alert_id": {"type": "integer", "description": "The alert's id, from the alerts tool (an open one)."}}
 
 
@@ -142,7 +142,7 @@ def preview_plant(services, args):
     device = _device(services, args["board"])
     fields = _plant_fields(args)
     parts = []
-    for field, what in (("plant", "plant"), ("location", "room")):
+    for field, what in (("plant", "plant name"), ("location", "room")):
         if field in fields:
             old = device.get(field) or ""
             new = fields[field]
@@ -241,9 +241,9 @@ ACTIONS = [
      "run": set_watering_target, "confirm": True, "preview": preview_target, "idempotent": True},
     {"name": "set_plant_details", "title": "Name a plant, or set its room",
      "label": lambda a: f"Details of {a.get('board', '')}",
-     "description": "Sets what's in a board's pot (its plant, such as \"spider plant\") and/or its room (such as "
-                    "\"kitchen\"). Leave out what doesn't change; an empty string clears it. The board's own name "
-                    "(ha-coap-…) stays.",
+     "description": "Sets a board's plant name (what's in its pot, such as \"spider plant\": the name shown first "
+                    "everywhere) and/or its room (such as \"kitchen\"). Leave out what doesn't change; an empty "
+                    "string clears it. The board's node name (ha-coap-…) stays, shown next to the plant's.",
      "parameters": _params({**BOARD, "plant": {"type": "string", "description": "The plant's name."},
                             "room": {"type": "string", "description": "The room it's in."}}, ["board"]),
      "run": set_plant_details, "confirm": True, "preview": preview_plant, "idempotent": True},

@@ -200,7 +200,7 @@ def _access(services, client, host_header, cookies, key=None):
 
 
 # What each field a device's page changes is called, and its unit, for the activity log
-EDITED = {"name": ("name", ""), "plant": ("plant", ""), "location": ("room", ""), "address": ("address", ""),
+EDITED = {"name": ("node name", ""), "plant": ("plant name", ""), "location": ("room", ""), "address": ("address", ""),
           "water_below": ("watering target", " %"), "tank_ml": ("tank size", " ml"), "pump_ml_s": ("pump flow", " ml/s"),
           "tags": ("tags", "")}
 
@@ -518,6 +518,8 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         if s.db.device(device_id) is None:
             raise HTTPException(404, "Unknown device")
         fields = {k: str(v).strip() for k, v in body.items() if k in ("name", "notes", "address", "location", "plant")}
+        if "name" in fields and not fields["name"]:  # a node name cleared: the board's own again
+            fields["name"] = f"{discovery.NAME_PREFIX}-{device_id}"
         if "water_below" in body:
             value = body["water_below"]
             try:

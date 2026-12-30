@@ -302,6 +302,11 @@ class Database:
                 if (table, column) == ("alerts", "ended"):  # the ones dismissed before: long over
                     self._conn.execute("UPDATE alerts SET ended = cleared WHERE dismissed = 1")
         self._conn.executescript(SCHEMA)
+        # A board's own name typed in its plant's name ("ha-coap-7", from before a board had a node
+        # name of its own): moved to its node name, which was still the default (ha-coap-<ID>)
+        self._conn.execute("UPDATE devices SET name = trim(plant), plant = '' "
+                           "WHERE trim(plant) GLOB 'ha-coap-[0-9]*' AND trim(plant) NOT GLOB 'ha-coap-*[^0-9]*' "
+                           "AND name = 'ha-coap-' || device_id")
         self._conn.commit()
 
     def close(self):
