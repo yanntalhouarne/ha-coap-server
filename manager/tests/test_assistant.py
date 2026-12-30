@@ -176,7 +176,8 @@ class FakeOpenAI:
 async def test_a_question_through_a_service_in_openais_format(client, services):
     fake = FakeOpenAI()
     services.assistant.client_factory = lambda: httpx.AsyncClient(transport=httpx.MockTransport(fake))
-    await client.put("/api/assistant", json={"service": "grok", "model": "grok-4", "key": KEY}, headers=CHANGE)
+    await client.put("/api/assistant", json={"service": "grok", "model": "grok-4", "key": KEY, "web_search": False},
+                     headers=CHANGE)   # without web search: its chat API
     models = (await client.post("/api/assistant/models", json={}, headers=CHANGE)).json()["models"]
     assert [m["id"] for m in models] == ["grok-3-mini", "grok-4"]   # not the image model
 
@@ -246,7 +247,7 @@ async def test_a_question_through_gemini(services):
 
     await services.assistant.ask(None, "How is the orchid?", emit, 0)
     assert seen[0][0] == "/v1beta/models/gemini-3-pro:streamGenerateContent" and seen[0][1] == KEY
-    assert seen[0][2]["systemInstruction"]["parts"][0]["text"] == assistant.SYSTEM
+    assert seen[0][2]["systemInstruction"]["parts"][0]["text"] == assistant.system_prompt(False)  # no web search
     declared = seen[0][2]["tools"][0]["functionDeclarations"]
     assert "additionalProperties" not in json.dumps(declared)
     assert "parameters" not in next(d for d in declared if d["name"] == "fleet_overview")  # none to give
@@ -265,15 +266,22 @@ def claude_events(*events):
     return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
 
 
-def claude_message(blocks, stop_reason, input_tokens, output_tokens):
+def claude_message(blocks, stop_reason, input_tokens, output_tokens, container=None):
     events = [{"type": "message_start", "message": {
+        **({"container": {"id": container, "expires_at": "2026-12-29T12:00:00Z"}} if container else {}),
         "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-opus-5-5", "content": [],
         "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": input_tokens, "output_tokens": 1,
                                                                "cache_read_input_tokens": 100}}}]
     for i, block in enumerate(blocks):
         if block["type"] == "text":
-            events += [{"type": "content_block_start", "index": i, "content_block": {"type": "text", "text": ""}},
+            events += [{"type": "content_block_start", "index": i, "content_block": {"type": "text", "text": "",
+                                                                                        "citations": None}},
                        {"type": "content_block_delta", "index": i, "delta": {"type": "text_delta", "text": block["text"]}}]
+            for citation in block.get("citations", []):
+                events.append({"type": "content_block_delta", "index": i,
+                               "delta": {"type": "citations_delta", "citation": citation}})
+        elif block["type"] == "web_search_tool_result":   # the search's results: whole, at once
+            events.append({"type": "content_block_start", "index": i, "content_block": block})
         else:
             events += [{"type": "content_block_start", "index": i, "content_block": {**block, "input": {}}},
                        {"type": "content_block_delta", "index": i,
@@ -312,8 +320,9 @@ async def test_a_question_through_claude(services):
     assert KEY in (headers.get("x-api-key"), headers.get("authorization", "").removeprefix("Bearer "))   # (2.x: Bearer)
     assert "server-side-fallback-2026-07-01" in headers.get("anthropic-beta", "")
     assert first["model"] == "claude-opus-5-5" and first["fallbacks"] == "default" and first["stream"]
-    assert first["cache_control"] == {"type": "ephemeral"} and first["system"] == assistant.SYSTEM
-    assert all(t["eager_input_streaming"] for t in first["tools"])
+    assert first["cache_control"] == {"type": "ephemeral"} and first["system"] == assistant.system_prompt(True)
+    assert all(t["eager_input_streaming"] for t in first["tools"] if "input_schema" in t)
+    assert first["tools"][-1] == {"type": "web_search_20260318", "name": "web_search", "max_uses": 5}
     _, second = seen[1]
     assert second["messages"][1]["content"][1] == {"type": "tool_use", "id": "toolu_1", "name": "alerts", "input": {"days": 3}}
     result = second["messages"][2]["content"][0]
@@ -321,6 +330,142 @@ async def test_a_question_through_claude(services):
     assert [e["type"] for e in events] == ["chat", "text", "tool", "text", "done"]
     assert "".join(e["text"] for e in events if e["type"] == "text") == "Let me look. Basil needs water."
     assert events[-1] == {"type": "done", "input_tokens": 3400, "output_tokens": 60}   # (the cache read counted)
+
+
+async def test_claude_searches_the_web(services):
+    httpx2 = pytest.importorskip("httpx2")
+    anthropic = pytest.importorskip("anthropic")
+    seen = []
+    page = "https://example.org/spider-plant-care"
+
+    def handler(request):
+        seen.append(json.loads(request.content))
+        if len(seen) == 1:   # it searched, and the service paused its turn there
+            text = claude_message([
+                {"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search",
+                 "input": {"query": "spider plant soil moisture"}},
+                {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1", "content": [
+                    {"type": "web_search_result", "url": page, "title": "Spider plant care", "encrypted_content": "e",
+                     "page_age": None}]}], "pause_turn", 900, 30, container="container_1")
+        else:
+            text = claude_message([{"type": "text", "text": "Spider plants like their soil lightly moist.", "citations": [
+                {"type": "web_search_result_location", "url": page, "title": "Spider plant care",
+                 "encrypted_index": "i", "cited_text": "Keep the soil lightly moist"}]}], "end_turn", 1500, 20)
+        return httpx2.Response(200, text=text, headers={"content-type": "text/event-stream"})
+
+    services.assistant.client_factory = lambda: anthropic.DefaultAsyncHttpxClient(transport=httpx2.MockTransport(handler))
+    services.settings.update({"ai_service": "claude", "ai_model": "claude-opus-5-5"})
+    services.assistant.keys.set("claude", KEY)
+    events = []
+
+    async def emit(event):
+        events.append(event)
+
+    await services.assistant.ask(None, "What soil moisture does a spider plant like?", emit, 0)
+    assert len(seen) == 2
+    resumed = seen[1]["messages"]
+    assert [m["role"] for m in resumed] == ["user", "assistant"]   # the paused turn as it came, no "continue"
+    assert seen[1]["container"] == "container_1"   # in the same container (the search's filtering)
+    assert [b["type"] for b in resumed[1]["content"]] == ["server_tool_use", "web_search_tool_result"]
+    assert [e["label"] for e in events if e["type"] == "tool"] == ["Searched the web: spider plant soil moisture"]
+    text = "".join(e["text"] for e in events if e["type"] == "text")
+    assert text == f"Spider plants like their soil lightly moist.\n\nSources: [Spider plant care]({page})"
+    assert services.assistant.usage.month()[0]["searches"] == 1
+    # The setting off: no search tool, and the instructions say so
+    services.settings.update({"ai_web_search": False})
+    await services.assistant.ask(None, "And a fern?", emit, 0)
+    assert all(t.get("name") != "web_search" for t in seen[-1]["tools"])
+    assert seen[-1]["system"] == assistant.system_prompt(False)
+    assert aiproviders.claude_search_tool("claude-haiku-4-5-20251001")["type"] == "web_search_20250305"
+    assert aiproviders.claude_search_tool("claude-sonnet-4-6")["type"] == "web_search_20260318"
+
+
+# ------------------------------------------------------------------ the Responses API (Grok, OpenAI: web search)
+
+
+def responses_events(*events):
+    return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events) + "data: [DONE]\n\n"
+
+
+class FakeResponses:
+    """Grok's Responses API: the first answer searches the web and calls fleet_overview, the next one
+    answers with a page it cites. 'refuse_search': a model that won't take web search."""
+
+    def __init__(self, refuse_search=False):
+        self.requests, self.refuse_search = [], refuse_search
+
+    def __call__(self, request):
+        body = json.loads(request.content)
+        self.requests.append({"path": request.url.path, "body": body})
+        tools = [t["type"] for t in body["tools"]]
+        if self.refuse_search and "web_search" in tools:
+            return httpx.Response(400, json={"error": {"message": "Model grok-3 does not support the web_search tool"}})
+        searched = "web_search" in tools
+        if not any(i.get("type") == "function_call_output" for i in body["input"]):
+            output = [{"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "Zm9v"},
+                      *([{"type": "web_search_call", "id": "ws_1", "status": "completed",
+                          "action": {"type": "search", "query": "spider plant soil moisture"}}] if searched else []),
+                      {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "fleet_overview",
+                       "arguments": "{}"}]
+            return httpx.Response(200, text=responses_events(
+                *({"type": "response.output_item.done", "item": item} for item in output),
+                {"type": "response.completed", "response": {"status": "completed", "output": output,
+                                                            "usage": {"input_tokens": 1000, "output_tokens": 50}}}),
+                headers={"content-type": "text/event-stream"})
+        text = "Spider plants like lightly moist soil: 40 to 60 %. Your basil is at 25 %."
+        message = {"type": "message", "id": "msg_1", "role": "assistant", "status": "completed", "content": [
+            {"type": "output_text", "text": text, "annotations": [
+                {"type": "url_citation", "url": "https://example.org/spider", "title": "1", "start_index": 0,
+                 "end_index": 10}]}]}
+        return httpx.Response(200, text=responses_events(
+            {"type": "response.output_text.delta", "delta": text[:20]},
+            {"type": "response.output_text.delta", "delta": text[20:]},
+            {"type": "response.completed", "response": {"status": "completed", "output": [message],
+                                                        "usage": {"input_tokens": 1800, "output_tokens": 40}}}),
+            headers={"content-type": "text/event-stream"})
+
+
+async def test_grok_searches_the_web_through_its_responses_api(client, services):
+    fake = FakeResponses()
+    services.assistant.client_factory = lambda: httpx.AsyncClient(transport=httpx.MockTransport(fake))
+    state = (await client.put("/api/assistant", json={"service": "grok", "model": "grok-4.3", "key": KEY},
+                              headers=CHANGE)).json()
+    assert state["web_search"] is True and "grok" in state["search_services"]   # on by default
+    response = await client.post("/api/assistant/chat", json={"message": "What does a spider plant like?"},
+                                 headers=CHANGE)
+    events = events_of(response.text)
+    first, second = fake.requests[0], fake.requests[1]
+    assert first["path"] == "/v1/responses" and first["body"]["store"] is False and first["body"]["stream"]
+    assert first["body"]["instructions"] == assistant.system_prompt(True)
+    assert first["body"]["include"] == ["reasoning.encrypted_content"]
+    assert {"type": "web_search"} in first["body"]["tools"]
+    function = next(t for t in first["body"]["tools"] if t.get("name") == "board_details")
+    assert function["type"] == "function" and "parameters" in function   # flat, as the Responses API takes them
+    assert first["body"]["input"][0]["role"] == "user"
+    # The answer's items go back as they came, then the look-up's result
+    assert [i.get("type") for i in second["body"]["input"][1:]] == ["reasoning", "web_search_call", "function_call",
+                                                                     "function_call_output"]
+    assert second["body"]["input"][1]["encrypted_content"] == "Zm9v"
+    assert second["body"]["input"][-1]["call_id"] == "call_1"
+    assert [e["label"] for e in events if e["type"] == "tool"] == ["Searched the web: spider plant soil moisture",
+                                                                   "The fleet at a glance"]
+    text = "".join(e["text"] for e in events if e["type"] == "text")
+    assert text.endswith("Your basil is at 25 %.\n\nSources: [example.org](https://example.org/spider)")
+    assert events[-1] == {"type": "done", "input_tokens": 2800, "output_tokens": 90}
+    assert (await client.get("/api/assistant")).json()["usage"][0]["searches"] == 1
+    # Turned off: back to its chat API, in a new conversation
+    await client.put("/api/assistant", json={"web_search": False}, headers=CHANGE)
+    assert services.assistant.searching() is False
+
+
+async def test_a_model_that_wont_search_answers_without_it(client, services):
+    fake = FakeResponses(refuse_search=True)
+    services.assistant.client_factory = lambda: httpx.AsyncClient(transport=httpx.MockTransport(fake))
+    await client.put("/api/assistant", json={"service": "grok", "model": "grok-3", "key": KEY}, headers=CHANGE)
+    events = events_of((await client.post("/api/assistant/chat", json={"message": "hi"}, headers=CHANGE)).text)
+    assert [r["body"]["tools"][-1].get("type") for r in fake.requests] == ["web_search", "function", "function"]
+    assert {"type": "notice", "text": "This model wouldn't search the web: it answered from what it knows."} in events
+    assert events[-1]["type"] == "done"
 
 
 def test_every_service_is_known():

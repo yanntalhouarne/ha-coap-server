@@ -2026,7 +2026,7 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
 
     @app.put("/api/assistant")
     async def assistant_set(request: Request, body: dict):
-        """{service, model, base_url, key}: a key of null keeps the saved one, "" removes it."""
+        """{service, model, base_url, key, web_search}: a key of null keeps the saved one, "" removes it."""
         _assistant_allowed(request)
         service_id = str(body.get("service", s.settings.ai_service) or "")
         if service_id and service_id not in aiproviders.SERVICE:
@@ -2036,7 +2036,9 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
             raise _bad_request("The address starts with http:// or https://")
         changed = service_id != s.settings.ai_service
         model = str(body.get("model", "" if changed else s.settings.ai_model) or "").strip()[:120]
-        s.settings.update({"ai_service": service_id, "ai_model": model, "ai_base_url": base_url})
+        web_search = bool(body.get("web_search", s.settings.ai_web_search))
+        s.settings.update({"ai_service": service_id, "ai_model": model, "ai_base_url": base_url,
+                           "ai_web_search": web_search})
         config.save_settings(s.data_dir, s.settings)
         if service_id and body.get("key") is not None:
             s.assistant.keys.set(service_id, str(body["key"]))

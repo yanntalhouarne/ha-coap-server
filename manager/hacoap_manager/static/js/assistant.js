@@ -16,6 +16,7 @@ const EXAMPLES = [
   'Which board has the weakest link?',
   'Are all the boards on the newest firmware?',
   'What happened while I was away?',
+  'Are my watering targets right for each plant?',
 ];
 
 const chat = { id: null, items: [], running: null, info: null };
@@ -282,7 +283,15 @@ function showService() {
   field('ai-key-col').classList.toggle('d-none', !service);
   field('ai-model-col').classList.toggle('d-none', !service);
   field('ai-buttons').classList.toggle('d-none', !service);
+  field('ai-search-col').classList.toggle('d-none', !service);
   if (!service) return;
+  const searches = (settings.info.search_services || []).includes(service.id);
+  field('ai-search').disabled = !searches;
+  field('ai-search').checked = searches && settings.info.web_search;  // off where it can't, the choice kept
+  field('ai-search-hint').textContent = searches
+    ? 'For what the app can\'t answer, such as a plant\'s care: the service searches the web itself and links the pages. '
+      + 'Each search is billed by the service (with Claude and OpenAI, about a cent).'
+    : `${service.label} can't search the web here: it answers general questions from what the model knows.`;
   const current = service.id === settings.info.service;
   if (own && !field('ai-url').value) field('ai-url').value = current ? settings.info.base_url : service.base_url;
   field('ai-url').placeholder = service.base_url || 'https://…/v1';
@@ -296,11 +305,14 @@ function showService() {
 
 function renderUsage(rows) {
   if (!rows.length) { field('ai-usage').replaceChildren(h('span', { class: 'text-body-secondary' }, 'No questions this month yet.')); return; }
+  const searched = rows.some((r) => r.searches);
   field('ai-usage').replaceChildren(h('div', { class: 'mb-1' }, 'This month:'), h('table', { class: 'table table-sm w-auto mb-0' },
     h('thead', {}, h('tr', {}, h('th', {}, 'Service and model'), h('th', { class: 'text-end' }, 'Questions'),
-      h('th', { class: 'text-end' }, 'Tokens read'), h('th', { class: 'text-end' }, 'Tokens written'))),
+      h('th', { class: 'text-end' }, 'Tokens read'), h('th', { class: 'text-end' }, 'Tokens written'),
+      searched ? h('th', { class: 'text-end' }, 'Web searches') : null)),
     h('tbody', {}, rows.map((r) => h('tr', {}, h('td', {}, `${r.service} · ${r.model}`), h('td', { class: 'text-end' }, r.questions),
-      h('td', { class: 'text-end' }, r.input_tokens.toLocaleString()), h('td', { class: 'text-end' }, r.output_tokens.toLocaleString()))))));
+      h('td', { class: 'text-end' }, r.input_tokens.toLocaleString()), h('td', { class: 'text-end' }, r.output_tokens.toLocaleString()),
+      searched ? h('td', { class: 'text-end' }, (r.searches || 0).toLocaleString()) : null)))));
 }
 
 export async function loadAssistantSettings() {
@@ -319,7 +331,8 @@ export async function loadAssistantSettings() {
 
 function typed() {
   const service = field('ai-service').value;
-  return { service, base_url: ['ollama', 'custom'].includes(service) ? field('ai-url').value.trim() : '', key: field('ai-key').value.trim() || null };
+  return { service, base_url: ['ollama', 'custom'].includes(service) ? field('ai-url').value.trim() : '', key: field('ai-key').value.trim() || null,
+    web_search: field('ai-search').disabled ? settings.info.web_search : field('ai-search').checked };
 }
 
 field('ai-service').addEventListener('change', () => { field('ai-url').value = ''; showService(); });

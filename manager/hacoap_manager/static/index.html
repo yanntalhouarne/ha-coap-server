@@ -1302,6 +1302,7 @@
             <p class="small text-body-secondary mb-2">Ask questions about the fleet in plain words, on the
               <a href="#ask">Ask</a> page, answered by an AI service with your own key. It looks things up in the app
               (readings, alerts, the network, firmware) and only reads: it never waters, renames or updates anything.
+              General questions too, such as what a plant likes, from what the model knows or the web.
               What it looks up, plant names and notes included, goes to the service you choose; Ollama keeps it on a
               computer of yours.</p>
             <p class="small text-body-secondary mb-2">The service bills the key for each question, usually a few cents
@@ -1326,6 +1327,13 @@
                 <input class="form-control form-control-sm" id="ai-model" list="ai-models" autocomplete="off"
                        placeholder="Check lists them">
                 <datalist id="ai-models"></datalist>
+              </div>
+              <div class="col-12 d-none" id="ai-search-col">
+                <div class="form-check form-switch mb-0">
+                  <input class="form-check-input" type="checkbox" role="switch" id="ai-search">
+                  <label class="form-check-label small" for="ai-search">Search the web</label>
+                </div>
+                <div class="form-text" id="ai-search-hint"></div>
               </div>
               <div class="col-12 d-flex flex-wrap gap-2 align-items-center">
                 <button class="btn btn-sm btn-primary" type="submit">Save</button>

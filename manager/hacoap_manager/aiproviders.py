@@ -4,11 +4,18 @@
 
 Each one keeps a conversation in its own format (a list of messages, as its API takes them back),
 and does one turn at a time: the model's answer streamed as it's written, and the tools it wants
-called. The assistant runs the tools and gives their results back for the next turn."""
+called. The assistant runs the tools and gives their results back for the next turn.
+
+Searching the web (Settings → AI assistant → Search the web): the service's own search, run on its
+side, next to the app's tools: Claude's web search tool, and for OpenAI and Grok their Responses API
+(/responses) with its web_search tool, which their chat API (/chat/completions) doesn't take. Gemini,
+Ollama and the other services answer from what the model knows."""
 
 import json
 import logging
+import re
 from dataclasses import dataclass, field
+from urllib.parse import urlparse
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +44,16 @@ TIMEOUT_S = 180
 # Model lists also hold models that can't chat: left out (OpenAI's, by their name)
 NOT_CHAT = ("embed", "tts", "whisper", "dall-e", "image", "audio", "realtime", "moderation", "transcribe", "search",
             "davinci", "babbage", "sora", "computer-use", "codex")
+# The services that can search the web next to the app's tools
+SEARCH_SERVICES = ("claude", "openai", "grok")
+MAX_SEARCHES = 5   # Claude's searches in one turn, at most (each is billed)
+# Claude models before 4.6 take the basic web search tool; the others the newer one
+OLD_CLAUDE = re.compile(r"^claude-(3|(opus|sonnet|haiku)-4(-[0-5])?(-\d{8})?$)")
+
+
+def claude_search_tool(model):
+    kind = "web_search_20250305" if OLD_CLAUDE.match(model or "") else "web_search_20260318"
+    return {"type": kind, "name": "web_search", "max_uses": MAX_SEARCHES}
 
 
 class AIError(Exception):
@@ -58,6 +75,21 @@ class Turn:
     input_tokens: int = 0
     output_tokens: int = 0
     stopped: str = ""   # "" (answered or calling tools), "length" (cut off), "refusal" (declined)
+    paused: bool = False                           # the service paused its own work (its searches): ask again
+    searches: list = field(default_factory=list)   # what it searched the web for, on its side
+    search_unavailable: bool = False               # the model wouldn't take web search: answered without it
+
+
+def _sources_line(sources, text):
+    """'Sources: [site](url) · …' for the pages an answer cites that it doesn't link already, or ''."""
+    seen, links = set(), []
+    for url, title in sources:
+        if not url or url in seen or url in text or not url.startswith("https://"):
+            continue
+        seen.add(url)
+        label = title if title and not title.isdigit() else urlparse(url).netloc.removeprefix("www.")
+        links.append(f"[{label.replace('[', '(').replace(']', ')')}]({url})")
+    return f"\n\nSources: {' · '.join(links[:8])}" if links else ""
 
 
 def _json_arguments(text):
@@ -72,10 +104,12 @@ def _json_arguments(text):
 
 
 class ClaudeService:
-    def __init__(self, key, model, client_factory=None):
+    def __init__(self, key, model, client_factory=None, search=False):
         self.key, self.model = key, model or DEFAULT_MODEL["claude"]
+        self.search = search
         self._client_factory = client_factory  # the tests: an HTTP client (httpx2) with a fake Anthropic
         self._client = None
+        self.container = None  # the newer web search filters its results in a container: kept for a paused turn
 
     def client(self):
         if self._client is None:
@@ -131,8 +165,11 @@ class ClaudeService:
             for call, text, error in results]})
 
     async def turn(self, messages, system, tools, on_text):
-        params = {"model": self.model, "max_tokens": MAX_TOKENS, "system": system, "tools": self.tools(tools),
+        params = {"model": self.model, "max_tokens": MAX_TOKENS, "system": system,
+                  "tools": self.tools(tools) + ([claude_search_tool(self.model)] if self.search else []),
                   "messages": messages, "cache_control": {"type": "ephemeral"}}
+        if self.container:
+            params["extra_body"] = {"container": self.container}
         client = self.client()
         try:
             if self.model in FALLBACK_MODELS:
@@ -152,13 +189,27 @@ class ClaudeService:
             if error is None:
                 raise
             raise error from exc
-        # The whole answer goes back as it came (its thinking included): the next turn needs it
+        # The whole answer goes back as it came (its thinking and searches included): the next turn needs it
         messages.append({"role": "assistant", "content": message.content})
+        container = getattr(message, "container", None)
+        if container is not None and getattr(container, "id", None):
+            self.container = container.id
         usage = message.usage
         turn = Turn(text="".join(b.text for b in message.content if b.type == "text"),
                     input_tokens=(usage.input_tokens or 0) + (getattr(usage, "cache_read_input_tokens", 0) or 0)
                     + (getattr(usage, "cache_creation_input_tokens", 0) or 0),
                     output_tokens=usage.output_tokens or 0)
+        turn.searches = [str((b.input or {}).get("query", "")) for b in message.content
+                         if b.type == "server_tool_use" and b.name == "web_search" and isinstance(b.input, dict)]
+        sources = [(getattr(c, "url", None), getattr(c, "title", None)) for b in message.content if b.type == "text"
+                   for c in (getattr(b, "citations", None) or [])]
+        line = _sources_line(sources, turn.text)
+        if line:
+            await on_text(line)
+            turn.text += line
+        if message.stop_reason == "pause_turn":  # its searches took long: the next request carries on
+            turn.paused = True
+            return turn
         if message.stop_reason == "refusal":
             turn.stopped = "refusal"
             return turn
@@ -323,6 +374,127 @@ class OpenAIFormatService:
         return turn
 
 
+# ------------------------------------------------------------------ the Responses API (OpenAI, Grok: with web search)
+
+
+class ResponsesService(OpenAIFormatService):
+    """OpenAI's Responses API, which Grok (xAI) takes too: the app's tools and the service's own web
+    search in one request. Stateless (store: false): the conversation is the list of input items,
+    each answer's output items added as they came (its reasoning, encrypted, and its searches), then
+    the tools' results."""
+
+    def __init__(self, key, model, base_url, label="The service", client_factory=None, search=True):
+        super().__init__(key, model, base_url, label, client_factory)
+        self.search = search
+        self.include = True   # the reasoning, encrypted, to send back: a model that doesn't reason may refuse it
+
+    def tools(self, definitions):
+        tools = [{"type": "function", "name": t["name"], "description": t["description"], "parameters": t["parameters"]}
+                 for t in definitions]
+        return tools + ([{"type": "web_search"}] if self.search else [])
+
+    @staticmethod
+    def add_user(messages, text):
+        messages.append({"role": "user", "content": text})
+
+    @staticmethod
+    def add_results(messages, results):
+        for call, text, _ in results:
+            messages.append({"type": "function_call_output", "call_id": call.id, "output": text})
+
+    def _body(self, messages, system, tools):
+        body = {"model": self.model, "instructions": system, "input": messages, "tools": self.tools(tools),
+                "stream": True, "store": False}
+        if self.include:
+            body["include"] = ["reasoning.encrypted_content"]
+        return body
+
+    async def _stream(self, body, on_text):
+        """(the final response, the output items seen, whether its text was streamed): None for the response
+        when the service answered with an error (raised), or (status, body) of a refusal to retry."""
+        items, streamed, final = [], False, None
+        async with await self._request("POST", "/responses", json=body) as response:
+            if response.status_code != 200:
+                return None, (response.status_code, (await response.aread()).decode("utf-8", "replace")), False
+            async for event in _sse(response):
+                kind = event.get("type", "")
+                if kind == "response.output_text.delta" and event.get("delta"):
+                    streamed = True
+                    await on_text(event["delta"])
+                elif kind == "response.output_item.done" and isinstance(event.get("item"), dict):
+                    items.append(event["item"])
+                elif kind in ("response.completed", "response.incomplete", "response.failed"):
+                    final = event.get("response") or {}
+                elif kind == "error" or event.get("error") and not kind.startswith("response."):
+                    raise AIError(f"{self.label}: {_error_text(200, json.dumps(event))}")
+        return final, items, streamed
+
+    async def turn(self, messages, system, tools, on_text):
+        import httpx
+        if not self.model:
+            raise AIError("Pick a model first (Settings → AI assistant)")
+        turn = Turn()
+        try:
+            for _ in range(3):  # again without what the model refused: the encrypted reasoning, then web search
+                final, items, streamed = await self._stream(self._body(messages, system, tools), on_text)
+                if final is not None:
+                    break
+                status, text = items
+                lowered = text.lower()
+                if status == 400 and self.include and ("encrypted" in lowered or "include" in lowered):
+                    self.include = False
+                elif status == 400 and self.search and ("web_search" in lowered or "tool" in lowered):
+                    self.search, turn.search_unavailable = False, True
+                else:
+                    raise self._status_error(status, text)
+            else:
+                raise self._status_error(*items)
+        except httpx.HTTPError as exc:
+            raise AIError(f"{self.label} can't be reached at {self.base_url}: {exc}") from exc
+        if final is None:
+            raise AIError(f"{self.label}'s answer stopped before its end: ask again")
+        if final.get("status") == "failed" or final.get("error"):
+            raise AIError(f"{self.label}: {_error_text(200, json.dumps(final.get('error') or final))}")
+        output = final.get("output") or items
+        usage = final.get("usage") or {}
+        turn.input_tokens = int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0)
+        turn.output_tokens = int(usage.get("output_tokens") or usage.get("completion_tokens") or 0)
+        texts, sources, refused = [], [], False
+        for item in output:
+            if item.get("type") == "message":
+                for part in item.get("content") or []:
+                    if part.get("type") == "output_text":
+                        texts.append(part.get("text") or "")
+                        sources += [(a.get("url"), a.get("title")) for a in part.get("annotations") or []
+                                    if a.get("type") == "url_citation"]
+                    elif part.get("type") == "refusal":
+                        refused = True
+            elif item.get("type") == "web_search_call":
+                action = item.get("action") or {}
+                queries = action.get("queries") or ([action["query"]] if action.get("query") else [])
+                turn.searches += [str(q) for q in queries] or ["(a search)"]
+        turn.text = "".join(texts)
+        if turn.text and not streamed:  # a service that sends its text only at the end
+            await on_text(turn.text)
+        line = _sources_line(sources, turn.text)
+        if line:
+            await on_text(line)
+            turn.text += line
+        messages.extend(output)  # every item as it came: the next request needs them, in order
+        reason = (final.get("incomplete_details") or {}).get("reason", "")
+        if final.get("status") == "incomplete":
+            turn.stopped = "refusal" if reason == "content_filter" else "length"
+            return turn
+        if refused and not turn.text:
+            turn.stopped = "refusal"
+            return turn
+        for i, item in enumerate(i for i in output if i.get("type") == "function_call"):
+            arguments = _json_arguments(item.get("arguments"))
+            turn.calls.append(ToolCall(item.get("call_id") or f"call_{len(messages)}_{i}", item.get("name", ""),
+                                       arguments or {}, "" if arguments is not None else item.get("arguments") or "(none)"))
+        return turn
+
+
 # ------------------------------------------------------------------ Gemini
 
 
@@ -440,12 +612,16 @@ class GeminiService(OpenAIFormatService):
         return turn
 
 
-def make_service(service_id, key, model, base_url="", client_factory=None):
+def make_service(service_id, key, model, base_url="", client_factory=None, search=False):
+    """search: with the service's own web search, where it has one (SEARCH_SERVICES)."""
     info = SERVICE.get(service_id)
     if info is None:
         raise AIError("Choose an AI service first (Settings → AI assistant)")
+    search = search and service_id in SEARCH_SERVICES
     if info["kind"] == "anthropic":
-        return ClaudeService(key, model, client_factory)
+        return ClaudeService(key, model, client_factory, search=search)
     if info["kind"] == "gemini":
         return GeminiService(key, model, base_url or info["base_url"], client_factory)
+    if search:
+        return ResponsesService(key, model, base_url or info["base_url"], info["who"], client_factory)
     return OpenAIFormatService(key, model, base_url or info["base_url"], info["who"], client_factory)

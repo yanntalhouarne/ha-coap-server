@@ -58,6 +58,7 @@ class Settings:
     ai_service: str = ""
     ai_model: str = ""
     ai_base_url: str = ""
+    ai_web_search: bool = True      # the service's own web search, where it has one (Claude, OpenAI, Grok)
 
     def link_settings(self):
         return LinkSettings(udp_port=self.smp_port, udp_mtu=self.udp_mtu, serial_buffer=self.serial_buffer,

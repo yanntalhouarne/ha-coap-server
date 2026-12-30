@@ -35,7 +35,7 @@ export const settingLabels = {
 };
 export const SETTINGS_ELSEWHERE = new Set(['home_assistant_url', 'grafana_board_panels', 'grafana_network_panels',
   'weather_place', 'weather_latitude', 'weather_longitude',
-  'border_router_container', 'away_until', 'ai_service', 'ai_model', 'ai_base_url']);  // set in their own cards (the Border router tab, Going away), never shown raw
+  'border_router_container', 'away_until', 'ai_service', 'ai_model', 'ai_base_url', 'ai_web_search']);  // set in their own cards (the Border router tab, Going away), never shown raw
 // The pages of Settings (#settings/<page>), in the menu's order. The cards of the page say which
 // page they're on (data-page); the settings below go in a card per page, each with its Save
 export const SETTINGS_PAGES = [
