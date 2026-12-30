@@ -3,8 +3,11 @@ answered by the AI service the user chose (aiproviders.py), with their own key.
 
 The model reads the app's data through tools that only read: the fleet at a glance, one board in
 detail, its readings over time, the alerts, the activity log, the network, the firmware and
-updates, a summary of the last days, and the weather. It can't change anything: no watering,
-updates, restarts, renames or settings. It's told where in the app those are done. General
+updates, a summary of the last days, and the weather. It can also do a few things (aiactions.py):
+a beep or a board read again at once; watering, a watering target, a plant's name or room, and
+snoozing or dismissing an alert only once the user clicks Do it on the page (decide): until then
+the model hears that it waits for them, and their choice comes with the next question. Updates,
+restarts, the boards' settings and the app's settings stay in the app: it's told where. General
 questions (a plant's care...) it answers from what the model knows, and with Search the web on
 (Settings → AI assistant), from the service's own web search where it has one (aiproviders.py).
 
@@ -26,6 +29,7 @@ from pathlib import Path
 
 from . import aiproviders, fleet, linkhealth, network, summary
 from .aiproviders import AIError
+from .db import current_actor
 from .inventory import reset_text
 from .naming import board_name, display_name
 
@@ -37,6 +41,8 @@ MAX_STEPS = 10            # rounds of tool calls for one question, at most
 MAX_RESULT_CHARS = 40000  # a tool's answer is cut at this (about 10k tokens)
 MAX_CHAT_TOKENS = 150000  # a conversation this long (its last question's input) has to start again
 MAX_QUESTION_CHARS = 4000
+PROPOSAL_TTL_S = 10 * 60  # a Do it button works this long
+MAX_PROPOSALS = 20
 DAY = 86400
 
 SYSTEM = """You are the assistant inside the HA-CoAP fleet manager, a web app that looks after a small \
@@ -65,11 +71,17 @@ Never guess a number, a name or a time about it: when the data doesn't say, say 
 temperature it likes, how often to water it, its problems), gardening, Thread and radio in general. \
 Answer them from what you know, plainly, and say when it's general advice rather than the fleet's \
 data. When it helps, relate it to the user's own plant: look up its readings and watering target, and \
-say where to change the target (the plant's page, Plants & watering).
-- You can only read. You can't water, update, restart, rename, or change any setting. When asked to, \
-say where in the app it's done: a plant's Water button (Plants, or the board's page), Alerts, \
-Devices (each board's page), the Network map, Charts, Firmware (Update boards, Build, Images, \
-History), Settings.
+offer to change the target if it's off.
+- You can also do a few things with the action tools: water a plant (its usual run), set a plant's \
+watering target, set its plant's name or its room, and snooze or dismiss an alert. These wait for the \
+user: the page shows what you propose with a Do it button, so nothing has changed until they click \
+it. Never say it's done; say what you've proposed. When they ask for one of these, propose it with the \
+tool rather than asking them to confirm in words. Beeping a board and reading it again run at once. \
+Before watering, look at the plant and say why, unless the user asked for it outright.
+- Everything else is done in the app, not by you; say where: firmware updates (Firmware → Update \
+boards), a board's radio settings, restart or removal (its page), the app's settings (Settings). By \
+hand, a plant's watering target is on its page → About this device → Edit → "Needs water below (%)"; \
+the default for every plant, Settings → Plants & watering.
 - Be brief and plain, for someone who isn't an engineer unless they ask like one: the answer first, \
 then the few numbers behind it. Call plants by their name (the tools' "name").
 - Link to a board's page with its "page" from the tools, as a markdown link: [basil](#device/1a2b3c4d). \
@@ -642,7 +654,8 @@ def run_tool(services, clock, name, arguments):
 
 
 def tool_label(name, arguments):
-    tool = TOOL.get(name)
+    from . import aiactions
+    tool = TOOL.get(name) or aiactions.ACTION.get(name)
     try:
         return tool["label"](arguments or {}) if tool else name
     except Exception:  # noqa: BLE001
@@ -663,6 +676,18 @@ class Chat:
     used: float = field(default_factory=time.time)
     input_tokens: int = 0     # the last question's (how long the conversation has got)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    notes: list = field(default_factory=list)  # what the user decided since (Do it, Cancel): told with the next question
+
+
+@dataclass
+class Proposal:
+    """A change the model proposed, waiting for the user's Do it (or Cancel) on the page."""
+    id: str
+    chat_id: str
+    name: str
+    arguments: dict
+    summary: str
+    created: float = field(default_factory=time.time)
 
 
 class Assistant:
@@ -671,6 +696,7 @@ class Assistant:
         self.keys = KeyStore(services.data_dir)
         self.usage = Usage(services.data_dir)
         self.chats = {}
+        self.proposals = {}
         self.client_factory = client_factory  # the tests give a fake service (OpenAI's format, Gemini)
         self.make_service = aiproviders.make_service
 
@@ -738,12 +764,83 @@ class Assistant:
 
     def forget(self, chat_id):
         self.chats.pop(chat_id, None)
+        for proposal in [p for p in self.proposals.values() if p.chat_id == chat_id]:
+            del self.proposals[proposal.id]
 
-    async def ask(self, chat_id, question, emit, offset_min=None):
+    # The changes it proposes (aiactions.py): the page's Do it or Cancel
+
+    @staticmethod
+    def actor(who):
+        """Who an action is noted as, in the activity log: Ask, for whoever asked."""
+        return f"Ask ({who})" if who else "Ask"
+
+    def _propose(self, chat, name, arguments, summary):
+        now = time.time()
+        for old in [p for p in self.proposals.values() if now - p.created > PROPOSAL_TTL_S]:
+            del self.proposals[old.id]
+        while len(self.proposals) >= MAX_PROPOSALS:
+            del self.proposals[min(self.proposals.values(), key=lambda p: p.created).id]
+        proposal = Proposal(secrets.token_urlsafe(12), chat.id, name, arguments, summary)
+        self.proposals[proposal.id] = proposal
+        return proposal
+
+    async def _action(self, chat, call, who, emit):
+        """(text, is_error) for one of the model's action calls: run at once (a beep, a read), or
+        proposed to the user (the rest)."""
+        from . import aiactions  # (it imports this module)
+        action = aiactions.ACTION[call.name]
+        try:
+            arguments = aiactions.checked(action, call.arguments)
+            if not action["confirm"]:
+                token = current_actor.set(self.actor(who))
+                try:
+                    result = await action["run"](self.services, arguments)
+                finally:
+                    current_actor.reset(token)
+                return json.dumps(result, ensure_ascii=False, default=str), False
+            summary = await asyncio.to_thread(action["preview"], self.services, arguments)
+        except ToolError as exc:
+            return json.dumps({"error": str(exc)}), True
+        proposal = self._propose(chat, call.name, arguments, summary)
+        await emit({"type": "action", "id": proposal.id, "title": action["title"], "summary": summary})
+        return json.dumps({"proposed": summary, "note": "Nothing has changed yet: the page shows this to the user "
+                           "with Do it and Cancel. Say in a few words what you proposed; don't say it's done. "
+                           "Their choice comes with their next message."}, ensure_ascii=False), False
+
+    async def decide(self, proposal_id, do, who=""):
+        """The user's Do it (do) or Cancel on a proposed change: {state: done|cancelled|failed, text}.
+        The model hears it with the next question. LookupError: gone (expired, already decided)."""
+        from . import aiactions
+        proposal = self.proposals.pop(proposal_id or "", None)
+        if proposal is None or time.time() - proposal.created > PROPOSAL_TTL_S:
+            raise LookupError("This has expired: ask again")
+        if not do:
+            outcome = {"state": "cancelled", "text": "Cancelled: nothing changed."}
+            note = f"the user cancelled “{proposal.summary}”"
+        else:
+            token = current_actor.set(self.actor(who))
+            try:
+                result = await aiactions.ACTION[proposal.name]["run"](self.services, proposal.arguments)
+                outcome = {"state": "done", "text": "Done."}
+                note = (f"the user clicked Do it for “{proposal.summary}”, and it's done: "
+                        + json.dumps(result, ensure_ascii=False, default=str))
+            except ToolError as exc:
+                outcome = {"state": "failed", "text": f"It didn't work: {exc}"}
+                note = f"the user clicked Do it for “{proposal.summary}”, but it didn't work: {exc}"
+            finally:
+                current_actor.reset(token)
+        chat = self.chats.get(proposal.chat_id)
+        if chat is not None:
+            chat.notes.append(note)
+        return outcome
+
+    async def ask(self, chat_id, question, emit, offset_min=None, who=""):
         """Answers a question (following up on chat_id's when it's still there), telling the page as it
         goes through emit(event): {type: chat, id}, {type: text, text}, {type: tool, label},
         {type: status, text} (what it's doing while nothing is written), {type: notice, text},
-        {type: done, input_tokens, output_tokens}."""
+        {type: action, id, title, summary} (a change waiting for the user's Do it: decide),
+        {type: done, input_tokens, output_tokens}. 'who' asked (the activity log's actor)."""
+        from . import aiactions
         question = str(question or "").strip()[:MAX_QUESTION_CHARS]
         if not question:
             raise AIError("Ask something first")
@@ -758,10 +855,13 @@ class Assistant:
         system = system_prompt(search)
         used_in = used_out = searches = 0
         told_no_search = False
+        tools = TOOLS + aiactions.ACTIONS
         async with chat.lock:
             before = len(chat.messages)
+            notes, chat.notes = chat.notes, []
             try:
-                service.add_user(chat.messages, f"{question}\n\n(Asked on {clock.today()}, the user's time.)")
+                since = f"(Since your last answer, {'; '.join(notes)}.)\n\n" if notes else ""
+                service.add_user(chat.messages, f"{since}{question}\n\n(Asked on {clock.today()}, the user's time.)")
 
                 async def on_text(text):
                     await emit({"type": "text", "text": text})
@@ -773,7 +873,7 @@ class Assistant:
                     if step == MAX_STEPS:
                         await emit({"type": "notice", "text": "That took too many look-ups: try a narrower question."})
                         break
-                    turn = await service.turn(chat.messages, system, TOOLS, on_text, on_status)
+                    turn = await service.turn(chat.messages, system, tools, on_text, on_status)
                     used_in += turn.input_tokens
                     used_out += turn.output_tokens
                     chat.input_tokens = turn.input_tokens
@@ -800,11 +900,15 @@ class Assistant:
                         if call.bad_arguments:
                             results.append((call, json.dumps({"error": "The arguments weren't JSON: call it again"}), True))
                             continue
-                        text, error = await asyncio.to_thread(run_tool, self.services, clock, call.name, call.arguments)
+                        if call.name in aiactions.ACTION:
+                            text, error = await self._action(chat, call, who, emit)
+                        else:
+                            text, error = await asyncio.to_thread(run_tool, self.services, clock, call.name, call.arguments)
                         results.append((call, text, error))
                     service.add_results(chat.messages, results)
             except BaseException:
                 del chat.messages[before:]  # as before the question: the next one starts from a whole conversation
+                chat.notes[:0] = notes
                 raise
             finally:
                 chat.used = time.time()

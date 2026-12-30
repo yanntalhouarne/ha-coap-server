@@ -9,7 +9,7 @@ import zipfile
 import httpx
 import pytest
 
-from hacoap_manager import aiproviders, assistant, backup
+from hacoap_manager import aiactions, aiproviders, assistant, backup
 from hacoap_manager.app import create_app, create_services
 
 CHANGE = {"X-HACoap": "1"}
@@ -191,7 +191,8 @@ async def test_a_question_through_a_service_in_openais_format(client, services):
     first, second = fake.requests[0], fake.requests[1]
     assert first["auth"] == f"Bearer {KEY}" and first["body"]["model"] == "grok-4" and first["body"]["stream"]
     assert first["body"]["messages"][0]["role"] == "system" and "Asked on" in first["body"]["messages"][1]["content"]
-    assert {t["function"]["name"] for t in first["body"]["tools"]} == {t["name"] for t in assistant.TOOLS}
+    assert {t["function"]["name"] for t in first["body"]["tools"]} == \
+        {t["name"] for t in assistant.TOOLS} | {a["name"] for a in aiactions.ACTIONS}
     calls, *results = second["body"]["messages"][2:]
     assert [c["function"]["arguments"] for c in calls["tool_calls"]] == ["{}", '{"board": "basil", "days": 3}']
     assert [r["tool_call_id"] for r in results] == ["call_a", "call_b"]
@@ -215,6 +216,94 @@ async def test_a_refused_key_says_so_and_the_conversation_is_left_whole(client, 
     events = events_of(response.text)
     assert events[-1] == {"type": "error", "text": "OpenAI refused the key: check it in Settings → AI assistant"}
     assert services.assistant.chats[events[0]["id"]].messages == []
+
+
+# ------------------------------------------------------------------ changes, once the user clicks Do it
+
+
+class ScriptedOpenAI:
+    """A service in OpenAI's format that answers from a script: each item, the tool calls of one
+    answer ([(name, arguments)]) or its text."""
+
+    def __init__(self, *script):
+        self.script, self.requests = list(script), []
+
+    def __call__(self, request):
+        body = json.loads(request.content)
+        self.requests.append(body)
+        step = self.script.pop(0)
+        if isinstance(step, str):
+            chunks = [{"choices": [{"index": 0, "delta": {"content": step}, "finish_reason": "stop"}]}]
+        else:
+            chunks = [{"choices": [{"index": 0, "delta": {"tool_calls": [
+                {"index": i, "id": f"call_{i}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
+                for i, (name, args) in enumerate(step)]}, "finish_reason": "tool_calls"}]}]
+        return httpx.Response(200, text=sse(*chunks, {"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 10}}),
+                              headers={"content-type": "text/event-stream"})
+
+
+async def test_a_change_waits_for_do_it(client, services, monkeypatch):
+    fake = ScriptedOpenAI(
+        [("set_watering_target", {"board": "basil", "percent": 29}), ("beep_board", {"board": "orchid"}),
+         ("set_plant_details", {"board": "orchid", "room": "bedroom"}), ("set_watering_target", {"board": "cactus", "percent": 20})],
+        "I've proposed it: click Do it.",
+        "Done, then.")
+    services.assistant.client_factory = lambda: httpx.AsyncClient(transport=httpx.MockTransport(fake))
+    beeps = []
+
+    async def ping(device_id):
+        beeps.append(device_id)
+
+    monkeypatch.setattr(services.inventory, "ping", ping)
+    await client.put("/api/assistant", json={"service": "grok", "model": "grok-4", "key": KEY, "web_search": False},
+                     headers=CHANGE)
+    response = await client.post("/api/assistant/chat", json={"message": "Set basil to 29 %"}, headers=CHANGE)
+    events = events_of(response.text)
+    proposed = [e for e in events if e["type"] == "action"]
+    assert [p["summary"] for p in proposed] == [
+        "Set basil's watering target to 29 % (now 30 %, the default)", "Set orchid's room to “bedroom”"]
+    assert beeps == ["5e6f7a8b"]   # a beep runs at once
+    results = [m for m in fake.requests[1]["messages"] if m["role"] == "tool"]
+    assert "Nothing has changed yet" in results[0]["content"] and "beeped" in results[1]["content"]
+    assert "cactus" in json.loads(results[3]["content"])["error"]   # an unknown board: told at once, nothing proposed
+    assert services.db.device("1a2b3c4d")["water_below"] is None   # not yet
+
+    # Do it: the target set, noted as from Ask; Cancel: nothing changes
+    done = (await client.post(f"/api/assistant/actions/{proposed[0]['id']}", json={"do": True}, headers=CHANGE)).json()
+    assert done == {"state": "done", "text": "Done."}
+    assert services.db.device("1a2b3c4d")["water_below"] == 29
+    note = next(a for a in services.db.activity("1a2b3c4d") if a["kind"] == "edit")
+    assert note["actor"] == "Ask (this computer)" and "watering target" in note["message"]
+    cancelled = (await client.post(f"/api/assistant/actions/{proposed[1]['id']}", json={"do": False}, headers=CHANGE)).json()
+    assert cancelled["state"] == "cancelled" and not services.db.device("5e6f7a8b")["location"]
+    again = await client.post(f"/api/assistant/actions/{proposed[0]['id']}", json={"do": True}, headers=CHANGE)
+    assert again.status_code == 404   # once only
+
+    # The next question tells the model what the user chose
+    await client.post("/api/assistant/chat", json={"chat_id": events[0]["id"], "message": "Thanks"}, headers=CHANGE)
+    asked = fake.requests[2]["messages"][-1]["content"]
+    assert "clicked Do it for “Set basil's watering target to 29 %" in asked and "cancelled “Set orchid's room" in asked
+    text, error = await services.assistant._action(services.assistant.chats[events[0]["id"]], aiproviders.ToolCall(
+        "c", "set_watering_target", {"board": "basil", "percent": 29}), "", None)
+    assert error and "already 29 %" in text   # nothing to propose
+
+
+async def test_a_proposal_expires(client, services, monkeypatch):
+    chat = services.assistant._chat(None, services.assistant.config())
+    proposal = services.assistant._propose(chat, "dismiss_alert", {"alert_id": 1}, "Dismiss it")
+    monkeypatch.setattr(assistant, "PROPOSAL_TTL_S", -1)
+    response = await client.post(f"/api/assistant/actions/{proposal.id}", json={"do": True}, headers=CHANGE)
+    assert response.status_code == 404 and "expired" in response.json()["detail"]
+
+
+def test_a_target_takes_a_number_or_the_default():
+    action = aiactions.ACTION["set_watering_target"]
+    assert aiactions.checked(action, {"board": "basil", "percent": None}) == {"board": "basil", "percent": None}
+    assert aiactions.checked(action, {"board": "basil", "percent": "29"}) == {"board": "basil", "percent": 29}
+    with pytest.raises(assistant.ToolError):
+        aiactions.checked(action, {"board": "basil"})
+    with pytest.raises(assistant.ToolError):
+        aiactions._target({"percent": 140})
 
 
 # ------------------------------------------------------------------ Gemini

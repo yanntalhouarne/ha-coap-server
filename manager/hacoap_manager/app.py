@@ -2062,13 +2062,14 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
         written. The page closing stops it (no more tokens spent)."""
         _assistant_allowed(request)
         queue = asyncio.Queue()
+        who = current_actor.get()  # (the answer runs on after this request's own context)
 
         async def emit(event):
             await queue.put(event)
 
         async def run():
             try:
-                await s.assistant.ask(body.get("chat_id"), body.get("message"), emit, body.get("utc_offset_min"))
+                await s.assistant.ask(body.get("chat_id"), body.get("message"), emit, body.get("utc_offset_min"), who)
             except aiproviders.AIError as exc:
                 await queue.put({"type": "error", "text": str(exc)})
             except asyncio.CancelledError:
@@ -2092,6 +2093,15 @@ def create_app(services, background_tasks=True, on_quit=None, port=None):
 
         return StreamingResponse(events(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    @app.post("/api/assistant/actions/{proposal_id}")
+    async def assistant_decide(request: Request, proposal_id: str, body: dict):
+        """{do}: the user's Do it (true) or Cancel on a change the assistant proposed."""
+        _assistant_allowed(request)
+        try:
+            return await s.assistant.decide(proposal_id, bool(body.get("do")), current_actor.get())
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from None
 
     @app.delete("/api/assistant/chat/{chat_id}")
     async def assistant_forget(request: Request, chat_id: str):

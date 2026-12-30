@@ -1787,6 +1787,16 @@ td.flip { display: table-cell; animation: flip-cell 1.4s ease-out; }
 .chat-tools { display: flex; flex-wrap: wrap; gap: .3rem; margin: .1rem 0 .5rem; }
 .chat-tool { font-size: .75rem; padding: .1rem .5rem; border-radius: 1rem; color: var(--t-text-secondary); border: 1px dashed var(--t-border-strong); }
 .chat-tool::before { content: '↳ '; color: var(--t-text-muted); }
+.chat-action {
+  margin: .5rem 0; padding: .6rem .75rem; border: 1px solid var(--bs-border-color); border-left: 3px solid var(--t-blue);
+  border-radius: var(--bs-border-radius); background: var(--bs-tertiary-bg);
+}
+.chat-action-done { border-left-color: var(--bs-success); }
+.chat-action-failed { border-left-color: var(--bs-danger); }
+.chat-action-cancelled { border-left-color: var(--bs-border-color); }
+.chat-action-text { font-weight: 500; }
+.chat-action-buttons { display: flex; gap: .5rem; margin-top: .5rem; }
+.chat-action-result { margin-top: .25rem; font-size: .875rem; }
 .chat-thinking { font-size: .9rem; display: flex; align-items: center; gap: .45rem; margin-top: .2rem; }
 .chat-seconds { color: var(--t-text-muted); font-variant-numeric: tabular-nums; }
 .chat-dots { display: inline-flex; gap: .2rem; }

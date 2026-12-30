@@ -517,6 +517,9 @@ class ResponsesService(OpenAIFormatService):
 def _gemini_schema(schema):
     """A tool's parameters as Gemini takes them (OpenAPI's subset: no additionalProperties)."""
     if isinstance(schema, dict):
+        kind = schema.get("type")
+        if isinstance(kind, list):  # ["integer", "null"]: Gemini's way is "nullable"
+            schema = {**schema, "type": next(t for t in kind if t != "null"), **({"nullable": True} if "null" in kind else {})}
         return {k: _gemini_schema(v) for k, v in schema.items() if k != "additionalProperties"}
     if isinstance(schema, list):
         return [_gemini_schema(v) for v in schema]

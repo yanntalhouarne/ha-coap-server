@@ -118,15 +118,44 @@ function restore() {
   try {
     const saved = JSON.parse(sessionStorage.getItem(STORE) || 'null');
     if (saved && Array.isArray(saved.items)) Object.assign(chat, { id: saved.id || null, items: saved.items });
+    for (const part of chat.items.flatMap((item) => item.parts || [])) if (part.state === 'working') part.state = 'pending';
   } catch { /* none */ }
 }
 
 const tokens = (n) => (n >= 10000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
+// A change the assistant proposed (watering, a watering target...): nothing happens until Do it
+async function decide(part, yes) {
+  part.state = 'working';
+  render();
+  try {
+    const result = await api('POST', `/api/assistant/actions/${encodeURIComponent(part.id)}`, { do: yes }, { quiet: true });
+    Object.assign(part, { state: result.state, result: result.text });
+  } catch (error) {
+    Object.assign(part, { state: 'failed', result: error.message });
+  }
+  save();
+  render();
+}
+
+function renderAction(part) {
+  const pending = part.state === 'pending' || part.state === 'working';
+  return h('div', { class: `chat-action chat-action-${part.state}`, role: 'group', 'aria-label': part.title || 'A change to confirm' },
+    h('div', { class: 'chat-action-text' }, part.summary),
+    pending
+      ? h('div', { class: 'chat-action-buttons' },
+        h('button', { type: 'button', class: 'btn btn-sm btn-primary', disabled: part.state === 'working', onclick: () => decide(part, true) },
+          part.state === 'working' ? 'Doing it…' : 'Do it'),
+        h('button', { type: 'button', class: 'btn btn-sm btn-outline-secondary', disabled: part.state === 'working', onclick: () => decide(part, false) }, 'Cancel'))
+      : h('div', { class: `chat-action-result ${part.state === 'done' ? 'text-success' : part.state === 'failed' ? 'text-danger' : 'text-body-secondary'}`, role: 'status' },
+        part.result || ''));
+}
+
 function renderAnswer(item) {
   const parts = item.parts.map((part) => (part.kind === 'tools'
     ? h('div', { class: 'chat-tools' }, part.labels.map((label) => h('span', { class: 'chat-tool' }, label)))
-    : h('div', { class: 'chat-text' }, markdown(part.text))));
+    : part.kind === 'action' ? renderAction(part)
+      : h('div', { class: 'chat-text' }, markdown(part.text))));
   return h('div', { class: 'chat-msg chat-answer' },
     parts,
     item === chat.running?.item ? thinking(item) : null,
@@ -193,6 +222,8 @@ function handle(item, event) {
     item.lastEvent = Date.now();
     const last = item.parts.at(-1);
     if (last && last.kind === 'tools') last.labels.push(event.label); else item.parts.push({ kind: 'tools', labels: [event.label] });
+  } else if (event.type === 'action') {
+    item.parts.push({ kind: 'action', id: event.id, title: event.title, summary: event.summary, state: 'pending' });
   } else if (event.type === 'notice') {
     item.notices.push(event.text);
   } else if (event.type === 'error') {

@@ -952,7 +952,7 @@
         <div class="card-body">
           <p class="mb-2">Ask about your plants, boards and network in plain words: which plants need water soon, why a
             board went quiet, what changed this week. An AI service answers, with your own key, looking things up in the
-            app. It only reads: it never waters, renames or updates anything.</p>
+            app. It can also water a plant, set its watering target or snooze an alert, once you click Do it.</p>
           <a class="btn btn-sm btn-primary" href="#settings/ai">Set it up</a>
           <span class="small text-body-secondary ms-2">Claude, ChatGPT models, Grok, Gemini, or a model on your own computer (Ollama)</span>
         </div>
@@ -964,8 +964,8 @@
                   placeholder="Ask about your plants, boards or network" title="Enter sends, Shift+Enter starts a new line"></textarea>
         <button class="btn btn-primary" id="chat-send" type="submit">Send</button>
         <button class="btn btn-outline-secondary d-none" id="chat-stop" type="button">Stop</button>
-        <div class="form-text"><span id="chat-privacy"></span> It only reads, and can be wrong: check what matters
-          on the board's page.</div>
+        <div class="form-text"><span id="chat-privacy"></span> It changes nothing until you click Do it, and can
+          be wrong: check what matters on the board's page.</div>
       </form>
     </div>
   </section>
@@ -1301,7 +1301,8 @@
           <div class="card-body">
             <p class="small text-body-secondary mb-2">Ask questions about the fleet in plain words, on the
               <a href="#ask">Ask</a> page, answered by an AI service with your own key. It looks things up in the app
-              (readings, alerts, the network, firmware) and only reads: it never waters, renames or updates anything.
+              (readings, alerts, the network, firmware). It can also water a plant, set its watering target, name its
+              plant or room and snooze an alert, each only once you click Do it; updates and settings stay yours.
               General questions too, such as what a plant likes, from what the model knows or the web.
               What it looks up, plant names and notes included, goes to the service you choose; Ollama keeps it on a
               computer of yours.</p>
