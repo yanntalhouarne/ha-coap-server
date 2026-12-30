@@ -742,7 +742,8 @@ class Assistant:
     async def ask(self, chat_id, question, emit, offset_min=None):
         """Answers a question (following up on chat_id's when it's still there), telling the page as it
         goes through emit(event): {type: chat, id}, {type: text, text}, {type: tool, label},
-        {type: notice, text}, {type: done, input_tokens, output_tokens}."""
+        {type: status, text} (what it's doing while nothing is written), {type: notice, text},
+        {type: done, input_tokens, output_tokens}."""
         question = str(question or "").strip()[:MAX_QUESTION_CHARS]
         if not question:
             raise AIError("Ask something first")
@@ -765,11 +766,14 @@ class Assistant:
                 async def on_text(text):
                     await emit({"type": "text", "text": text})
 
+                async def on_status(text):  # what the model is doing while it writes nothing (searching...)
+                    await emit({"type": "status", "text": text})
+
                 for step in range(MAX_STEPS + 1):
                     if step == MAX_STEPS:
                         await emit({"type": "notice", "text": "That took too many look-ups: try a narrower question."})
                         break
-                    turn = await service.turn(chat.messages, system, TOOLS, on_text)
+                    turn = await service.turn(chat.messages, system, TOOLS, on_text, on_status)
                     used_in += turn.input_tokens
                     used_out += turn.output_tokens
                     chat.input_tokens = turn.input_tokens

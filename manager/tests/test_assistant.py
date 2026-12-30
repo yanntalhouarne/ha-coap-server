@@ -368,6 +368,7 @@ async def test_claude_searches_the_web(services):
     assert seen[1]["container"] == "container_1"   # in the same container (the search's filtering)
     assert [b["type"] for b in resumed[1]["content"]] == ["server_tool_use", "web_search_tool_result"]
     assert [e["label"] for e in events if e["type"] == "tool"] == ["Searched the web: spider plant soil moisture"]
+    assert {"type": "status", "text": "Searching the web…"} in events
     text = "".join(e["text"] for e in events if e["type"] == "text")
     assert text == f"Spider plants like their soil lightly moist.\n\nSources: [Spider plant care]({page})"
     assert services.assistant.usage.month()[0]["searches"] == 1
@@ -408,6 +409,7 @@ class FakeResponses:
                       {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "fleet_overview",
                        "arguments": "{}"}]
             return httpx.Response(200, text=responses_events(
+                *({"type": "response.output_item.added", "item": item} for item in output),
                 *({"type": "response.output_item.done", "item": item} for item in output),
                 {"type": "response.completed", "response": {"status": "completed", "output": output,
                                                             "usage": {"input_tokens": 1000, "output_tokens": 50}}}),
@@ -449,6 +451,8 @@ async def test_grok_searches_the_web_through_its_responses_api(client, services)
     assert second["body"]["input"][-1]["call_id"] == "call_1"
     assert [e["label"] for e in events if e["type"] == "tool"] == ["Searched the web: spider plant soil moisture",
                                                                    "The fleet at a glance"]
+    # What it was doing while nothing was written, for the page's indicator
+    assert [e["text"] for e in events if e["type"] == "status"] == ["Thinking…", "Searching the web…"]
     text = "".join(e["text"] for e in events if e["type"] == "text")
     assert text.endswith("Your basil is at 25 %.\n\nSources: [example.org](https://example.org/spider)")
     assert events[-1] == {"type": "done", "input_tokens": 2800, "output_tokens": 90}

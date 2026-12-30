@@ -92,6 +92,10 @@ def _sources_line(sources, text):
     return f"\n\nSources: {' · '.join(links[:8])}" if links else ""
 
 
+async def _no_status(_text):
+    return None
+
+
 def _json_arguments(text):
     try:
         value = json.loads(text or "{}")
@@ -164,7 +168,7 @@ class ClaudeService:
             {"type": "tool_result", "tool_use_id": call.id, "content": text, **({"is_error": True} if error else {})}
             for call, text, error in results]})
 
-    async def turn(self, messages, system, tools, on_text):
+    async def turn(self, messages, system, tools, on_text, on_status=_no_status):
         params = {"model": self.model, "max_tokens": MAX_TOKENS, "system": system,
                   "tools": self.tools(tools) + ([claude_search_tool(self.model)] if self.search else []),
                   "messages": messages, "cache_control": {"type": "ephemeral"}}
@@ -181,6 +185,12 @@ class ClaudeService:
                 async for event in stream:
                     if event.type == "text":
                         await on_text(event.text)
+                    elif event.type == "content_block_start":  # what it's doing, while nothing is written
+                        kind = getattr(event.content_block, "type", "")
+                        if kind == "server_tool_use":
+                            await on_status("Searching the web…")
+                        elif kind in ("thinking", "redacted_thinking"):
+                            await on_status("Thinking…")
                 message = await stream.get_final_message()
         except ValueError as exc:  # a tool call's input it couldn't read at all: the turn is asked again
             raise AIError(f"The model's answer couldn't be read ({exc}): ask again") from exc
@@ -322,7 +332,7 @@ class OpenAIFormatService:
         for call, text, _ in results:
             messages.append({"role": "tool", "tool_call_id": call.id, "content": text})
 
-    async def turn(self, messages, system, tools, on_text):
+    async def turn(self, messages, system, tools, on_text, on_status=_no_status):
         import httpx
         if not self.model:
             raise AIError("Pick a model first (Settings → AI assistant)")
@@ -409,7 +419,7 @@ class ResponsesService(OpenAIFormatService):
             body["include"] = ["reasoning.encrypted_content"]
         return body
 
-    async def _stream(self, body, on_text):
+    async def _stream(self, body, on_text, on_status=_no_status):
         """(the final response, the output items seen, whether its text was streamed): None for the response
         when the service answered with an error (raised), or (status, body) of a refusal to retry."""
         items, streamed, final = [], False, None
@@ -421,6 +431,12 @@ class ResponsesService(OpenAIFormatService):
                 if kind == "response.output_text.delta" and event.get("delta"):
                     streamed = True
                     await on_text(event["delta"])
+                elif kind == "response.output_item.added" and isinstance(event.get("item"), dict):
+                    added = event["item"].get("type")
+                    if added == "web_search_call":
+                        await on_status("Searching the web…")
+                    elif added == "reasoning":
+                        await on_status("Thinking…")
                 elif kind == "response.output_item.done" and isinstance(event.get("item"), dict):
                     items.append(event["item"])
                 elif kind in ("response.completed", "response.incomplete", "response.failed"):
@@ -429,14 +445,14 @@ class ResponsesService(OpenAIFormatService):
                     raise AIError(f"{self.label}: {_error_text(200, json.dumps(event))}")
         return final, items, streamed
 
-    async def turn(self, messages, system, tools, on_text):
+    async def turn(self, messages, system, tools, on_text, on_status=_no_status):
         import httpx
         if not self.model:
             raise AIError("Pick a model first (Settings → AI assistant)")
         turn = Turn()
         try:
             for _ in range(3):  # again without what the model refused: the encrypted reasoning, then web search
-                final, items, streamed = await self._stream(self._body(messages, system, tools), on_text)
+                final, items, streamed = await self._stream(self._body(messages, system, tools), on_text, on_status)
                 if final is not None:
                     break
                 status, text = items
@@ -567,7 +583,7 @@ class GeminiService(OpenAIFormatService):
                                                **({"id": call.id} if not call.id.startswith("gemini_") else {})}})
         messages.append({"role": "user", "parts": parts})
 
-    async def turn(self, messages, system, tools, on_text):
+    async def turn(self, messages, system, tools, on_text, on_status=_no_status):
         import httpx
         if not self.model:
             raise AIError("Pick a model first (Settings → AI assistant)")
@@ -593,6 +609,8 @@ class GeminiService(OpenAIFormatService):
                             parts.append(part)  # as it came: a call's thought signature goes back with it
                             if part.get("text") and not part.get("thought"):
                                 await on_text(part["text"])
+                            elif part.get("thought"):
+                                await on_status("Thinking…")
                         finish = candidate.get("finishReason") or finish
         except httpx.HTTPError as exc:
             raise AIError(f"Gemini can't be reached: {exc}") from exc

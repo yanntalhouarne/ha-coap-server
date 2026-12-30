@@ -127,14 +127,25 @@ function renderAnswer(item) {
   const parts = item.parts.map((part) => (part.kind === 'tools'
     ? h('div', { class: 'chat-tools' }, part.labels.map((label) => h('span', { class: 'chat-tool' }, label)))
     : h('div', { class: 'chat-text' }, markdown(part.text))));
-  const waiting = item === chat.running?.item && !item.parts.length;
   return h('div', { class: 'chat-msg chat-answer' },
-    waiting ? h('div', { class: 'chat-thinking text-body-secondary' }, 'Looking…') : null,
     parts,
+    item === chat.running?.item ? thinking(item) : null,
     item.notices?.map((text) => h('div', { class: 'chat-notice text-body-secondary' }, text)),
     item.error ? h('div', { class: 'chat-error text-danger' }, item.error) : null,
     item.usage ? h('div', { class: 'chat-usage text-body-secondary', title: 'Tokens this answer used: read (what the app sent) and written' },
       `${tokens(item.usage.input_tokens)} tokens read · ${tokens(item.usage.output_tokens)} written`) : null);
+}
+
+// While the answer runs and nothing is being written (before it starts, after each look-up, when
+// the model pauses): what it's doing, and for how long once it's been a while
+const QUIET_MS = 1200;   // no text for this long: it's thinking (or searching) again
+function thinking(item) {
+  const now = Date.now();
+  if (now - (item.lastText || 0) < QUIET_MS) return null;
+  const seconds = Math.round((now - Math.max(item.lastText || 0, item.lastEvent || item.started)) / 1000);
+  return h('div', { class: 'chat-thinking text-body-secondary' },  // (not a live region: redrawn every half second)
+    h('span', { class: 'chat-dots', 'aria-hidden': 'true' }, h('span'), h('span'), h('span')),
+    item.status || 'Thinking…', seconds >= 3 ? h('span', { class: 'chat-seconds' }, ` ${seconds} s`) : null);
 }
 
 function render() {
@@ -169,10 +180,17 @@ function handle(item, event) {
   if (event.type === 'chat') {
     if (chat.id && event.id !== chat.id) item.notices.push('(A new conversation: the app had forgotten the earlier one, so this answer doesn\'t know about it.)');
     chat.id = event.id;
+  } else if (event.type === 'status') {
+    item.status = event.text;
+    item.lastEvent = Date.now();
   } else if (event.type === 'text') {
+    item.status = null;
+    item.lastText = Date.now();
     const last = item.parts.at(-1);
     if (last && last.kind === 'text') last.text += event.text; else item.parts.push({ kind: 'text', text: event.text });
   } else if (event.type === 'tool') {
+    item.status = null;   // its result goes back to the model: thinking again
+    item.lastEvent = Date.now();
     const last = item.parts.at(-1);
     if (last && last.kind === 'tools') last.labels.push(event.label); else item.parts.push({ kind: 'tools', labels: [event.label] });
   } else if (event.type === 'notice') {
@@ -188,10 +206,13 @@ function handle(item, event) {
 async function send(question) {
   question = question.trim();
   if (!question || chat.running) return;
-  const item = { role: 'assistant', parts: [], notices: [], error: null, usage: null };
+  const item = { role: 'assistant', parts: [], notices: [], error: null, usage: null, started: Date.now() };
   chat.items.push({ role: 'user', text: question }, item);
   const controller = new AbortController();
   setRunning({ item, controller });
+  const ticking = setInterval(() => {   // the indicator comes back in a pause, and counts the seconds
+    if (Date.now() - (item.lastText || 0) >= QUIET_MS - 500) renderSoon();
+  }, 500);
   input.value = '';
   render();
   log.scrollTop = log.scrollHeight;
@@ -227,6 +248,8 @@ async function send(question) {
     if (error.name === 'AbortError') item.notices.push('Stopped. This question isn\'t part of the conversation: the next one starts from the answer before.');
     else item.error = error.message === 'Failed to fetch' ? 'The app didn\'t answer (is it running?)' : error.message;
   } finally {
+    clearInterval(ticking);
+    for (const key of ['status', 'started', 'lastText', 'lastEvent']) delete item[key];
     setRunning(null);
     save();
     render();
